@@ -1,6 +1,6 @@
 # 検証記録
 
-2026年10月26日に、0.1.8-preview.1のビルド、単体テスト、Direct3D 9の独立した描画試験を実行しました。元のソースは`v0.1.7-attachment`タグに保存しています。
+2026年10月26日に、0.1.8-preview.2のビルド、単体テスト、Direct3D 9の独立した描画試験を実行しました。元のソースは`v0.1.7-attachment`タグに保存しています。
 
 検証環境はWindows、.NET SDK 10.0.401、.NET Framework 4.8、NVIDIA GeForce RTX 3060 Laptop GPUです。描画試験は人工的な場面で実際のHLSLとレンダラーを実行します。BVE本体は起動していません。
 

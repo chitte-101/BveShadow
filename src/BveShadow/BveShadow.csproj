@@ -6,7 +6,9 @@
     <RootNamespace>BveShadow</RootNamespace>
     <LangVersion>7.3</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
-    <Version>0.1.8-preview.1</Version>
+    <Version>0.1.8-preview.2</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <EnableSourceLink>false</EnableSourceLink>
     <AssemblyTitle>BveShadow</AssemblyTitle>
     <Description>太陽光による影を BVE の 3D 表示に加えます。</Description>
     <Copyright>Copyright © 2026 chitte-101</Copyright>

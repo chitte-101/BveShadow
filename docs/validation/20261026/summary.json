@@ -1,6 +1,7 @@
 {
-  "candidate_version": "0.1.8.0",
-  "candidate_sha256": "a44370d0e3378d836328a6bdbddc820c88ca984f90269089da90e5476ea71f8c",
+  "candidate_version": "0.1.8-preview.2",
+  "candidate_assembly_version": "0.1.8.0",
+  "candidate_sha256": "88822a45c40870ee4e244cc9f8545ecd30704aa50f2d9a7877fe38cae9c9c511",
   "unit_passed": "64",
   "gpu_cases": 31,
   "gpu_failures": 0,
