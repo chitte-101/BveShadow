@@ -1,0 +1,22 @@
+; BveShadow のストラクチャーごとの指定です。ふだんは何も書かなくて構いません。
+; 特定のストラクチャーだけ影の扱いを変えたいときに使います。BVE を再起動すると反映されます。
+;
+; 書きかた:  ストラクチャー名 = キーワード
+;   ストラクチャー名は、路線の Structure.Load で読み込むリスト (Structures.csv など) の左側の名前です。
+;   * を任意の文字列として使えます。大文字小文字は区別しません。
+;   キーワードはカンマ区切りで並べられます。
+;
+; キーワード:
+;   NoCastShadow        影を落としません
+;   NoReceiveShadow     影を受けません
+;   NoShadow            影を落とさず、影も受けません
+;   AlwaysCastShadow    自動の除外を無視して、必ず影を落とします
+;   AlwaysReceiveShadow 自動の除外を無視して、必ず影を受けます (信号機など)
+;
+; 名前が分からないときは、diagnostics フォルダーの draws.csv を見てください。
+; いちばん右の name 列に、そのフレームで描かれたストラクチャーの名前が並びます。
+;
+; 例:
+; sky*       = NoCastShadow
+; 雲_*       = NoShadow
+; tree_small = NoReceiveShadow
