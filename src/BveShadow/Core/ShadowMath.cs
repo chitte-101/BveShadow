@@ -30,17 +30,21 @@ namespace BveShadow.Core
             result = default;
 
             float forward = p.M34;
+            if (!IsFinite(p.M11) || !IsFinite(p.M22) || !IsFinite(p.M33)
+                || !IsFinite(p.M34) || !IsFinite(p.M43) || !IsFinite(p.M44)) return false;
             if (Math.Abs(Math.Abs(forward) - 1) > 1e-3f || Math.Abs(p.M44) > 1e-3f) return false;
             if (p.M11 <= 0 || p.M22 <= 0) return false;
 
             // z_clip = z * M33 + M43、w = z * M34。z_ndc = 0 が手前、1 が奥です。
             float near = -p.M43 / p.M33 * forward;
             float far = p.M43 / (p.M34 - p.M33) * forward;
-            if (!(near > 0) || !(far > near)) return false;
+            if (!(near > 0) || !(far > near) || !IsFinite(near) || !IsFinite(far)) return false;
 
             result = new CameraProjection(p.M11, p.M22, near, far, forward);
             return true;
         }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
 
         /// <summary>カメラ空間の点の前方距離を返します。</summary>
         public float Depth(Vector3 cameraPosition) => cameraPosition.Z * Forward;
@@ -60,10 +64,18 @@ namespace BveShadow.Core
         public BoundingSphere Transform(Matrix4x4 m)
         {
             Vector3 center = Vector3.Transform(Center, m);
-            float sx = new Vector3(m.M11, m.M12, m.M13).Length();
-            float sy = new Vector3(m.M21, m.M22, m.M23).Length();
-            float sz = new Vector3(m.M31, m.M32, m.M33).Length();
-            return new BoundingSphere(center, Radius * Math.Max(sx, Math.Max(sy, sz)));
+            var x = new Vector3(m.M11, m.M12, m.M13);
+            var y = new Vector3(m.M21, m.M22, m.M23);
+            var z = new Vector3(m.M31, m.M32, m.M33);
+            float xy = Math.Abs(Vector3.Dot(x, y));
+            float xz = Math.Abs(Vector3.Dot(x, z));
+            float yz = Math.Abs(Vector3.Dot(y, z));
+
+            // A A^T の最大固有値を行の絶対値の和で上から押さえます。
+            // 軸が直交する拡大・回転では最大倍率と一致し、せん断があっても球が縮みません。
+            float scaleSquared = Math.Max(Vector3.Dot(x, x) + xy + xz,
+                Math.Max(Vector3.Dot(y, y) + xy + yz, Vector3.Dot(z, z) + xz + yz));
+            return new BoundingSphere(center, Radius * (float)Math.Sqrt(scaleSquared));
         }
     }
 
@@ -97,20 +109,27 @@ namespace BveShadow.Core
         /// </summary>
         public static BoundingSphere SliceBoundingSphere(CameraProjection projection, float near, float far)
         {
-            if (!(far > near)) throw new ArgumentOutOfRangeException(nameof(far));
+            if (!(near >= 0) || !IsFinite(near)) throw new ArgumentOutOfRangeException(nameof(near));
+            if (!(far > near) || !IsFinite(far)) throw new ArgumentOutOfRangeException(nameof(far));
+            if (!(projection.XScale > 0) || !IsFinite(projection.XScale)
+                || !(projection.YScale > 0) || !IsFinite(projection.YScale))
+                throw new ArgumentOutOfRangeException(nameof(projection));
 
-            float k = (float)Math.Sqrt(1 / (projection.XScale * projection.XScale) + 1 / (projection.YScale * projection.YScale));
-            float nearHalfDiagonal = near * k;
-            float farHalfDiagonal = far * k;
+            double xs = projection.XScale;
+            double ys = projection.YScale;
+            double kSquared = 1 / (xs * xs) + 1 / (ys * ys);
 
             // 視線上の中心 c で、手前の角と奥の角までの距離が等しくなる位置を求めます。
-            float c = (far * far + farHalfDiagonal * farHalfDiagonal - near * near - nearHalfDiagonal * nearHalfDiagonal) / (2 * (far - near));
+            // (far^2 - near^2) を展開し、薄い距離帯での桁落ちと中間値のオーバーフローを避けます。
+            double c = (far + (double)near) * (1 + kSquared) * 0.5;
             c = Math.Max(near, Math.Min(far, c));
+            float centerDepth = (float)c;
 
-            float toNear = (float)Math.Sqrt((c - near) * (c - near) + nearHalfDiagonal * nearHalfDiagonal);
-            float toFar = (float)Math.Sqrt((far - c) * (far - c) + farHalfDiagonal * farHalfDiagonal);
+            // 実際に保持する単精度の中心から測り、中心の丸めによるはみ出しも防ぎます。
+            double toNear = Math.Sqrt((centerDepth - (double)near) * (centerDepth - (double)near) + near * (double)near * kSquared);
+            double toFar = Math.Sqrt((far - (double)centerDepth) * (far - (double)centerDepth) + far * (double)far * kSquared);
 
-            return new BoundingSphere(new Vector3(0, 0, c * projection.Forward), Math.Max(toNear, toFar));
+            return new BoundingSphere(new Vector3(0, 0, centerDepth * projection.Forward), (float)Math.Max(toNear, toFar));
         }
 
         /// <summary>
@@ -141,7 +160,13 @@ namespace BveShadow.Core
         /// <param name="casterBackDistance">球より光源側へ広げる距離 [m] です。画面外の影を落とす物体を含めます。</param>
         public static CascadeFit FitCascade(BoundingSphere cameraSphere, Matrix4x4 stableFromCamera, Matrix4x4 lightRotation, int resolution, float casterBackDistance)
         {
-            float halfExtent = (float)Math.Ceiling(cameraSphere.Radius * 16) / 16;
+            if (resolution <= 2) throw new ArgumentOutOfRangeException(nameof(resolution));
+            if (!(cameraSphere.Radius > 0) || !IsFinite(cameraSphere.Radius)) throw new ArgumentOutOfRangeException(nameof(cameraSphere));
+            if (!(casterBackDistance >= 0) || !IsFinite(casterBackDistance)) throw new ArgumentOutOfRangeException(nameof(casterBackDistance));
+
+            // 中心を切り捨てでそろえると、元の位置から最大 1 テクセルずれます。
+            // 丸めた後も球全体が収まるよう、そのずれを先に含めます。
+            float halfExtent = (float)(Math.Ceiling(cameraSphere.Radius * (double)resolution / (resolution - 2) * 16) / 16);
             float texel = halfExtent * 2 / resolution;
 
             Vector3 centerStable = Vector3.Transform(cameraSphere.Center, stableFromCamera);
@@ -217,5 +242,7 @@ namespace BveShadow.Core
         }
 
         public static Vector3 TransformDirection(Vector3 direction, Matrix4x4 m) => Vector3.TransformNormal(direction, m);
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
     }
 }

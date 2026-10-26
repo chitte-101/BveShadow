@@ -36,7 +36,20 @@ namespace BveShadow.Core
         public static ShadowRules Load(string path, ICollection<string> warnings)
         {
             if (!File.Exists(path)) return Empty;
-            return Parse(File.ReadAllLines(path), warnings);
+            try
+            {
+                return Parse(File.ReadAllLines(path), warnings);
+            }
+            catch (IOException ex)
+            {
+                warnings?.Add($"ルールファイルを読めないため、個別の指定を適用しません。{ex.Message}");
+                return Empty;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                warnings?.Add($"ルールファイルへのアクセスが拒否されたため、個別の指定を適用しません。{ex.Message}");
+                return Empty;
+            }
         }
 
         public static ShadowRules Parse(IEnumerable<string> lines, ICollection<string> warnings)
@@ -59,6 +72,11 @@ namespace BveShadow.Core
                 }
 
                 string pattern = line.Substring(0, separator).Trim();
+                if (pattern.Length == 0)
+                {
+                    warnings?.Add($"{lineNumber} 行目: ストラクチャー名が空のため、この行を適用しません。");
+                    continue;
+                }
                 ShadowFlags flags = ShadowFlags.None;
                 bool ok = true;
 
@@ -72,12 +90,14 @@ namespace BveShadow.Core
                         case "alwayscastshadow": flags |= ShadowFlags.AlwaysCastShadow; break;
                         case "alwaysreceiveshadow": flags |= ShadowFlags.AlwaysReceiveShadow; break;
                         default:
-                            warnings?.Add($"{lineNumber} 行目: 不明なキーワード「{word}」を無視しました。");
+                            warnings?.Add($"{lineNumber} 行目: 不明なキーワード「{word}」があるため、この行を適用しません。");
                             ok = false;
                             break;
                     }
                 }
 
+                if (ok && flags == ShadowFlags.None)
+                    warnings?.Add($"{lineNumber} 行目: キーワードが空のため、この行を適用しません。");
                 if (ok && flags != ShadowFlags.None) rules.Patterns.Add(new KeyValuePair<string, ShadowFlags>(pattern, flags));
             }
 

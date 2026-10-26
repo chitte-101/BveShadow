@@ -31,12 +31,12 @@ namespace BveShadow.Rendering
         /// <summary>BVE がこのモデルをアルファ合成で描いたかどうかです。</summary>
         public bool AlphaBlend;
 
-        /// <summary>BVE が深度を書かずに描いた (半透明パスの) モデルかどうかです。影は落としませんが、影は受けます。</summary>
+        /// <summary>BVE が深度を書かずに描いた半透明パスのモデルかどうかです。影を落とすかは、面のアルファと設定で判定します。</summary>
         public bool TransparentPass;
     }
 
     /// <summary>
-    /// ObjectDrawer.Draw の間に BVE が描いた不透明パスのモデルを記録します。
+    /// ObjectDrawer.Draw の間に BVE が描いたモデルを記録します。
     /// 記録したものを、描画の最後に影マップと影の重ね描きでもう一度描きます。
     /// </summary>
     internal sealed class FrameRecorder

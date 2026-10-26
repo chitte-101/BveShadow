@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 
 using SlimDX;
 using SlimDX.Direct3D9;
@@ -25,8 +26,18 @@ namespace BveShadow.Rendering
         private readonly float[] Constant4 = new float[4];
         private readonly Matrix[] CascadeMatrices = new Matrix[MaxCascades];
         private readonly CascadeFit[] Fits = new CascadeFit[MaxCascades];
+        private readonly float[] CascadeFar = new float[MaxCascades];
+        private readonly float[] CascadeDepthBias = new float[MaxCascades];
+        private readonly float[] CascadeNormalOffset = new float[MaxCascades];
+        private readonly OverlayVertex[] QuadVertices = new OverlayVertex[4];
+        private readonly Vector3[] TrainCorners = new Vector3[8];
+        private readonly Vector3[] TrainVertices = new Vector3[36];
+        private static readonly int[] TrainFaces = { 0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0 };
 
         private Device OwnerDevice;
+        private Capabilities DeviceCaps;
+        private DeviceSurfaces DeviceSurfaces;
+        private SurfaceLease[] ExtraTargets = Array.Empty<SurfaceLease>();
         private ShaderSet Caster;
         private ShaderSet Receiver;
         private PixelShader Overlay;
@@ -34,8 +45,11 @@ namespace BveShadow.Rendering
         private int StatsLogCount;
         private Texture MaskTexture;
         private Surface MaskSurface;
+        private Surface MultisampleMaskSurface;
         private int MaskWidth;
         private int MaskHeight;
+        private MultisampleType MaskMultisample;
+        private int MaskMultisampleQuality;
         private PixelShader Composite;
         private Texture ShadowAtlas;
         private Surface ShadowSurface;
@@ -94,42 +108,73 @@ namespace BveShadow.Rendering
                 Fits[i] = ShadowMath.FitCascade(slice, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance);
             }
 
-            SavedState.Capture();
-            Surface originalTarget = device.GetRenderTarget(0);
-            Surface originalDepth = device.DepthStencilSurface;
-            Viewport originalViewport = device.Viewport;
-
-            try
+            using (SurfaceLease targetLease = DeviceSurfaces.RenderTarget(0))
+            using (SurfaceLease depthLease = DeviceSurfaces.DepthStencil())
             {
-                RenderCasters(device, draws, scene);
-
-                device.SetRenderTarget(0, originalTarget);
-                device.DepthStencilSurface = originalDepth;
-                device.Viewport = originalViewport;
-
-                if (Capture.ShouldCapture())
+                Surface originalTarget = targetLease.Value;
+                Surface originalDepth = depthLease.Value;
+                Viewport originalViewport = device.Viewport;
+                int capturedTargets = 0;
+                SavedState.Capture();
+                try
                 {
-                    RenderWithCapture(device, frame, scene, originalTarget, originalDepth, originalViewport);
-                }
-                else
-                {
-                    RenderMask(device, draws, scene, Settings.DebugView, originalDepth, originalViewport, false);
-                    device.SetRenderTarget(0, originalTarget);
-                    CompositeMask(device, originalViewport, Settings.DebugView >= 2);
-                }
-                if (Settings.ShowShadowMap) RenderOverlay(device, originalViewport);
-                LogStats(frame);
-            }
-            finally
-            {
-                SavedState.Apply();
-                device.SetRenderTarget(0, originalTarget);
-                device.DepthStencilSurface = originalDepth;
-                device.Viewport = originalViewport;
+                    for (int i = 0; i < ExtraTargets.Length; i++)
+                    {
+                        ExtraTargets[i] = DeviceSurfaces.RenderTarget(i + 1);
+                        capturedTargets++;
+                        if (ExtraTargets[i].Value != null) device.SetRenderTarget(i + 1, null);
+                    }
+                    RenderCasters(device, draws, scene);
+                    SetTarget(device, originalTarget, originalDepth, originalViewport);
 
-                originalTarget.Dispose();
-                originalDepth?.Dispose();
+                    if (Capture.ShouldCapture())
+                    {
+                        RenderWithCapture(device, frame, scene, originalTarget, originalDepth, originalViewport);
+                    }
+                    else
+                    {
+                        RenderMask(device, draws, scene, Settings.DebugView, originalDepth, originalViewport, false);
+                        SetTarget(device, originalTarget, null, originalViewport);
+                        CompositeMask(device, originalViewport, Settings.DebugView >= 2);
+                    }
+                    if (Settings.ShowShadowMap) RenderOverlay(device, originalViewport);
+                    LogStats(frame);
+                }
+                finally
+                {
+                    // ステートブロックはレンダーターゲットと深度面を保存しません。
+                    // 先に元の面へ戻すと、サイズの違う影マップの深度面との組合せを避けられます。
+                    try
+                    {
+                        SetTarget(device, originalTarget, originalDepth, originalViewport);
+                        for (int i = 0; i < capturedTargets; i++) device.SetRenderTarget(i + 1, ExtraTargets[i].Value);
+                    }
+                    finally
+                    {
+                        try
+                        {
+                            SavedState.Apply();
+                            device.Viewport = originalViewport;
+                        }
+                        finally
+                        {
+                            for (int i = 0; i < capturedTargets; i++)
+                            {
+                                ExtraTargets[i].Dispose();
+                                ExtraTargets[i] = default;
+                            }
+                        }
+                    }
+                }
             }
+        }
+
+        private static void SetTarget(Device device, Surface target, Surface depth, Viewport viewport)
+        {
+            device.DepthStencilSurface = null;
+            device.SetRenderTarget(0, target);
+            device.DepthStencilSurface = depth;
+            device.Viewport = viewport;
         }
 
         private bool TryReadScene(Device device, FrameRecorder frame, out SceneState scene, out string reason)
@@ -171,6 +216,7 @@ namespace BveShadow.Rendering
             if (!NMatrix.Invert(cameraFromStable, out NMatrix stableFromCamera) || stableFromCamera.Translation.Length() > 10000)
             {
                 stableFromCamera = NMatrix.Identity;
+                cameraFromStable = NMatrix.Identity;
             }
             NVector3 travelStable = NVector3.Normalize(ShadowMath.TransformDirection(travel, stableFromCamera));
 
@@ -198,6 +244,7 @@ namespace BveShadow.Rendering
             Color4 ambient = new Color4(device.GetRenderState(RenderState.Ambient));
             bool fogEnabled = device.GetRenderState(RenderState.FogEnable) != 0
                 && ((FogMode)device.GetRenderState(RenderState.FogTableMode) == FogMode.Linear || (FogMode)device.GetRenderState(RenderState.FogVertexMode) == FogMode.Linear);
+            Capabilities caps = ReferenceEquals(device, OwnerDevice) && DeviceCaps != null ? DeviceCaps : device.Capabilities;
 
             scene = new SceneState
             {
@@ -216,8 +263,8 @@ namespace BveShadow.Rendering
                 LightDiffuse = new NVector3(light.Diffuse.Red, light.Diffuse.Green, light.Diffuse.Blue),
                 GlobalAmbient = new NVector3(ambient.Red, ambient.Green, ambient.Blue),
                 DepthMode = device.GetRenderState(RenderState.ZEnable),
-                SupportsDepthBias = (device.Capabilities.RasterCaps & RasterCaps.DepthBias) != 0,
-                SupportsSlopeBias = (device.Capabilities.RasterCaps & RasterCaps.SlopeScaleDepthBias) != 0,
+                SupportsDepthBias = (caps.RasterCaps & RasterCaps.DepthBias) != 0,
+                SupportsSlopeBias = (caps.RasterCaps & RasterCaps.SlopeScaleDepthBias) != 0,
                 FogEnabled = fogEnabled,
                 FogStart = IntBitsToFloat(device.GetRenderState(RenderState.FogStart)),
                 FogEnd = IntBitsToFloat(device.GetRenderState(RenderState.FogEnd)),
@@ -227,9 +274,9 @@ namespace BveShadow.Rendering
 
         private void RenderCasters(Device device, IReadOnlyList<DrawRecord> draws, SceneState scene)
         {
-            device.SetRenderTarget(0, ShadowSurface);
-            device.DepthStencilSurface = ShadowDepth;
-            device.Viewport = new Viewport(0, 0, AtlasWidth, AtlasHeight, 0, 1);
+            device.SetTexture(0, null);
+            device.SetTexture(1, null);
+            SetTarget(device, ShadowSurface, ShadowDepth, new Viewport(0, 0, AtlasWidth, AtlasHeight, 0, 1));
             device.Clear(ClearFlags.Target | ClearFlags.ZBuffer, new Color4(1, 1, 1, 1), 1, 0);
 
             SetCommonStates(device, 1);
@@ -243,6 +290,7 @@ namespace BveShadow.Rendering
 
             int drawCount = 0;
             int skipped = 0;
+            UpdateOwnTrainGeometry(scene);
             for (int cascade = 0; cascade < CascadeCount; cascade++)
             {
                 device.Viewport = new Viewport(cascade * Resolution, 0, Resolution, Resolution, 0, 1);
@@ -252,8 +300,9 @@ namespace BveShadow.Rendering
                 // 遠いカスケードほど効き、描画の回数を大きく減らせます。
                 float minRadius = fit.TexelSize(Resolution) * 0.75f;
 
-                foreach (DrawRecord draw in draws)
+                for (int drawIndex = 0; drawIndex < draws.Count; drawIndex++)
                 {
+                    DrawRecord draw = draws[drawIndex];
                     ModelInfo model = draw.Model;
                     if (model.Mesh.Disposed || !model.CanCast) continue;
 
@@ -286,19 +335,18 @@ namespace BveShadow.Rendering
                     }
                 }
 
-                RenderOwnTrain(device, scene, fit);
+                RenderOwnTrain(device, fit);
             }
 
             LastCasterDraws = drawCount;
             LastSkippedHighCasters = skipped / Math.Max(1, CascadeCount);
         }
 
-        /// <param name="ignoreDepth">調査用に深度テストを行わずに描くかどうかです。影が深度テストで落ちているかを切り分けます。</param>
         /// <summary>
         /// 自分の列車を箱として影マップに描きます。BVE は自車を描かないため、そのままでは足元に影が出ません。
         /// 箱はカメラ空間で作ります。運転台から見た車体のおおよその位置です。
         /// </summary>
-        private void RenderOwnTrain(Device device, SceneState scene, CascadeFit fit)
+        private void UpdateOwnTrainGeometry(SceneState scene)
         {
             if (!Settings.OwnTrainShadow || Settings.OwnTrainLength <= 0) return;
 
@@ -310,21 +358,27 @@ namespace BveShadow.Rendering
             float z1 = Settings.OwnTrainNose;
             float z0 = z1 - Settings.OwnTrainLength;
 
-            var c = new[]
-            {
-                new Vector3(x0, y0, z0), new Vector3(x1, y0, z0), new Vector3(x1, y1, z0), new Vector3(x0, y1, z0),
-                new Vector3(x0, y0, z1), new Vector3(x1, y0, z1), new Vector3(x1, y1, z1), new Vector3(x0, y1, z1),
-            };
-            int[] faces = { 0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0 };
-            var vertices = new Vector3[faces.Length];
-            for (int i = 0; i < faces.Length; i++) vertices[i] = c[faces[i]];
+            TrainCorners[0] = new Vector3(x0, y0, z0);
+            TrainCorners[1] = new Vector3(x1, y0, z0);
+            TrainCorners[2] = new Vector3(x1, y1, z0);
+            TrainCorners[3] = new Vector3(x0, y1, z0);
+            TrainCorners[4] = new Vector3(x0, y0, z1);
+            TrainCorners[5] = new Vector3(x1, y0, z1);
+            TrainCorners[6] = new Vector3(x1, y1, z1);
+            TrainCorners[7] = new Vector3(x0, y1, z1);
+            for (int i = 0; i < TrainFaces.Length; i++) TrainVertices[i] = TrainCorners[TrainFaces[i]];
+        }
+
+        private void RenderOwnTrain(Device device, CascadeFit fit)
+        {
+            if (!Settings.OwnTrainShadow || Settings.OwnTrainLength <= 0) return;
 
             Caster.Apply(device, 0);
             device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(fit.CameraToClip));
             SetPixelConstant(device, 4, 0, 1, 0, 0);
             device.SetTexture(0, null);
             device.VertexFormat = VertexFormat.Position;
-            device.DrawUserPrimitives(PrimitiveType.TriangleList, faces.Length / 3, vertices);
+            device.DrawUserPrimitives(PrimitiveType.TriangleList, TrainVertices.Length / 3, TrainVertices);
         }
 
         private void RenderReceivers(Device device, IReadOnlyList<DrawRecord> draws, SceneState scene, int debugView, bool ignoreDepth = false)
@@ -351,8 +405,9 @@ namespace BveShadow.Rendering
             Cull currentCull = (Cull)(-1);
             int drawCount = 0;
 
-            foreach (DrawRecord draw in draws)
+            for (int drawIndex = 0; drawIndex < draws.Count; drawIndex++)
             {
+                DrawRecord draw = draws[drawIndex];
                 ModelInfo model = draw.Model;
                 if (model.Mesh.Disposed || !model.CanReceive) continue;
 
@@ -371,8 +426,7 @@ namespace BveShadow.Rendering
 
                 foreach (SubsetInfo subset in model.Subsets)
                 {
-                    // BVE が不透明パスで描いたものだけを記録しているので、わずかに半透明なマテリアルも影を受けます。
-                    // 抜き色だけのマテリアルは除きます。
+                    // 半透明の面も影を受けます。薄くする割合はマテリアルとテクスチャのアルファから求めます。
                     // 抜けのあるテクスチャの板は、設定によって影を受けません。
                     if (!model.ForceReceive && subset.IsCutout && (Settings.CutoutShadow == CutoutShadowMode.None || Settings.CutoutShadow == CutoutShadowMode.CastOnly)) continue;
 
@@ -398,24 +452,26 @@ namespace BveShadow.Rendering
         /// </summary>
         private void RenderMask(Device device, IReadOnlyList<DrawRecord> draws, SceneState scene, int debugView, Surface depth, Viewport viewport, bool ignoreDepth)
         {
-            device.SetRenderTarget(0, MaskSurface);
-            device.DepthStencilSurface = depth;
-            device.Viewport = viewport;
+            device.SetTexture(0, null);
+            SetTarget(device, MultisampleMaskSurface ?? MaskSurface, depth, viewport);
             device.Clear(ClearFlags.Target, new Color4(1, 1, 1, 1), 1, 0);
 
             RenderReceivers(device, draws, scene, debugView, ignoreDepth);
+            if (MultisampleMaskSurface != null)
+            {
+                device.StretchRectangle(MultisampleMaskSurface, MaskSurface, TextureFilter.None);
+            }
         }
 
         /// <summary>影マスクを画面へ掛けます。調査用表示のときは、そのまま置き換えます。</summary>
         private void CompositeMask(Device device, Viewport viewport, bool replace)
         {
-            var vertices = new[]
-            {
-                new OverlayVertex(viewport.X, viewport.Y, 0, 0),
-                new OverlayVertex(viewport.X + viewport.Width, viewport.Y, 1, 0),
-                new OverlayVertex(viewport.X, viewport.Y + viewport.Height, 0, 1),
-                new OverlayVertex(viewport.X + viewport.Width, viewport.Y + viewport.Height, 1, 1),
-            };
+            // マスクはターゲット全体の大きさです。部分ビューポートでも同じ画素を参照します。
+            float u0 = (float)viewport.X / MaskWidth;
+            float v0 = (float)viewport.Y / MaskHeight;
+            float u1 = (float)(viewport.X + viewport.Width) / MaskWidth;
+            float v1 = (float)(viewport.Y + viewport.Height) / MaskHeight;
+            SetQuad(viewport.X, viewport.Y, viewport.Width, viewport.Height, u0, v0, u1, v1);
 
             device.SetRenderState(RenderState.ZEnable, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
@@ -441,15 +497,15 @@ namespace BveShadow.Rendering
             device.VertexShader = null;
             device.PixelShader = Composite;
             device.VertexFormat = VertexFormat.PositionRhw | VertexFormat.Texture1;
-            device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, vertices);
+            device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, QuadVertices);
         }
 
         private void UploadReceiverFrameConstants(Device device, SceneState scene, int debugView)
         {
             int count = CascadeCount;
-            float[] far = new float[MaxCascades];
-            float[] depthBias = new float[MaxCascades];
-            float[] normalOffset = new float[MaxCascades];
+            float[] far = CascadeFar;
+            float[] depthBias = CascadeDepthBias;
+            float[] normalOffset = CascadeNormalOffset;
 
             for (int i = 0; i < MaxCascades; i++)
             {
@@ -501,6 +557,9 @@ namespace BveShadow.Rendering
             device.SetSamplerState(sampler, SamplerState.MipFilter, filter == TextureFilter.Point ? TextureFilter.None : TextureFilter.Linear);
             device.SetSamplerState(sampler, SamplerState.AddressU, address);
             device.SetSamplerState(sampler, SamplerState.AddressV, address);
+            device.SetSamplerState(sampler, SamplerState.SrgbTexture, 0);
+            device.SetSamplerState(sampler, SamplerState.MipMapLodBias, 0f);
+            device.SetSamplerState(sampler, SamplerState.MaxMipLevel, 0);
         }
 
         private void SetPixelConstant(Device device, int register, float x, float y, float z, float w)
@@ -518,6 +577,9 @@ namespace BveShadow.Rendering
             {
                 Dispose();
                 OwnerDevice = device;
+                DeviceCaps = device.Capabilities;
+                DeviceSurfaces = new DeviceSurfaces(device);
+                ExtraTargets = new SurfaceLease[Math.Max(0, DeviceCaps.SimultaneousRTCount - 1)];
             }
 
             if (Caster is null) Caster = ShaderSet.Compile(device, "ShadowCaster.hlsl");
@@ -526,34 +588,73 @@ namespace BveShadow.Rendering
 
             if (ShadowAtlas is null)
             {
-                Capabilities caps = device.Capabilities;
+                Capabilities caps = DeviceCaps;
                 int limit = Math.Min(caps.MaxTextureWidth / CascadeCount, caps.MaxTextureHeight);
                 Resolution = Math.Min(Settings.Resolution, limit);
+                if (Resolution <= 0) throw new NotSupportedException("GPU のテクスチャ上限では影マップを作れません。");
                 if (Resolution < Settings.Resolution)
                 {
                     Log.Write($"GPU のテクスチャ上限 ({caps.MaxTextureWidth}×{caps.MaxTextureHeight}px) に合わせ、影マップの解像度を {Resolution}px にしました。");
                 }
 
-                ShadowAtlas = new Texture(device, AtlasWidth, AtlasHeight, 1, Usage.RenderTarget, Format.R32F, Pool.Default);
-                ShadowSurface = ShadowAtlas.GetSurfaceLevel(0);
-                ShadowDepth = Surface.CreateDepthStencil(device, AtlasWidth, AtlasHeight, Format.D24X8, MultisampleType.None, 0, true);
+                Texture atlas = null;
+                Surface surface = null;
+                Surface depth = null;
+                try
+                {
+                    atlas = new Texture(device, AtlasWidth, AtlasHeight, 1, Usage.RenderTarget, Format.R32F, Pool.Default);
+                    surface = atlas.GetSurfaceLevel(0);
+                    depth = Surface.CreateDepthStencil(device, AtlasWidth, AtlasHeight, Format.D24X8, MultisampleType.None, 0, true);
+                    ShadowAtlas = atlas;
+                    ShadowSurface = surface;
+                    ShadowDepth = depth;
+                }
+                catch
+                {
+                    depth?.Dispose();
+                    surface?.Dispose();
+                    atlas?.Dispose();
+                    throw;
+                }
             }
 
             if (SavedState is null) SavedState = new StateBlock(device, StateBlockType.All);
 
             if (Composite is null) Composite = ShaderSet.CompilePixelShader(device, "ShadowComposite.hlsl");
 
-            using (Surface target = device.GetRenderTarget(0))
+            using (SurfaceLease target = DeviceSurfaces.RenderTarget(0))
             {
-                SurfaceDescription desc = target.Description;
-                if (MaskTexture is null || MaskWidth != desc.Width || MaskHeight != desc.Height)
+                SurfaceDescription desc = target.Value.Description;
+                if (MaskTexture is null || MaskWidth != desc.Width || MaskHeight != desc.Height
+                    || MaskMultisample != desc.MultisampleType || MaskMultisampleQuality != desc.MultisampleQuality)
                 {
-                    MaskSurface?.Dispose();
-                    MaskTexture?.Dispose();
+                    Texture texture = null;
+                    Surface surface = null;
+                    Surface multisample = null;
+                    try
+                    {
+                        texture = new Texture(device, desc.Width, desc.Height, 1, Usage.RenderTarget, Format.X8R8G8B8, Pool.Default);
+                        surface = texture.GetSurfaceLevel(0);
+                        if (desc.MultisampleType != MultisampleType.None)
+                        {
+                            multisample = Surface.CreateRenderTarget(device, desc.Width, desc.Height, Format.X8R8G8B8, desc.MultisampleType, desc.MultisampleQuality, false);
+                        }
+                    }
+                    catch
+                    {
+                        multisample?.Dispose();
+                        surface?.Dispose();
+                        texture?.Dispose();
+                        throw;
+                    }
+                    ReleaseMaskResources();
+                    MaskTexture = texture;
+                    MaskSurface = surface;
+                    MultisampleMaskSurface = multisample;
                     MaskWidth = desc.Width;
                     MaskHeight = desc.Height;
-                    MaskTexture = new Texture(device, MaskWidth, MaskHeight, 1, Usage.RenderTarget, Format.X8R8G8B8, Pool.Default);
-                    MaskSurface = MaskTexture.GetSurfaceLevel(0);
+                    MaskMultisample = desc.MultisampleType;
+                    MaskMultisampleQuality = desc.MultisampleQuality;
                 }
             }
         }
@@ -570,12 +671,13 @@ namespace BveShadow.Rendering
             {
                 Log.Write("調査データのフォルダーを作れませんでした。", ex);
                 RenderMask(device, frame.Draws, scene, Settings.DebugView, originalDepth, viewport, false);
-                device.SetRenderTarget(0, originalTarget);
+                SetTarget(device, originalTarget, null, viewport);
                 CompositeMask(device, viewport, Settings.DebugView >= 2);
                 return;
             }
 
             bool composited = false;
+            int receiverDraws = LastReceiverDraws;
             Surface copy = null;
             Surface noDepthCopy = null;
             var notes = new System.Text.StringBuilder();
@@ -595,7 +697,8 @@ namespace BveShadow.Rendering
                 DiagnosticsCapture.SaveColorSurface(device, originalTarget, Path.Combine(directory, "1_shadow_off.png"));
 
                 RenderMask(device, frame.Draws, scene, Settings.DebugView, originalDepth, viewport, false);
-                device.SetRenderTarget(0, originalTarget);
+                receiverDraws = LastReceiverDraws;
+                SetTarget(device, originalTarget, null, viewport);
                 CompositeMask(device, viewport, Settings.DebugView >= 2);
                 composited = true;
                 DiagnosticsCapture.SaveColorSurface(device, originalTarget, Path.Combine(directory, "2_shadow_on.png"));
@@ -604,13 +707,13 @@ namespace BveShadow.Rendering
                 {
                     // カスケードと影の判定を色で表した画面です。
                     RenderMask(device, frame.Draws, scene, 1, originalDepth, viewport, false);
-                    device.SetRenderTarget(0, copy);
+                    SetTarget(device, copy, null, viewport);
                     CompositeMask(device, viewport, false);
                     DiagnosticsCapture.SaveColorSurface(device, copy, Path.Combine(directory, "3_debug_view.png"));
 
                     // 深度テストを行わずに描いたものです。2 で影が出ず 5 で出るなら、影は深度テストで落ちています。
                     RenderMask(device, frame.Draws, scene, Settings.DebugView, originalDepth, viewport, true);
-                    device.SetRenderTarget(0, noDepthCopy);
+                    SetTarget(device, noDepthCopy, null, viewport);
                     CompositeMask(device, viewport, Settings.DebugView >= 2);
                     DiagnosticsCapture.SaveColorSurface(device, noDepthCopy, Path.Combine(directory, "5_no_depth_test.png"));
                 }
@@ -632,17 +735,22 @@ namespace BveShadow.Rendering
             }
             finally
             {
-                device.SetRenderTarget(0, originalTarget);
-                device.DepthStencilSurface = originalDepth;
-                device.Viewport = viewport;
-                copy?.Dispose();
-                noDepthCopy?.Dispose();
+                try
+                {
+                    SetTarget(device, originalTarget, originalDepth, viewport);
+                    LastReceiverDraws = receiverDraws;
+                }
+                finally
+                {
+                    copy?.Dispose();
+                    noDepthCopy?.Dispose();
+                }
             }
 
             if (!composited)
             {
                 RenderMask(device, frame.Draws, scene, Settings.DebugView, originalDepth, viewport, false);
-                device.SetRenderTarget(0, originalTarget);
+                SetTarget(device, originalTarget, null, viewport);
                 CompositeMask(device, viewport, Settings.DebugView >= 2);
             }
 
@@ -810,13 +918,7 @@ namespace BveShadow.Rendering
             float x0 = viewport.X + 16;
             float y0 = viewport.Y + 16;
 
-            var vertices = new[]
-            {
-                new OverlayVertex(x0, y0, 0, 0),
-                new OverlayVertex(x0 + width, y0, 1, 0),
-                new OverlayVertex(x0, y0 + height, 0, 1),
-                new OverlayVertex(x0 + width, y0 + height, 1, 1),
-            };
+            SetQuad(x0, y0, width, height, 0, 0, 1, 1);
 
             device.SetRenderState(RenderState.ZEnable, false);
             device.SetRenderState(RenderState.ZWriteEnable, false);
@@ -830,18 +932,21 @@ namespace BveShadow.Rendering
             device.VertexShader = null;
             device.PixelShader = Overlay;
             device.VertexFormat = VertexFormat.PositionRhw | VertexFormat.Texture1;
-            device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, vertices);
+            device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, QuadVertices);
+        }
+
+        private void SetQuad(float x, float y, float width, float height, float u0, float v0, float u1, float v1)
+        {
+            QuadVertices[0] = new OverlayVertex(x, y, u0, v0);
+            QuadVertices[1] = new OverlayVertex(x + width, y, u1, v0);
+            QuadVertices[2] = new OverlayVertex(x, y + height, u0, v1);
+            QuadVertices[3] = new OverlayVertex(x + width, y + height, u1, v1);
         }
 
         /// <summary>デバイスのリセット前に、D3DPOOL_DEFAULT のリソースとステートブロックを解放します。</summary>
         public void ReleaseDeviceResources()
         {
-            MaskSurface?.Dispose();
-            MaskSurface = null;
-            MaskTexture?.Dispose();
-            MaskTexture = null;
-            MaskWidth = 0;
-            MaskHeight = 0;
+            ReleaseMaskResources();
             ShadowSurface?.Dispose();
             ShadowSurface = null;
             ShadowDepth?.Dispose();
@@ -850,6 +955,20 @@ namespace BveShadow.Rendering
             ShadowAtlas = null;
             SavedState?.Dispose();
             SavedState = null;
+        }
+
+        private void ReleaseMaskResources()
+        {
+            MultisampleMaskSurface?.Dispose();
+            MultisampleMaskSurface = null;
+            MaskSurface?.Dispose();
+            MaskSurface = null;
+            MaskTexture?.Dispose();
+            MaskTexture = null;
+            MaskWidth = 0;
+            MaskHeight = 0;
+            MaskMultisample = MultisampleType.None;
+            MaskMultisampleQuality = 0;
         }
 
         public void Dispose()
@@ -865,7 +984,14 @@ namespace BveShadow.Rendering
             Composite = null;
         }
 
-        private static float IntBitsToFloat(int bits) => BitConverter.ToSingle(BitConverter.GetBytes(bits), 0);
+        [StructLayout(LayoutKind.Explicit)]
+        private struct FloatBits
+        {
+            [FieldOffset(0)] public int Int;
+            [FieldOffset(0)] public float Float;
+        }
+
+        private static float IntBitsToFloat(int bits) => new FloatBits { Int = bits }.Float;
 
         private struct SceneState
         {

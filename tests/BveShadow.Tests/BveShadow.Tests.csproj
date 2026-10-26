@@ -10,6 +10,7 @@
   <ItemGroup>
     <!-- SlimDX と BveEX に依存しない計算部分だけを、プラグイン本体と同じソースで試験します。 -->
     <Compile Include="..\..\src\BveShadow\Core\*.cs" Link="Core\%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\BveShadow\FrameMetrics.cs" Link="FrameMetrics.cs" />
     <None Include="..\..\BveShadow.ini" Link="BveShadow.ini" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

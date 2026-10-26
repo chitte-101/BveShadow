@@ -14,6 +14,7 @@ namespace BveShadow
             FilePath = Path.Combine(directory, "BveShadow.log");
             try
             {
+                if (File.Exists(FilePath)) File.Copy(FilePath, Path.Combine(directory, "BveShadow.previous.log"), true);
                 File.WriteAllText(FilePath, string.Empty, Encoding.UTF8);
             }
             catch (IOException)
@@ -22,6 +23,7 @@ namespace BveShadow
             catch (UnauthorizedAccessException)
             {
             }
+            Write("ログの記録を開始しました。");
         }
 
         public static void Write(string message)

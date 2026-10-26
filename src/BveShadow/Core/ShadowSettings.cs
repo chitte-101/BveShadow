@@ -31,7 +31,7 @@ namespace BveShadow.Core
         public int Resolution { get; private set; } = 2048;
 
         /// <summary>各カスケードが受け持つ距離の上限 [m] です。手前から順に並びます。</summary>
-        public IReadOnlyList<float> CascadeDistances { get; private set; } = new[] { 20f, 60f, 180f, 450f };
+        public IReadOnlyList<float> CascadeDistances { get; private set; } = Array.AsReadOnly(new[] { 20f, 60f, 180f, 450f });
 
         public float Strength { get; private set; } = 0.9f;
 
@@ -110,15 +110,31 @@ namespace BveShadow.Core
         /// <summary>調査用に、影マップを画面の左上に表示するかどうかです。</summary>
         public bool ShowShadowMap { get; private set; } = false;
 
-        /// <summary>シナリオを開いて約 3 秒後に、調査データを diagnostics フォルダーへ 1 回保存するかどうかです。</summary>
+        /// <summary>影を 180 フレーム描画したあと、調査データを diagnostics フォルダーへ 1 回保存するかどうかです。</summary>
         public bool AutoCapture { get; private set; } = true;
+
+        /// <summary>描画処理の所要時間と件数をログへ記録する間隔 [秒] です。0 で記録しません。</summary>
+        public int MetricsIntervalSeconds { get; private set; } = 10;
 
         public static ShadowSettings Default => new ShadowSettings();
 
         public static ShadowSettings Load(string path, ICollection<string> warnings)
         {
             if (!File.Exists(path)) return Default;
-            return Parse(File.ReadAllLines(path), warnings);
+            try
+            {
+                return Parse(File.ReadAllLines(path), warnings);
+            }
+            catch (IOException ex)
+            {
+                warnings?.Add($"設定ファイルを読めないため、初期値を使います。{ex.Message}");
+                return Default;
+            }
+            catch (UnauthorizedAccessException ex)
+            {
+                warnings?.Add($"設定ファイルへのアクセスが拒否されたため、初期値を使います。{ex.Message}");
+                return Default;
+            }
         }
 
         public static ShadowSettings Parse(IEnumerable<string> lines, ICollection<string> warnings)
@@ -191,13 +207,14 @@ namespace BveShadow.Core
                 case "debugview": DebugView = Clamp(ParseInt(value), 0, 2); return true;
                 case "showshadowmap": ShowShadowMap = ParseBool(value); return true;
                 case "autocapture": AutoCapture = ParseBool(value); return true;
+                case "metricsintervalseconds": MetricsIntervalSeconds = Clamp(ParseInt(value), 0, 3600); return true;
                 default: return false;
             }
         }
 
         private static IReadOnlyList<float> ParseCascades(string value)
         {
-            float[] distances = value.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries).Select(ParseFloat).ToArray();
+            float[] distances = value.Split(',').Select(ParseFloat).ToArray();
 
             if (distances.Length < 1 || distances.Length > 4) throw new FormatException("距離は 1〜4 個で指定してください。");
             if (distances[0] <= 0) throw new FormatException("距離は 0 より大きくしてください。");
@@ -206,7 +223,7 @@ namespace BveShadow.Core
                 if (distances[i] <= distances[i - 1]) throw new FormatException("距離は手前から順に大きくしてください。");
             }
 
-            return distances;
+            return Array.AsReadOnly(distances);
         }
 
         private static string StripComment(string line)

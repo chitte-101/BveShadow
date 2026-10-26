@@ -31,18 +31,26 @@ namespace BveShadow.Rendering
             var vertexShaders = new VertexShader[4];
             var pixelShaders = new PixelShader[4];
 
-            for (int variant = 0; variant < 4; variant++)
+            try
             {
-                Macro[] defines = Defines(variant);
-                using (ShaderBytecode vs = CompileOne(source, defines, "VSMain", "vs_3_0", resourceName))
-                using (ShaderBytecode ps = CompileOne(source, defines, "PSMain", "ps_3_0", resourceName))
+                for (int variant = 0; variant < 4; variant++)
                 {
-                    vertexShaders[variant] = new VertexShader(device, vs);
-                    pixelShaders[variant] = new PixelShader(device, ps);
+                    Macro[] defines = Defines(variant);
+                    using (ShaderBytecode vs = CompileOne(source, defines, "VSMain", "vs_3_0", resourceName))
+                    using (ShaderBytecode ps = CompileOne(source, defines, "PSMain", "ps_3_0", resourceName))
+                    {
+                        vertexShaders[variant] = new VertexShader(device, vs);
+                        pixelShaders[variant] = new PixelShader(device, ps);
+                    }
                 }
+                return new ShaderSet(vertexShaders, pixelShaders);
             }
-
-            return new ShaderSet(vertexShaders, pixelShaders);
+            catch
+            {
+                foreach (VertexShader shader in vertexShaders) shader?.Dispose();
+                foreach (PixelShader shader in pixelShaders) shader?.Dispose();
+                throw;
+            }
         }
 
         /// <summary>座標変換済みの頂点と組み合わせる、ピクセルシェーダーだけのリソースをコンパイルします。</summary>

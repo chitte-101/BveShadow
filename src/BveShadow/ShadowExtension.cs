@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 
 using SlimDX;
@@ -32,6 +33,9 @@ namespace BveShadow
         private readonly DiagnosticsCapture Capture;
         private readonly List<HarmonyPatch> Patches = new List<HarmonyPatch>();
         private readonly ShadowRules Rules;
+        private readonly FrameMetrics Metrics;
+
+        private long FrameProcessingTicks;
 
         private Device CurrentDevice;
         private bool HasFailed;
@@ -54,25 +58,33 @@ namespace BveShadow
             Recorder = new FrameRecorder(Cache);
             Capture = new DiagnosticsCapture(directory, Settings.AutoCapture);
             Renderer = new ShadowRenderer(Settings, Capture);
+            Metrics = new FrameMetrics(Settings.MetricsIntervalSeconds, Stopwatch.Frequency);
 
-            ClassMemberSet objectDrawer = BveHacker.BveTypes.GetClassInfoOf<ObjectDrawer>();
-            ClassMemberSet model = BveHacker.BveTypes.GetClassInfoOf<Model>();
-            ClassMemberSet background = BveHacker.BveTypes.GetClassInfoOf<Background>();
-            ClassMemberSet structureDrawer = BveHacker.BveTypes.GetClassInfoOf<StructureDrawer>();
+            try
+            {
+                ClassMemberSet objectDrawer = BveHacker.BveTypes.GetClassInfoOf<ObjectDrawer>();
+                ClassMemberSet model = BveHacker.BveTypes.GetClassInfoOf<Model>();
+                ClassMemberSet background = BveHacker.BveTypes.GetClassInfoOf<Background>();
+                ClassMemberSet structureDrawer = BveHacker.BveTypes.GetClassInfoOf<StructureDrawer>();
 
-            FastMethod objectDrawerDraw = objectDrawer.GetSourceMethodOf(nameof(ObjectDrawer.Draw));
-            AddPatch(objectDrawerDraw, PatchType.Prefix, OnObjectDrawerDrawing);
-            AddPatch(objectDrawerDraw, PatchType.Postfix, OnObjectDrawerDrawn);
+                FastMethod objectDrawerDraw = objectDrawer.GetSourceMethodOf(nameof(ObjectDrawer.Draw));
+                AddPatch(objectDrawerDraw, PatchType.Prefix, OnObjectDrawerDrawing);
+                AddPatch(objectDrawerDraw, PatchType.Postfix, OnObjectDrawerDrawn);
 
-            FastMethod backgroundDraw = background.GetSourceMethodOf(nameof(Background.Draw));
-            AddPatch(backgroundDraw, PatchType.Prefix, OnBackgroundDrawing);
-            AddPatch(backgroundDraw, PatchType.Postfix, OnBackgroundDrawn);
+                FastMethod backgroundDraw = background.GetSourceMethodOf(nameof(Background.Draw));
+                AddPatch(backgroundDraw, PatchType.Prefix, OnBackgroundDrawing);
+                AddPatch(backgroundDraw, PatchType.Postfix, OnBackgroundDrawn);
 
-            AddPatch(structureDrawer.GetSourceMethodOf(nameof(StructureDrawer.Draw)), PatchType.Prefix, OnStructureDrawing);
-            AddPatch(model.GetSourceMethodOf(nameof(Model.Draw)), PatchType.Prefix, OnModelDrawing);
-            AddPatch(objectDrawer.GetSourceMethodOf(nameof(ObjectDrawer.OnDeviceLost)), PatchType.Prefix, OnDeviceLost);
-
-            BveHacker.ScenarioClosed += OnScenarioClosed;
+                AddPatch(structureDrawer.GetSourceMethodOf(nameof(StructureDrawer.Draw)), PatchType.Prefix, OnStructureDrawing);
+                AddPatch(model.GetSourceMethodOf(nameof(Model.Draw)), PatchType.Prefix, OnModelDrawing);
+                AddPatch(objectDrawer.GetSourceMethodOf(nameof(ObjectDrawer.OnDeviceLost)), PatchType.Prefix, OnDeviceLost);
+                BveHacker.ScenarioClosed += OnScenarioClosed;
+            }
+            catch
+            {
+                Dispose();
+                throw;
+            }
 
             Log.Write($"BveShadow {Version} を読み込みました。解像度 {Settings.Resolution}px、カスケード {string.Join(" / ", Settings.CascadeDistances)} m、影の濃さ {Settings.Strength}。");
         }
@@ -85,8 +97,8 @@ namespace BveShadow
         private void AddPatch(FastMethod method, PatchType type, PatchInvokedEventHandler handler)
         {
             HarmonyPatch patch = HarmonyPatch.Patch(nameof(BveShadow), method.Source, type);
-            patch.Invoked += handler;
             Patches.Add(patch);
+            patch.Invoked += handler;
         }
 
         private bool IsActive => IsEnabled && !HasFailed;
@@ -95,6 +107,7 @@ namespace BveShadow
         {
             if (!IsActive) return PatchInvokationResult.DoNothing(e);
 
+            long startedAt = Metrics.Enabled ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 CurrentDevice = Direct3DProvider.Instance.Device;
@@ -105,6 +118,7 @@ namespace BveShadow
             {
                 Fail("描画の開始時に失敗しました。", ex);
             }
+            FrameProcessingTicks = Metrics.Enabled ? Stopwatch.GetTimestamp() - startedAt : 0;
             return PatchInvokationResult.DoNothing(e);
         }
 
@@ -217,19 +231,26 @@ namespace BveShadow
             if (item is System.Collections.IEnumerable sequence && !(item is string))
             {
                 System.Collections.IEnumerator enumerator = sequence.GetEnumerator();
-                while (true)
+                try
                 {
-                    object current;
-                    try
+                    while (true)
                     {
-                        if (!enumerator.MoveNext()) break;
-                        current = enumerator.Current;
+                        object current;
+                        try
+                        {
+                            if (!enumerator.MoveNext()) break;
+                            current = enumerator.Current;
+                        }
+                        catch (Exception)
+                        {
+                            break;
+                        }
+                        AddModelsFrom(current, models, depth + 1);
                     }
-                    catch (Exception)
-                    {
-                        break;
-                    }
-                    AddModelsFrom(current, models, depth + 1);
+                }
+                finally
+                {
+                    (enumerator as IDisposable)?.Dispose();
                 }
             }
         }
@@ -241,9 +262,16 @@ namespace BveShadow
 
             if (!IsActive || CurrentDevice is null) return PatchInvokationResult.DoNothing(e);
 
+            long startedAt = Metrics.Enabled ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 Renderer.Render(CurrentDevice, Recorder);
+                if (Metrics.Enabled)
+                {
+                    long timestamp = Stopwatch.GetTimestamp();
+                    string sample = Metrics.AddFrame(timestamp, FrameProcessingTicks + timestamp - startedAt, Recorder.Draws.Count);
+                    if (sample != null) Log.Write(sample);
+                }
             }
             catch (Exception ex)
             {
@@ -274,6 +302,7 @@ namespace BveShadow
         {
             if (!Recorder.IsRecording || CurrentDevice is null) return PatchInvokationResult.DoNothing(e);
 
+            long startedAt = Metrics.Enabled ? Stopwatch.GetTimestamp() : 0;
             try
             {
                 bool skipZWrite = e.Args.Length >= 2 && e.Args[1] is bool b && b;
@@ -284,19 +313,25 @@ namespace BveShadow
                 Recorder.EndFrame();
                 Fail("モデルの記録に失敗しました。", ex);
             }
+            if (Metrics.Enabled) FrameProcessingTicks += Stopwatch.GetTimestamp() - startedAt;
             return PatchInvokationResult.DoNothing(e);
         }
 
         private PatchInvokationResult OnDeviceLost(object sender, PatchInvokedEventArgs e)
         {
-            Renderer.ReleaseDeviceResources();
+            Recorder.EndFrame();
+            CurrentDevice = null;
+            try { Renderer.ReleaseDeviceResources(); }
+            catch (Exception ex) { Fail("デバイスの解放に失敗しました。", ex); }
             return PatchInvokationResult.DoNothing(e);
         }
 
         private void OnScenarioClosed(EventArgs e)
         {
             Recorder.EndFrame();
+            CurrentDevice = null;
             Cache.Clear();
+            Metrics.Reset();
             NamesReady = false;
             Renderer.ReleaseDeviceResources();
             Renderer.ResetDiagnostics();
@@ -309,7 +344,7 @@ namespace BveShadow
             Log.Write(message + " このセッションでは影の描画を停止します。", ex);
             try
             {
-                Renderer.ReleaseDeviceResources();
+                Renderer.Dispose();
             }
             catch (Exception)
             {
@@ -322,9 +357,12 @@ namespace BveShadow
 
         public override void Dispose()
         {
+            Recorder.EndFrame();
+            CurrentDevice = null;
             BveHacker.ScenarioClosed -= OnScenarioClosed;
             foreach (HarmonyPatch patch in Patches) patch.Dispose();
             Patches.Clear();
+            Cache.Clear();
             Renderer.Dispose();
         }
     }

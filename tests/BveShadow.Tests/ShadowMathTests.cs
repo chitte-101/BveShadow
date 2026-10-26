@@ -83,6 +83,29 @@ namespace BveShadow.Tests
         }
 
         [Theory]
+        [InlineData(float.NaN)]
+        [InlineData(float.PositiveInfinity)]
+        [InlineData(float.NegativeInfinity)]
+        public void RejectsNonFiniteProjectionScales(float value)
+        {
+            Matrix4x4 projection = PerspectiveFovLH(MathF.PI / 3, 2, 0.5f, 1500);
+            projection.M11 = value;
+            Assert.False(CameraProjection.TryFrom(projection, out _));
+
+            projection = PerspectiveFovLH(MathF.PI / 3, 2, 0.5f, 1500);
+            projection.M44 = value;
+            Assert.False(CameraProjection.TryFrom(projection, out _));
+        }
+
+        [Fact]
+        public void RejectsProjectionWithInfiniteFarDistance()
+        {
+            Matrix4x4 projection = PerspectiveFovLH(MathF.PI / 3, 2, 0.5f, 1500);
+            projection.M33 = projection.M34;
+            Assert.False(CameraProjection.TryFrom(projection, out _));
+        }
+
+        [Theory]
         [InlineData(0.1f, 20f)]
         [InlineData(20f, 60f)]
         [InlineData(60f, 180f)]
@@ -93,6 +116,21 @@ namespace BveShadow.Tests
             BoundingSphere sphere = ShadowMath.SliceBoundingSphere(p, near, far);
 
             foreach (Vector3 corner in SliceCorners(p, near, far))
+            {
+                Assert.True(Vector3.Distance(corner, sphere.Center) <= sphere.Radius * 1.0001f);
+            }
+        }
+
+        [Fact]
+        public void ThinDistantSliceHasFiniteBounds()
+        {
+            var projection = new CameraProjection(100000f, 100000f, 0.1f, 1e21f, 1);
+            BoundingSphere sphere = ShadowMath.SliceBoundingSphere(projection, 1e20f, 1.000001e20f);
+
+            Assert.True(float.IsFinite(sphere.Center.Z));
+            Assert.True(float.IsFinite(sphere.Radius));
+            Assert.True(sphere.Radius > 0);
+            foreach (Vector3 corner in SliceCorners(projection, 1e20f, 1.000001e20f))
             {
                 Assert.True(Vector3.Distance(corner, sphere.Center) <= sphere.Radius * 1.0001f);
             }
@@ -118,6 +156,24 @@ namespace BveShadow.Tests
 
                 // 光源側へ 150 m 離れた物体も影マップに入ります。
                 AssertInsideClip(Vector3.Transform(corner - travelCamera * 150, fit.CameraToClip));
+            }
+        }
+
+        [Theory]
+        [InlineData(512)]
+        [InlineData(2048)]
+        [InlineData(4096)]
+        public void TexelSnappingKeepsEntireFittedSphereInsideCascade(int resolution)
+        {
+            const float radius = 100;
+            float originalTexel = 2 * radius / resolution;
+            var sphere = new BoundingSphere(new Vector3(originalTexel * 0.9f, -originalTexel * 0.1f, 0), radius);
+            CascadeFit fit = ShadowMath.FitCascade(sphere, Matrix4x4.Identity, Matrix4x4.Identity, resolution, 150);
+
+            foreach (Vector3 axis in new[] { Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ })
+            {
+                AssertInsideClip(Vector3.Transform(sphere.Center + axis * radius, fit.CameraToClip));
+                AssertInsideClip(Vector3.Transform(sphere.Center - axis * radius, fit.CameraToClip));
             }
         }
 
@@ -232,6 +288,32 @@ namespace BveShadow.Tests
 
             Assert.Equal(new Vector3(1, 0, 5), transformed.Center);
             Assert.Equal(6f, transformed.Radius, 5);
+        }
+
+        [Fact]
+        public void BoundingSphereTransformContainsShearedGeometry()
+        {
+            var sphere = new BoundingSphere(Vector3.Zero, 1);
+            Matrix4x4 shear = Matrix4x4.Identity;
+            shear.M12 = 1;
+            BoundingSphere transformed = sphere.Transform(shear);
+
+            for (int i = 0; i < 360; i++)
+            {
+                float angle = MathF.PI * i / 180;
+                Vector3 point = Vector3.Transform(new Vector3(MathF.Cos(angle), MathF.Sin(angle), 0), shear);
+                Assert.True(Vector3.Distance(point, transformed.Center) <= transformed.Radius * 1.00001f);
+            }
+        }
+
+        [Theory]
+        [InlineData(0)]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void CascadeFitRejectsUnusableResolution(int resolution)
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => ShadowMath.FitCascade(
+                new BoundingSphere(Vector3.Zero, 10), Matrix4x4.Identity, Matrix4x4.Identity, resolution, 150));
         }
     }
 }

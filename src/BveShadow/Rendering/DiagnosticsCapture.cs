@@ -23,6 +23,7 @@ namespace BveShadow.Rendering
         private readonly bool AutoCapture;
 
         private int FrameCount;
+        private int DirectoryCount;
         private bool HasAutoCaptured;
 
         public DiagnosticsCapture(string pluginDirectory, bool autoCapture)
@@ -68,7 +69,7 @@ namespace BveShadow.Rendering
 
         public string CreateDirectory()
         {
-            string path = Path.Combine(BaseDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss"));
+            string path = Path.Combine(BaseDirectory, DateTime.Now.ToString("yyyyMMdd-HHmmss-fff") + "-" + (++DirectoryCount));
             Directory.CreateDirectory(path);
             return path;
         }
@@ -104,20 +105,27 @@ namespace BveShadow.Rendering
                     using (var bitmap = new Bitmap(desc.Width, desc.Height, PixelFormat.Format32bppRgb))
                     {
                         BitmapData bits = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, desc.Width, desc.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                        var row = new byte[desc.Width * 4];
-                        for (int y = 0; y < desc.Height; y++)
+                        try
                         {
-                            data.Data.Position = (long)y * data.Pitch;
-                            data.Data.Read(row, 0, row.Length);
-                            Marshal.Copy(row, 0, bits.Scan0 + y * bits.Stride, row.Length);
+                            var row = new byte[desc.Width * 4];
+                            for (int y = 0; y < desc.Height; y++)
+                            {
+                                data.Data.Position = (long)y * data.Pitch;
+                                data.Data.Read(row, 0, row.Length);
+                                Marshal.Copy(row, 0, bits.Scan0 + y * bits.Stride, row.Length);
+                            }
                         }
-                        bitmap.UnlockBits(bits);
+                        finally
+                        {
+                            bitmap.UnlockBits(bits);
+                        }
                         bitmap.Save(path, ImageFormat.Png);
                     }
                 }
                 finally
                 {
                     readback.UnlockRectangle();
+                    data.Data.Dispose();
                 }
             }
             finally
@@ -135,6 +143,7 @@ namespace BveShadow.Rendering
         public static void SaveDepthSurface(Device device, Surface source, string path, int tileCount, out float minDepth, out int coveredPixels)
         {
             SurfaceDescription desc = source.Description;
+            if (desc.Format != Format.R32F) throw new ArgumentException("影マップは R32F 形式である必要があります。", nameof(source));
             using (Surface readback = Surface.CreateOffscreenPlain(device, desc.Width, desc.Height, Format.R32F, Pool.SystemMemory))
             {
                 device.GetRenderTargetData(source, readback);
@@ -154,6 +163,7 @@ namespace BveShadow.Rendering
                 finally
                 {
                     readback.UnlockRectangle();
+                    data.Data.Dispose();
                 }
 
                 minDepth = 1;
@@ -168,8 +178,7 @@ namespace BveShadow.Rendering
                 }
 
                 // カスケードごとに濃淡を引き伸ばします。手前のカスケードは深度の幅が狭く、全体でそろえると真っ平らに見えるためです。
-                int tiles = Math.Max(1, tileCount);
-                int tileWidth = desc.Width / tiles;
+                int tiles = Math.Max(1, Math.Min(desc.Width, tileCount));
                 var tileMin = new float[tiles];
                 var tileRange = new float[tiles];
                 for (int t = 0; t < tiles; t++)
@@ -177,10 +186,10 @@ namespace BveShadow.Rendering
                     float lo = 1, hi = 0;
                     for (int y = 0; y < desc.Height; y++)
                     {
-                        for (int x = t * tileWidth; x < (t + 1) * tileWidth; x++)
+                        for (int x = t * desc.Width / tiles; x < (t + 1) * desc.Width / tiles; x++)
                         {
                             float d = depths[y * desc.Width + x];
-                            if (d >= 0.99999f) continue;
+                            if (!(d < 0.99999f)) continue;
                             if (d < lo) lo = d;
                             if (d > hi) hi = d;
                         }
@@ -192,19 +201,25 @@ namespace BveShadow.Rendering
                 using (var bitmap = new Bitmap(desc.Width, desc.Height, PixelFormat.Format32bppRgb))
                 {
                     BitmapData bits = bitmap.LockBits(new System.Drawing.Rectangle(0, 0, desc.Width, desc.Height), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
-                    var row = new int[desc.Width];
-                    for (int y = 0; y < desc.Height; y++)
+                    try
                     {
-                        for (int x = 0; x < desc.Width; x++)
+                        var row = new int[desc.Width];
+                        for (int y = 0; y < desc.Height; y++)
                         {
-                            float d = depths[y * desc.Width + x];
-                            int t = Math.Min(tiles - 1, x / tileWidth);
-                            int v = d >= 0.99999f ? 255 : (int)(Math.Max(0, Math.Min(1, (d - tileMin[t]) / tileRange[t])) * 230);
-                            row[x] = (v << 16) | (v << 8) | v;
+                            for (int x = 0; x < desc.Width; x++)
+                            {
+                                float d = depths[y * desc.Width + x];
+                                int t = Math.Min(tiles - 1, ((x + 1) * tiles - 1) / desc.Width);
+                                int v = !(d < 0.99999f) ? 255 : (int)(Math.Max(0, Math.Min(1, (d - tileMin[t]) / tileRange[t])) * 230);
+                                row[x] = (v << 16) | (v << 8) | v;
+                            }
+                            Marshal.Copy(row, 0, bits.Scan0 + y * bits.Stride, desc.Width);
                         }
-                        Marshal.Copy(row, 0, bits.Scan0 + y * bits.Stride, desc.Width);
                     }
-                    bitmap.UnlockBits(bits);
+                    finally
+                    {
+                        bitmap.UnlockBits(bits);
+                    }
                     bitmap.Save(path, ImageFormat.Png);
                 }
             }

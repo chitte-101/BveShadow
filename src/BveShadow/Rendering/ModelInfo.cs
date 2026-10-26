@@ -135,17 +135,11 @@ namespace BveShadow.Rendering
         /// <summary>カメラ空間へ移したときの、モデルのいちばん低い点の高さ [m] を返します。</summary>
         public float MinCameraHeight(System.Numerics.Matrix4x4 modelToCamera)
         {
-            float lowest = float.MaxValue;
-            for (int i = 0; i < 8; i++)
-            {
-                var corner = new NVector3(
-                    (i & 1) == 0 ? LocalMin.X : LocalMax.X,
-                    (i & 2) == 0 ? LocalMin.Y : LocalMax.Y,
-                    (i & 4) == 0 ? LocalMin.Z : LocalMax.Z);
-                float y = NVector3.Transform(corner, modelToCamera).Y;
-                if (y < lowest) lowest = y;
-            }
-            return lowest;
+            // Y 成分が最小になる端点は、各軸の係数の符号で決まります。
+            float x = modelToCamera.M12 >= 0 ? LocalMin.X : LocalMax.X;
+            float y = modelToCamera.M22 >= 0 ? LocalMin.Y : LocalMax.Y;
+            float z = modelToCamera.M32 >= 0 ? LocalMin.Z : LocalMax.Z;
+            return x * modelToCamera.M12 + y * modelToCamera.M22 + z * modelToCamera.M32 + modelToCamera.M42;
         }
 
         private static BoundingSphere ComputeBounds(Mesh mesh, int positionOffset, out NVector3 boxMin, out NVector3 boxMax)
@@ -193,11 +187,21 @@ namespace BveShadow.Rendering
             }
             finally
             {
-                if (stream != null) mesh.UnlockVertexBuffer();
+                if (stream != null)
+                {
+                    try { mesh.UnlockVertexBuffer(); }
+                    finally { stream.Dispose(); }
+                }
             }
         }
 
-        private static readonly Dictionary<Texture, bool> CutoutCache = new Dictionary<Texture, bool>();
+        private sealed class TextureClassification
+        {
+            public bool IsCutout;
+        }
+
+        // この表だけを理由に、使い終わったテクスチャを保持しないようにします。
+        private static ConditionalWeakTable<Texture, TextureClassification> CutoutCache = new ConditionalWeakTable<Texture, TextureClassification>();
 
         /// <summary>
         /// テクスチャに抜け (アルファの小さい画素) があるかどうかを調べます。
@@ -206,10 +210,10 @@ namespace BveShadow.Rendering
         private static bool HasTransparentTexels(Texture texture)
         {
             if (texture is null || texture.Disposed) return false;
-            if (CutoutCache.TryGetValue(texture, out bool cached)) return cached;
+            if (CutoutCache.TryGetValue(texture, out TextureClassification cached)) return cached.IsCutout;
 
             bool result = Scan(texture);
-            CutoutCache[texture] = result;
+            CutoutCache.Add(texture, new TextureClassification { IsCutout = result });
             return result;
         }
 
@@ -227,6 +231,7 @@ namespace BveShadow.Rendering
                     case Format.A8R8G8B8:
                     case Format.A1R5G5B5:
                     case Format.A4R4G4B4:
+                    case Format.Dxt1:
                     case Format.Dxt3:
                     case Format.Dxt5:
                         return true;
@@ -241,7 +246,7 @@ namespace BveShadow.Rendering
             }
         }
 
-        public static void ClearTextureCache() => CutoutCache.Clear();
+        public static void ClearTextureCache() => CutoutCache = new ConditionalWeakTable<Texture, TextureClassification>();
 
         private static NVector3 ToVector3(Color4 c) => new NVector3(c.Red, c.Green, c.Blue);
     }
@@ -249,7 +254,13 @@ namespace BveShadow.Rendering
     /// <summary>BVE のモデルオブジェクトから <see cref="ModelInfo"/> を引くキャッシュです。</summary>
     internal sealed class ModelInfoCache
     {
-        private readonly Dictionary<object, ModelInfo> Items = new Dictionary<object, ModelInfo>(new ReferenceComparer());
+        private struct CacheEntry
+        {
+            public Mesh Mesh;
+            public ModelInfo Info;
+        }
+
+        private readonly Dictionary<object, CacheEntry> Items = new Dictionary<object, CacheEntry>(new ReferenceComparer());
         private Dictionary<object, string> Names = new Dictionary<object, string>(new ReferenceComparer());
         private HashSet<object> SignalModels = new HashSet<object>(new ReferenceComparer());
         private bool SignalsReceive = true;
@@ -279,21 +290,22 @@ namespace BveShadow.Rendering
             Names = map;
             Rules = rules ?? BveShadow.Core.ShadowRules.Empty;
             Items.Clear();
+            ModelInfo.ClearTextureCache();
         }
 
         public ModelInfo Get(object modelSource)
         {
             Model model = Model.FromSource(modelSource);
 
-            if (Items.TryGetValue(modelSource, out ModelInfo info))
+            Mesh mesh = model.Mesh;
+            if (Items.TryGetValue(modelSource, out CacheEntry entry))
             {
                 // BVE が同じオブジェクトを別の形状で使い回すことがあります。
                 // 覚えている Mesh と今の Mesh が同じで、まだ破棄されていないときだけ使い回します。
-                if (info is null) return null;
-                if (!info.Mesh.Disposed && ReferenceEquals(info.Mesh, model.Mesh)) return info;
+                if (ReferenceEquals(entry.Mesh, mesh) && (mesh is null || !mesh.Disposed)) return entry.Info;
             }
 
-            info = ModelInfo.Create(model);
+            ModelInfo info = ModelInfo.Create(model);
             if (info != null)
             {
                 if (Names.TryGetValue(modelSource, out string name)) info.Name = name;
@@ -304,7 +316,7 @@ namespace BveShadow.Rendering
                 info.ForceReceive = (flags & BveShadow.Core.ShadowFlags.AlwaysReceiveShadow) != 0;
                 if (!SignalsReceive && SignalModels.Contains(modelSource) && !info.ForceReceive) info.CanReceive = false;
             }
-            Items[modelSource] = info;
+            Items[modelSource] = new CacheEntry { Mesh = mesh, Info = info };
             return info;
         }
 

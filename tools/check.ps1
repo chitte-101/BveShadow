@@ -1,0 +1,38 @@
+[CmdletBinding()]
+param(
+    [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
+    [switch]$Render,
+    [string]$Output,
+    [string]$ShaderDirectory,
+    [string]$ShaderCompiler
+)
+
+$ErrorActionPreference = 'Stop'
+$repoPath = Split-Path -Parent $PSScriptRoot
+if (-not $Output) { $Output = Join-Path $repoPath ('artifacts\checks-' + (Get-Date -Format 'yyyyMMdd-HHmmss')) }
+$Output = [IO.Path]::GetFullPath($Output)
+New-Item -ItemType Directory -Path $Output -Force | Out-Null
+
+function Invoke-Dotnet([string[]]$Arguments) {
+    & dotnet @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "dotnet $($Arguments -join ' ') failed (exit $LASTEXITCODE)." }
+}
+
+Push-Location $repoPath
+try {
+    Invoke-Dotnet @('build', 'src\BveShadow\BveShadow.csproj', '-c', $Configuration)
+    Invoke-Dotnet @('test', 'tests\BveShadow.Tests\BveShadow.Tests.csproj', '-c', $Configuration,
+        '--logger', 'trx;LogFileName=core.trx', '--results-directory', $Output)
+    & (Join-Path $PSScriptRoot 'check-shaders.ps1') -Compiler $ShaderCompiler
+    # Architecture/source-root comparison builds may share obj/. Always compile the executable for this run.
+    Invoke-Dotnet @('build', 'tools\RenderCheck\RenderCheck.csproj', '-c', $Configuration, '--no-incremental')
+    if ($Render) {
+        $renderExe = Join-Path $PSScriptRoot "RenderCheck\bin\$Configuration\net48\BveShadow.RenderCheck.exe"
+        $renderArguments = @('--output', (Join-Path $Output 'render'))
+        if ($ShaderDirectory) { $renderArguments += @('--shader-dir', [IO.Path]::GetFullPath($ShaderDirectory)) }
+        & $renderExe @renderArguments
+        if ($LASTEXITCODE -ne 0) { throw "Hardware rendering checks failed (exit $LASTEXITCODE). See $Output\render\report.json" }
+    }
+    Write-Host "Checks passed. Results: $Output"
+}
+finally { Pop-Location }

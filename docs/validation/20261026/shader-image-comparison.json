@@ -1,0 +1,70 @@
+[
+  {
+    "name": "opaque-shadow",
+    "identicalPng": true
+  },
+  {
+    "name": "alpha-caster",
+    "identicalPng": true
+  },
+  {
+    "name": "alpha-receiver",
+    "identicalPng": true
+  },
+  {
+    "name": "emissive-unchanged",
+    "identicalPng": true
+  },
+  {
+    "name": "back-facing",
+    "identicalPng": true
+  },
+  {
+    "name": "outside-atlas",
+    "identicalPng": true
+  },
+  {
+    "name": "distance-fade",
+    "identicalPng": true
+  },
+  {
+    "name": "fade-complete",
+    "identicalPng": true
+  },
+  {
+    "name": "fog-fade",
+    "identicalPng": true
+  },
+  {
+    "name": "cascade-0",
+    "identicalPng": true
+  },
+  {
+    "name": "cascade-1",
+    "identicalPng": true
+  },
+  {
+    "name": "cascade-2",
+    "identicalPng": true
+  },
+  {
+    "name": "cascade-3",
+    "identicalPng": true
+  },
+  {
+    "name": "atlas-boundary",
+    "identicalPng": true
+  },
+  {
+    "name": "position-only",
+    "identicalPng": true
+  },
+  {
+    "name": "position-normal",
+    "identicalPng": true
+  },
+  {
+    "name": "position-uv",
+    "identicalPng": true
+  }
+]
