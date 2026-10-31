@@ -1,31 +1,107 @@
 #!/bin/sh
-# シェーダーを BVE を起動せずにコンパイルして、文法の誤りをその場で見つけます。
-# Windows SDK の fxc.exe を使います。実行時と同じ 4 通りの組み合わせを試します。
+# シェーダーを BVE を起動せずにコンパイルして、文法の誤りと命令の枠の数を確かめます (Git Bash などで動かします)。
+# Windows SDK の fxc.exe を使います。どのファイルをどのプロファイルでコンパイルするかは、本体の呼び出し
+# (ShaderSet.Compile と ShaderSet.CompilePixelShader) から読み取ります (check-shaders.ps1 と同じ決まりです)。
+#   ShaderSet.Compile の物: 頂点・ピクセルシェーダーの組を変種の数だけ (bit0 = HAS_NORMAL、bit1 = HAS_UV、BVESHADOW = 1)。
+#   CompilePixelShader の物: ピクセルシェーダーだけを、定義なしで、呼び出しに書いたプロファイル (無ければ既定) で。
+# Shaders フォルダーのどのファイルも、どちらかで呼ばれていなければ失敗にします。
+# 使い方: sh tools/check-shaders.sh [-Report <命令の枠の表を書く Markdown ファイル>]
 set -e
+REPORT=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -Report|--report) REPORT="$2"; shift 2 ;;
+    *) echo "分からない引数です: $1"; exit 2 ;;
+  esac
+done
 FXC=$(ls "/c/Program Files (x86)/Windows Kits/10/bin/"*/x64/fxc.exe 2>/dev/null | tail -1)
 if [ -z "$FXC" ]; then echo "fxc.exe が見つかりません。Windows SDK をインストールしてください。"; exit 1; fi
-DIR=$(dirname "$0")/../src/BveShadow/Shaders
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+SRC="$ROOT/src/BveShadow"
+DIR="$SRC/Shaders"
+SET="$SRC/Rendering/ShaderSet.cs"
+
+VS_PROFILE=$(grep -oE '"VSMain", *"vs_[0-9]_[0-9]"' "$SET" | head -1 | grep -oE 'vs_[0-9]_[0-9]')
+PS_PROFILE=$(grep -oE '"PSMain", *"ps_[0-9]_[0-9]"' "$SET" | head -1 | grep -oE 'ps_[0-9]_[0-9]')
+DEFAULT_PS=$(grep -oE 'string profile *= *"ps_[0-9]_[0-9]"' "$SET" | head -1 | grep -oE 'ps_[0-9]_[0-9]')
+VARIANTS=$(grep -oE 'new VertexShader\[[0-9]+\]' "$SET" | head -1 | grep -oE '[0-9]+')
+if [ -z "$VS_PROFILE" ] || [ -z "$PS_PROFILE" ] || [ -z "$DEFAULT_PS" ] || [ -z "$VARIANTS" ]; then
+  echo "ShaderSet.cs からプロファイルと変種の数を読み取れません。"; exit 1
+fi
+
 OUT=$(mktemp -d)
-STATUS=0
-for f in "$DIR"/ShadowCaster.hlsl "$DIR"/GlassCaster.hlsl "$DIR"/ShadowReceiver.hlsl "$DIR"/AoDepth.hlsl "$DIR"/AoUnlit.hlsl "$DIR"/LocalLight.hlsl "$DIR"/SpotCaster.hlsl "$DIR"/FakeShadow.hlsl; do
-  for v in 0 1 2 3; do
+trap 'rm -rf "$OUT"' EXIT
+# 1 行に 1 つ: 「ファイル 入口 プロファイル 変種 定義(,区切り)」
+LIST="$OUT/programs.txt"
+: > "$LIST"
+for f in $(grep -rhoE --include=*.cs 'ShaderSet\.Compile\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *\)' "$SRC" | grep -oE '[A-Za-z0-9_]+\.hlsl' | awk '!seen[$0]++'); do
+  v=0
+  while [ $v -lt "$VARIANTS" ]; do
     DEFS=""
-    [ $((v & 1)) -ne 0 ] && DEFS="$DEFS -DHAS_NORMAL=1"
-    [ $((v & 2)) -ne 0 ] && DEFS="$DEFS -DHAS_UV=1"
-    for e in VSMain:vs_3_0 PSMain:ps_3_0; do
-      ENTRY=${e%%:*}; PROFILE=${e##*:}
-      if ! "$FXC" -nologo -T "$PROFILE" -E "$ENTRY" $DEFS -Fo "$OUT/o.bin" "$f" > "$OUT/log.txt" 2>&1; then
-        echo "NG: $(basename "$f") $ENTRY ($PROFILE) variant=$v"; cat "$OUT/log.txt"; STATUS=1
-      fi
-    done
+    [ $((v & 1)) -ne 0 ] && DEFS="${DEFS}HAS_NORMAL=1,"
+    [ $((v & 2)) -ne 0 ] && DEFS="${DEFS}HAS_UV=1,"
+    DEFS="${DEFS}BVESHADOW=1"
+    echo "$f VSMain $VS_PROFILE $v $DEFS" >> "$LIST"
+    echo "$f PSMain $PS_PROFILE $v $DEFS" >> "$LIST"
+    v=$((v + 1))
   done
 done
-"$FXC" -nologo -T ps_2_0 -E PSMain -Fo "$OUT/o.bin" "$DIR/ShadowOverlay.hlsl" > "$OUT/log.txt" 2>&1 || { echo "NG: ShadowOverlay.hlsl"; cat "$OUT/log.txt"; STATUS=1; }
-"$FXC" -nologo -T ps_2_0 -E PSMain -Fo "$OUT/o.bin" "$DIR/LightComposite.hlsl" > "$OUT/log.txt" 2>&1 || { echo "NG: LightComposite.hlsl"; cat "$OUT/log.txt"; STATUS=1; }
-"$FXC" -nologo -T ps_2_0 -E PSMain -Fo "$OUT/o.bin" "$DIR/ShadowComposite.hlsl" > "$OUT/log.txt" 2>&1 || { echo "NG: ShadowComposite.hlsl"; cat "$OUT/log.txt"; STATUS=1; }
-for f in AmbientOcclusion AoBlur SunProbe ColorGrade Bloom SkyTint; do
-  "$FXC" -nologo -T ps_3_0 -E PSMain -Fo "$OUT/o.bin" "$DIR/$f.hlsl" > "$OUT/log.txt" 2>&1 || { echo "NG: $f.hlsl"; cat "$OUT/log.txt"; STATUS=1; }
+grep -rhoE --include=*.cs 'ShaderSet\.CompilePixelShader\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *(, *"ps_[0-9]_[0-9]" *)?\)' "$SRC" \
+  | sed -E 's/.*"([A-Za-z0-9_]+\.hlsl)" *(, *"(ps_[0-9]_[0-9])")? *\)$/\1 \3/' \
+  | while read -r f p; do
+      [ -z "$p" ] && p="$DEFAULT_PS"
+      echo "$f PSMain $p - -"
+    done | awk '!seen[$0]++' >> "$LIST"
+
+# Shaders フォルダーのファイルと、呼び出しの名前が合うかを確かめます。
+STATUS=0
+for path in "$DIR"/*.hlsl; do
+  name=$(basename "$path")
+  if ! awk -v n="$name" '$1 == n { found = 1 } END { exit !found }' "$LIST"; then
+    echo "NG: $name は本体のどこからもコンパイルされません。"; STATUS=1
+  fi
 done
-rm -rf "$OUT"
-[ $STATUS -eq 0 ] && echo "シェーダーのコンパイル確認: すべて成功"
+for name in $(awk '{ print $1 }' "$LIST" | sort -u); do
+  [ -f "$DIR/$name" ] || { echo "NG: 呼び出しにある $name が Shaders フォルダーにありません。"; STATUS=1; }
+done
+
+TABLE="$OUT/table.md"
+: > "$TABLE"
+COUNT=0
+while read -r f e p v d; do
+  set --
+  if [ "$d" != "-" ]; then
+    OLDIFS=$IFS; IFS=,
+    for def in $d; do set -- "$@" "-D$def"; done
+    IFS=$OLDIFS
+  fi
+  rm -f "$OUT/o.asm"
+  if ! "$FXC" -nologo -O3 -T "$p" -E "$e" "$@" -Fo "$OUT/o.bin" -Fc "$OUT/o.asm" "$DIR/$f" < /dev/null > "$OUT/log.txt" 2>&1; then
+    echo "NG: $f $e ($p) variant=$v"; cat "$OUT/log.txt"; STATUS=1; continue
+  fi
+  LINE=$(grep -oE 'approximately [0-9]+ instruction slots? used( \([0-9]+ texture, [0-9]+ arithmetic\))?' "$OUT/o.asm" | tail -1)
+  SLOTS=$(echo "$LINE" | sed -E 's/approximately ([0-9]+).*/\1/')
+  TEX=$(echo "$LINE" | sed -nE 's/.*\(([0-9]+) texture, ([0-9]+) arithmetic\)/\1/p')
+  ALU=$(echo "$LINE" | sed -nE 's/.*\(([0-9]+) texture, ([0-9]+) arithmetic\)/\2/p')
+  DETAIL=""
+  [ -n "$TEX" ] && DETAIL=" ($TEX texture, $ALU arithmetic)"
+  printf '%-22s %-6s %-6s variant %-2s %5s slots%s\n' "$f" "$e" "$p" "$v" "$SLOTS" "$DETAIL"
+  DTEXT=$(echo "$d" | tr ',' ' ')
+  echo "| $f | $e | $p | $v | $DTEXT | $SLOTS | $TEX | $ALU |" >> "$TABLE"
+  COUNT=$((COUNT + 1))
+done < "$LIST"
+
+if [ -n "$REPORT" ]; then
+  {
+    echo "# シェーダーの命令の枠 (fxc /O3)"
+    echo ""
+    echo "fxc: $FXC"
+    echo ""
+    echo "| ファイル | 入口 | プロファイル | 変種 | 定義 | 枠 | テクスチャ | 演算 |"
+    echo "| --- | --- | --- | --- | --- | ---: | ---: | ---: |"
+    cat "$TABLE"
+  } > "$REPORT"
+  echo "命令の枠の表: $REPORT"
+fi
+[ $STATUS -eq 0 ] && echo "シェーダーのコンパイル確認: $COUNT 個のプログラムがすべて成功"
 exit $STATUS

@@ -1,8 +1,20 @@
 ﻿[CmdletBinding()]
-param([string]$Compiler)
+param(
+    [string]$Compiler,
+    # 命令の枠 (fxc の「approximately N instruction slots used」) の表を Markdown で書くファイルです。
+    [string]$Report
+)
+
+# シェーダーを BVE を起動せずにコンパイルして、文法の誤りと命令の枠の数を確かめます。
+# どのファイルをどのプロファイルでコンパイルするかは、本体の呼び出し (ShaderSet.Compile と ShaderSet.CompilePixelShader) から読み取ります。
+# ShaderSet.Compile の物は、実行時と同じく頂点・ピクセルシェーダーの組を変種の数だけ (bit0 = HAS_NORMAL、bit1 = HAS_UV、BVESHADOW = 1)、
+# CompilePixelShader の物は、ピクセルシェーダーだけを定義なしでコンパイルします。Shaders フォルダーのどのファイルも、どちらかで呼ばれていなければ失敗にします。
+# ShaderSet の変種の作り方 (Defines) を変えたときは、下の Get-VariantDefines も合わせてください。
 
 $ErrorActionPreference = 'Stop'
 $repoPath = Split-Path -Parent $PSScriptRoot
+$sourcePath = Join-Path $repoPath 'src\BveShadow'
+$shaderPath = Join-Path $sourcePath 'Shaders'
 if (-not $Compiler) {
     $sdkPath = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
     $Compiler = Get-ChildItem -Path "$sdkPath\*\x64\fxc.exe" -ErrorAction SilentlyContinue |
@@ -12,32 +24,113 @@ if (-not $Compiler -or -not (Test-Path -LiteralPath $Compiler)) {
     throw 'fxc.exe was not found. Install the Windows SDK or pass -Compiler with its full path.'
 }
 
-$scratchPath = Join-Path ([IO.Path]::GetTempPath()) ('BveShadow-shaders-' + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $scratchPath | Out-Null
-$compiledCount = 0
-try {
-    foreach ($shaderName in @('ShadowCaster', 'GlassCaster', 'ShadowReceiver', 'AoDepth', 'ShadowOverlay', 'ShadowComposite', 'AmbientOcclusion', 'AoBlur', 'SunProbe')) {
-        $shaderPath = Join-Path $repoPath "src\BveShadow\Shaders\$shaderName.hlsl"
-        $variantCount = if ($shaderName -in @('ShadowCaster', 'GlassCaster', 'ShadowReceiver', 'AoDepth')) { 4 } else { 1 }
+# ---- 実行時のプロファイルを本体のソースから読みます ----
+$shaderSetSource = Get-Content -LiteralPath (Join-Path $sourcePath 'Rendering\ShaderSet.cs') -Raw -Encoding UTF8
+function Find-One([string]$text, [string]$pattern, [string]$what) {
+    $m = [regex]::Match($text, $pattern)
+    if (-not $m.Success) { throw "ShaderSet.cs から $what を読み取れません (パターン: $pattern)。" }
+    return $m.Groups[1].Value
+}
+$vertexProfile = Find-One $shaderSetSource '"VSMain",\s*"(vs_\d_\d)"' '頂点シェーダーのプロファイル'
+$pixelProfile = Find-One $shaderSetSource '"PSMain",\s*"(ps_\d_\d)"' 'ピクセルシェーダーのプロファイル'
+$defaultPixelProfile = Find-One $shaderSetSource 'CompilePixelShader\([^)]*string\s+profile\s*=\s*"(ps_\d_\d)"' 'CompilePixelShader の既定のプロファイル'
+$variantCount = [int](Find-One $shaderSetSource 'new\s+VertexShader\[(\d+)\]' '変種の数')
+
+function Get-VariantDefines([int]$variant) {
+    $defines = @()
+    if ($variant -band 1) { $defines += 'HAS_NORMAL=1' }
+    if ($variant -band 2) { $defines += 'HAS_UV=1' }
+    $defines += 'BVESHADOW=1'
+    return , $defines
+}
+
+$programs = New-Object System.Collections.Generic.List[object]
+$seen = @{}
+foreach ($file in Get-ChildItem -LiteralPath $sourcePath -Recurse -Filter '*.cs') {
+    $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
+    foreach ($m in [regex]::Matches($text, 'ShaderSet\.Compile\(\s*[^,()]+,\s*"([A-Za-z0-9_]+\.hlsl)"\s*\)')) {
+        $name = $m.Groups[1].Value
+        if ($seen.ContainsKey("set|$name")) { continue }
+        $seen["set|$name"] = $true
         for ($variant = 0; $variant -lt $variantCount; $variant++) {
-            $defines = @('/DBVESHADOW=1')
-            if ($variant -band 1) { $defines += '/DHAS_NORMAL=1' }
-            if ($variant -band 2) { $defines += '/DHAS_UV=1' }
-            $entries = if ($variantCount -eq 4) { @('VSMain', 'PSMain') } else { @('PSMain') }
-            foreach ($entry in $entries) {
-                $profile = if ($entry -eq 'VSMain') { 'vs_3_0' } elseif ($variantCount -eq 4 -or $shaderName -in @('AmbientOcclusion', 'AoBlur', 'SunProbe')) { 'ps_3_0' } else { 'ps_2_0' }
-                $compilerArguments = @('/nologo', '/O3', '/T', $profile, '/E', $entry) + $defines +
-                    @('/Fo', (Join-Path $scratchPath 'shader.bin'), $shaderPath)
-                $compilerOutput = & $Compiler @compilerArguments 2>&1
-                if ($LASTEXITCODE -ne 0) {
-                    $compilerOutput | Write-Output
-                    throw "$shaderName $entry $profile variant=$variant failed (exit $LASTEXITCODE)."
-                }
-                $compiledCount++
+            foreach ($entry in @(@('VSMain', $vertexProfile), @('PSMain', $pixelProfile))) {
+                $programs.Add([pscustomobject]@{ File = $name; Entry = $entry[0]; Profile = $entry[1]; Variant = "$variant"; Defines = (Get-VariantDefines $variant) })
             }
         }
     }
-    Write-Host "$compiledCount shader programs compiled with $Compiler"
+    foreach ($m in [regex]::Matches($text, 'ShaderSet\.CompilePixelShader\(\s*[^,()]+,\s*"([A-Za-z0-9_]+\.hlsl)"\s*(?:,\s*"(ps_\d_\d)"\s*)?\)')) {
+        $name = $m.Groups[1].Value
+        $profile = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $defaultPixelProfile }
+        if ($seen.ContainsKey("ps|$name|$profile")) { continue }
+        $seen["ps|$name|$profile"] = $true
+        $programs.Add([pscustomobject]@{ File = $name; Entry = 'PSMain'; Profile = $profile; Variant = '-'; Defines = @() })
+    }
+}
+
+# Shaders フォルダーのファイルと、呼び出しの名前が 1 対 1 で合うかを確かめます。
+$used = @($programs | ForEach-Object { $_.File } | Sort-Object -Unique)
+$present = @(Get-ChildItem -LiteralPath $shaderPath -Filter '*.hlsl' | ForEach-Object { $_.Name } | Sort-Object)
+$unused = @($present | Where-Object { $used -notcontains $_ })
+$missing = @($used | Where-Object { $present -notcontains $_ })
+if ($unused.Count -gt 0) { throw "本体のどこからもコンパイルされないシェーダーがあります: $($unused -join ', ')" }
+if ($missing.Count -gt 0) { throw "呼び出しにあるのに Shaders フォルダーに無いシェーダーがあります: $($missing -join ', ')" }
+
+function Invoke-Fxc([string[]]$arguments) {
+    # fxc は注意を標準エラーに書きます。Windows PowerShell 5.1 で Stop のまま 2>&1 にすると、注意だけで止まるので、ここだけ Continue にします。
+    $ErrorActionPreference = 'Continue'
+    $output = & $Compiler @arguments 2>&1 | ForEach-Object { "$_" }
+    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+}
+
+$scratchPath = Join-Path ([IO.Path]::GetTempPath()) ('BveShadow-shaders-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $scratchPath | Out-Null
+$compiledCount = 0
+$rows = New-Object System.Collections.Generic.List[object]
+try {
+    foreach ($program in $programs) {
+        $binary = Join-Path $scratchPath 'shader.bin'
+        $listing = Join-Path $scratchPath 'shader.asm'
+        if (Test-Path -LiteralPath $listing) { Remove-Item -LiteralPath $listing }
+        $compilerArguments = @('/nologo', '/O3', '/T', $program.Profile, '/E', $program.Entry)
+        foreach ($define in $program.Defines) { $compilerArguments += "/D$define" }
+        $compilerArguments += @('/Fo', $binary, '/Fc', $listing, (Join-Path $shaderPath $program.File))
+        $result = Invoke-Fxc $compilerArguments
+        $label = "$($program.File) $($program.Entry) $($program.Profile) variant=$($program.Variant)"
+        if ($result.ExitCode -ne 0) {
+            $result.Output | Write-Output
+            throw "$label failed (exit $($result.ExitCode))."
+        }
+        $slots = ''; $texture = ''; $arithmetic = ''
+        $m = [regex]::Match((Get-Content -LiteralPath $listing -Raw), 'approximately (\d+) instruction slots? used(?: \((\d+) texture, (\d+) arithmetic\))?')
+        if ($m.Success) {
+            $slots = $m.Groups[1].Value
+            if ($m.Groups[2].Success) { $texture = $m.Groups[2].Value; $arithmetic = $m.Groups[3].Value }
+        }
+        $definesText = if ($program.Defines.Count -gt 0) { $program.Defines -join ' ' } else { '-' }
+        $rows.Add([pscustomobject]@{ File = $program.File; Entry = $program.Entry; Profile = $program.Profile; Variant = $program.Variant; Defines = $definesText; Slots = $slots; Texture = $texture; Arithmetic = $arithmetic })
+        $detail = if ($texture) { " ($texture texture, $arithmetic arithmetic)" } else { '' }
+        Write-Host ('{0,-22} {1,-6} {2,-6} variant {3,-2} {4,5} slots{5}' -f $program.File, $program.Entry, $program.Profile, $program.Variant, $slots, $detail)
+        $compiledCount++
+    }
+    Write-Host "$compiledCount shader programs compiled with $Compiler ($($used.Count) files)"
+    if ($Report) {
+        $lines = @(
+            "# シェーダーの命令の枠 (fxc /O3)",
+            "",
+            "fxc: $Compiler",
+            "",
+            "| ファイル | 入口 | プロファイル | 変種 | 定義 | 枠 | テクスチャ | 演算 |",
+            "| --- | --- | --- | --- | --- | ---: | ---: | ---: |"
+        )
+        foreach ($row in $rows) {
+            $lines += "| $($row.File) | $($row.Entry) | $($row.Profile) | $($row.Variant) | $($row.Defines) | $($row.Slots) | $($row.Texture) | $($row.Arithmetic) |"
+        }
+        $reportPath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Report)
+        $reportDirectory = Split-Path -Parent $reportPath
+        if ($reportDirectory) { New-Item -ItemType Directory -Path $reportDirectory -Force | Out-Null }
+        [IO.File]::WriteAllLines($reportPath, [string[]]$lines, (New-Object System.Text.UTF8Encoding($true)))
+        Write-Host "Slot report: $reportPath"
+    }
 }
 finally {
     # Only remove the exact fresh scratch directory created by this run.

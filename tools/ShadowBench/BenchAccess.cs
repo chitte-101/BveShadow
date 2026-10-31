@@ -1,0 +1,331 @@
+using System;
+using System.Collections.Generic;
+using System.Linq.Expressions;
+using System.Reflection;
+
+using SlimDX.Direct3D9;
+
+using BveShadow.Rendering;
+
+using BoundingSphere = BveShadow.Core.BoundingSphere;
+using NVector3 = System.Numerics.Vector3;
+
+namespace ShadowBench
+{
+    /// <summary>
+    /// 本体の内部 (private の物や、版によって形が変わる物) に触る所を、ここに集めます。
+    /// ab.ps1 は、比べる元 (A、たとえば 37c3106) のソースにも今の測定道具のソースを組み合わせてビルドします。
+    /// そのため測定道具は、37c3106 とそれより後のすべての版でビルドできなければなりません。
+    /// 決まり: 37c3106 に無い名前や、あとで形が変わりうる名前は、ほかのファイルから直に書かず、ここで名前から探します。
+    /// 見つからない数は NaN にし、測定は続けます。
+    /// </summary>
+    internal static class BenchAccess
+    {
+        private const BindingFlags AnyInstance = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+        private const BindingFlags AnyStatic = BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic;
+
+        /// <summary>名前で探して見つからなかった物などの、気づいたことです。report.json の accessNotes に書きます。</summary>
+        public static readonly List<string> Notes = new List<string>();
+
+        private static void Note(string text)
+        {
+            if (Notes.Contains(text)) return;
+            Notes.Add(text);
+            Console.Error.WriteLine(text);
+        }
+
+        // ---- FrameRecorder の記録 ----
+
+        /// <summary>
+        /// FrameRecorder が 1 フレームの記録をためる入れ物を返します。37c3106 では private な List&lt;DrawRecord&gt; Records です。
+        /// 配列と件数 (DrawRecord[] と int) に変わった版でも、同じように足せます。
+        /// </summary>
+        public static RecordSink Records(FrameRecorder recorder)
+        {
+            FieldInfo field = typeof(FrameRecorder).GetField("Records", AnyInstance);
+            if (field != null && field.FieldType != typeof(List<DrawRecord>) && field.FieldType != typeof(DrawRecord[])) field = null;
+            if (field is null)
+            {
+                foreach (FieldInfo f in typeof(FrameRecorder).GetFields(AnyInstance))
+                {
+                    if (f.FieldType != typeof(List<DrawRecord>) && f.FieldType != typeof(DrawRecord[])) continue;
+                    field = f;
+                    break;
+                }
+            }
+            if (field is null) throw new MissingFieldException("FrameRecorder の記録 (List<DrawRecord> または DrawRecord[]) が見つかりません。BenchAccess.Records を直してください。");
+            if (field.FieldType == typeof(List<DrawRecord>)) return new RecordSink((List<DrawRecord>)field.GetValue(recorder));
+
+            MemberInfo count = null;
+            foreach (string name in new[] { "RecordCount", "RecordsCount", "Count" })
+            {
+                count = FindMember(typeof(FrameRecorder), name, typeof(int));
+                if (count != null) break;
+            }
+            if (count is null) throw new MissingFieldException("FrameRecorder の記録の件数 (RecordCount) が見つかりません。BenchAccess.Records を直してください。");
+            Note("FrameRecorder の記録は配列 (" + field.Name + ") と件数 (" + count.Name + ") で持つ形でした。");
+            return new RecordSink(recorder, Getter<FrameRecorder, DrawRecord[]>(field), Setter<FrameRecorder, DrawRecord[]>(field),
+                Getter<FrameRecorder, int>(count), Setter<FrameRecorder, int>(count));
+        }
+
+        // ---- ModelInfo を自分の Mesh から作る ----
+
+        private static readonly ConstructorInfo ModelInfoConstructor = FindModelInfoConstructor();
+
+        private static ConstructorInfo FindModelInfoConstructor()
+        {
+            ConstructorInfo best = null;
+            foreach (ConstructorInfo c in typeof(ModelInfo).GetConstructors(AnyInstance))
+                if (best is null || c.GetParameters().Length > best.GetParameters().Length) best = c;
+            return best;
+        }
+
+        /// <summary>
+        /// BVE のモデルからではなく、自分で作った Mesh から ModelInfo を作ります。ModelInfo.Create は BveTypes の Model を要るので使えません。
+        /// private なコンストラクター (37c3106 では引数 9 個) の引数を名前で埋めるので、引数が増えても名前が同じなら動きます。
+        /// 分からない名前の引数は既定値にし、そのことを Notes に書きます。
+        /// </summary>
+        public static ModelInfo CreateModelInfo(Mesh mesh, SubsetInfo[] subsets, BoundingSphere localBounds, NVector3 localMin, NVector3 localMax,
+            bool hasNormal, bool hasUv, bool skipped)
+        {
+            if (ModelInfoConstructor is null) throw new MissingMethodException("ModelInfo のコンストラクターが見つかりません。BenchAccess.CreateModelInfo を直してください。");
+            ParameterInfo[] parameters = ModelInfoConstructor.GetParameters();
+            var args = new object[parameters.Length];
+            for (int i = 0; i < parameters.Length; i++)
+            {
+                switch (parameters[i].Name)
+                {
+                    case "mesh": args[i] = mesh; break;
+                    case "subsets": args[i] = subsets; break;
+                    case "fakeShadows": args[i] = new SubsetInfo[0]; break;
+                    case "localBounds": args[i] = localBounds; break;
+                    case "localMin": args[i] = localMin; break;
+                    case "localMax": args[i] = localMax; break;
+                    case "hasNormal": args[i] = hasNormal; break;
+                    case "hasUv": args[i] = hasUv; break;
+                    case "skipped": args[i] = skipped; break;
+                    default:
+                        Type type = parameters[i].ParameterType;
+                        args[i] = parameters[i].HasDefaultValue ? parameters[i].DefaultValue : type.IsValueType ? Activator.CreateInstance(type) : null;
+                        Note("ModelInfo の引数「" + parameters[i].Name + "」は分からないので既定値にしました。BenchAccess.CreateModelInfo に足してください。");
+                        break;
+                }
+            }
+            return (ModelInfo)ModelInfoConstructor.Invoke(args);
+        }
+
+        private static readonly MethodInfo HasTransparentTexelsMethod = FindTextureHelper("HasTransparentTexels");
+        private static readonly MethodInfo MeasureTextureMethod = FindTextureHelper("MeasureTexture");
+
+        private static MethodInfo FindTextureHelper(string name)
+        {
+            foreach (MethodInfo method in typeof(ModelInfo).GetMethods(AnyStatic))
+            {
+                if (method.Name != name) continue;
+                ParameterInfo[] p = method.GetParameters();
+                if (p.Length >= 1 && p[0].ParameterType == typeof(Texture)) return method;
+            }
+            return null;
+        }
+
+        private static object InvokeTextureHelper(MethodInfo method, Texture texture)
+        {
+            ParameterInfo[] p = method.GetParameters();
+            var args = new object[p.Length];
+            args[0] = texture;
+            for (int i = 1; i < p.Length; i++)
+                args[i] = p[i].HasDefaultValue ? p[i].DefaultValue : p[i].ParameterType.IsValueType ? Activator.CreateInstance(p[i].ParameterType) : null;
+            return method.Invoke(null, args);
+        }
+
+        /// <summary>本体と同じ判定で、テクスチャに抜け (アルファ 0 の画素) があるかを調べます。見つからない版では偽にします。</summary>
+        public static bool HasTransparentTexels(Texture texture)
+        {
+            if (HasTransparentTexelsMethod is null)
+            {
+                Note("ModelInfo.HasTransparentTexels が見つからないので、抜きのあるテクスチャも不透明として扱いました。");
+                return false;
+            }
+            return (bool)InvokeTextureHelper(HasTransparentTexelsMethod, texture);
+        }
+
+        /// <summary>本体と同じ判定で、テクスチャの形 (抜きの割合など) を測ります。見つからない版では既定値にします。</summary>
+        public static TextureShape MeasureTexture(Texture texture)
+        {
+            if (MeasureTextureMethod is null)
+            {
+                Note("ModelInfo.MeasureTexture が見つからないので、テクスチャの形を既定値にしました。");
+                return default(TextureShape);
+            }
+            return (TextureShape)InvokeTextureHelper(MeasureTextureMethod, texture);
+        }
+
+        // ---- ShadowRenderer の数 (描画の回数など) ----
+
+        /// <summary>
+        /// Last で始まる数のほかに、記録したい ShadowRenderer の数の名前です。「Probe.ReadCount」のように点でたどれます。
+        /// あとの版で増えた数を測るときは、ここに名前を足します (無い版では NaN になります)。
+        /// </summary>
+        private static readonly string[] ExtraCounterNames = { };
+
+        /// <summary>
+        /// ShadowRenderer の、名前が Last で始まる数 (int、long、float、double、bool) と ExtraCounterNames を、名前の順に並べて返します。
+        /// 毎フレーム読むので、読み出しはコンパイルした式にします (箱詰めの割り当てをしません)。
+        /// </summary>
+        public static Counter[] RendererCounters()
+        {
+            var names = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (PropertyInfo p in typeof(ShadowRenderer).GetProperties(AnyInstance))
+                if (p.Name.StartsWith("Last", StringComparison.Ordinal) && p.GetIndexParameters().Length == 0 && IsNumber(p.PropertyType)) names.Add(p.Name);
+            foreach (FieldInfo f in typeof(ShadowRenderer).GetFields(AnyInstance))
+                if (f.Name.StartsWith("Last", StringComparison.Ordinal) && IsNumber(f.FieldType)) names.Add(f.Name);
+            foreach (string name in ExtraCounterNames) names.Add(name);
+            var result = new List<Counter>();
+            foreach (string name in names) result.Add(Counter(name));
+            return result.ToArray();
+        }
+
+        /// <summary>ShadowRenderer の数を名前 (点でたどる道) で読む物を作ります。無い名前なら、いつも NaN を返します。</summary>
+        public static Counter Counter(string path)
+        {
+            ParameterExpression renderer = Expression.Parameter(typeof(ShadowRenderer), "renderer");
+            Expression body = renderer;
+            foreach (string part in path.Split('.'))
+            {
+                MemberInfo member = FindMember(body.Type, part, null);
+                if (member is null) return new Counter(path, null);
+                body = Expression.MakeMemberAccess(body, member);
+            }
+            if (!IsNumber(body.Type)) return new Counter(path, null);
+            Expression value = body.Type == typeof(bool)
+                ? (Expression)Expression.Condition(body, Expression.Constant(1.0), Expression.Constant(0.0))
+                : Expression.Convert(body, typeof(double));
+            return new Counter(path, Expression.Lambda<Func<ShadowRenderer, double>>(value, renderer).Compile());
+        }
+
+        /// <summary>ShadowRenderer の int 配列 (CascadeRefreshState など) を名前で読む物を作ります。無い名前なら null を返す物にします。</summary>
+        public static Func<ShadowRenderer, int[]> IntArray(string name)
+        {
+            MemberInfo member = FindMember(typeof(ShadowRenderer), name, typeof(int[]));
+            if (member is null)
+            {
+                Note("ShadowRenderer." + name + " が見つかりません。");
+                return r => null;
+            }
+            return Getter<ShadowRenderer, int[]>(member);
+        }
+
+        /// <summary>
+        /// SunProbe の読み戻しの印 (イベントのクエリ) を、出したまままだ読んでいないときだけ返す物を作ります。37c3106 では
+        /// ShadowRenderer.Probe (SunProbe) の PollIssued と PollQuery です。どちらかが無い版では、いつも null を返す物にします。
+        /// </summary>
+        public static Func<ShadowRenderer, Query> PendingProbeQuery()
+        {
+            MemberInfo probe = FindMember(typeof(ShadowRenderer), "Probe", null);
+            MemberInfo issued = probe is null ? null : FindMember(MemberType(probe), "PollIssued", typeof(bool));
+            MemberInfo query = probe is null ? null : FindMember(MemberType(probe), "PollQuery", typeof(Query));
+            if (issued is null || query is null)
+            {
+                Note("SunProbe の PollIssued・PollQuery が見つからないので、読み戻しの印を待ちません (Driver.WaitForProbe)。");
+                return r => null;
+            }
+            ParameterExpression renderer = Expression.Parameter(typeof(ShadowRenderer), "renderer");
+            Expression owner = Expression.MakeMemberAccess(renderer, probe);
+            Expression body = Expression.Condition(Expression.MakeMemberAccess(owner, issued), Expression.MakeMemberAccess(owner, query), Expression.Constant(null, typeof(Query)));
+            return Expression.Lambda<Func<ShadowRenderer, Query>>(body, renderer).Compile();
+        }
+
+        private static Type MemberType(MemberInfo member) => member is PropertyInfo p ? p.PropertyType : ((FieldInfo)member).FieldType;
+
+        private static bool IsNumber(Type t)
+            => t == typeof(int) || t == typeof(long) || t == typeof(float) || t == typeof(double) || t == typeof(bool);
+
+        /// <summary>名前の同じフィールドかプロパティを探します。type が null でなければ、その型の物だけにします。</summary>
+        private static MemberInfo FindMember(Type owner, string name, Type type)
+        {
+            PropertyInfo property = owner.GetProperty(name, AnyInstance);
+            if (property != null && property.GetIndexParameters().Length == 0 && property.GetGetMethod(true) != null && (type is null || property.PropertyType == type)) return property;
+            FieldInfo field = owner.GetField(name, AnyInstance);
+            if (field != null && (type is null || field.FieldType == type)) return field;
+            return null;
+        }
+
+        private static Func<TOwner, TValue> Getter<TOwner, TValue>(MemberInfo member)
+        {
+            ParameterExpression owner = Expression.Parameter(typeof(TOwner), "owner");
+            Expression body = Expression.MakeMemberAccess(owner, member);
+            if (body.Type != typeof(TValue)) body = Expression.Convert(body, typeof(TValue));
+            return Expression.Lambda<Func<TOwner, TValue>>(body, owner).Compile();
+        }
+
+        private static Action<TOwner, TValue> Setter<TOwner, TValue>(MemberInfo member)
+        {
+            // readonly のフィールドは式では書けないので、遅くてもリフレクションで書きます (配列を広げるときだけ使います)。
+            if (member is FieldInfo f && f.IsInitOnly) return (o, v) => f.SetValue(o, v);
+            ParameterExpression owner = Expression.Parameter(typeof(TOwner), "owner");
+            ParameterExpression value = Expression.Parameter(typeof(TValue), "value");
+            return Expression.Lambda<Action<TOwner, TValue>>(Expression.Assign(Expression.MakeMemberAccess(owner, member), value), owner, value).Compile();
+        }
+    }
+
+    /// <summary>ShadowRenderer の数を 1 つ読む物です。版に無い数は NaN を返します。</summary>
+    internal sealed class Counter
+    {
+        public readonly string Name;
+        private readonly Func<ShadowRenderer, double> Reader;
+
+        public Counter(string name, Func<ShadowRenderer, double> reader)
+        {
+            Name = name;
+            Reader = reader;
+        }
+
+        /// <summary>この版に、この数があるかどうかです。</summary>
+        public bool Exists => Reader != null;
+
+        public double Read(ShadowRenderer renderer) => Reader is null ? double.NaN : Reader(renderer);
+    }
+
+    /// <summary>FrameRecorder の記録へ、FrameRecorder.OnModelDraw の代わりに 1 件ずつ足します。</summary>
+    internal sealed class RecordSink
+    {
+        private readonly List<DrawRecord> List;
+        private readonly FrameRecorder Owner;
+        private readonly Func<FrameRecorder, DrawRecord[]> GetArray;
+        private readonly Action<FrameRecorder, DrawRecord[]> SetArray;
+        private readonly Func<FrameRecorder, int> GetCount;
+        private readonly Action<FrameRecorder, int> SetCount;
+
+        public RecordSink(List<DrawRecord> list) => List = list;
+
+        public RecordSink(FrameRecorder owner, Func<FrameRecorder, DrawRecord[]> getArray, Action<FrameRecorder, DrawRecord[]> setArray,
+            Func<FrameRecorder, int> getCount, Action<FrameRecorder, int> setCount)
+        {
+            Owner = owner;
+            GetArray = getArray;
+            SetArray = setArray;
+            GetCount = getCount;
+            SetCount = setCount;
+        }
+
+        public void Add(ref DrawRecord record)
+        {
+            if (List != null)
+            {
+                List.Add(record);
+                return;
+            }
+            DrawRecord[] array = GetArray(Owner);
+            int count = GetCount(Owner);
+            if (array is null || count >= array.Length)
+            {
+                var grown = new DrawRecord[Math.Max(4096, (array?.Length ?? 0) * 2)];
+                if (array != null) Array.Copy(array, grown, count);
+                SetArray(Owner, grown);
+                array = grown;
+            }
+            array[count] = record;
+            SetCount(Owner, count + 1);
+        }
+    }
+}

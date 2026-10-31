@@ -1,0 +1,38 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BVE を起動せずに、ShadowRenderer を本物の D3D9 デバイスで人工の路線に対して動かし、速さと見た目を測る道具です。
+    配布物には入れません。RenderCheck と同じく、本体のソース (Core、Rendering、Log.cs) とシェーダーをそのまま取り込みます。
+    BveShadowSourceRoot を変えると、別の版のソース (変更前など) で同じ測定ができます。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>BveShadow.Bench</AssemblyName>
+    <RootNamespace>ShadowBench</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Optimize>true</Optimize>
+    <!-- このフォルダーの下に別の道具の写しや結果を置いても取り込まないよう、取り込むファイルを書き並べます。 -->
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <BveShadowSourceRoot Condition="'$(BveShadowSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\..\src\BveShadow</BveShadowSourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SlimDX" Version="4.0.13.44" />
+    <PackageReference Include="BveEx.PluginHost" Version="2.1.0" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Numerics" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs;Scene.cs;Driver.cs;Analysis.cs;Compare.cs;BenchAccess.cs" />
+    <Compile Include="$(BveShadowSourceRoot)\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Rendering\*.cs" Link="Rendering\%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Log.cs" Link="Log.cs" />
+    <EmbeddedResource Include="$(BveShadowSourceRoot)\Shaders\*.hlsl" LogicalName="BveShadow.Shaders.%(Filename)%(Extension)" />
+    <!-- 測定に使う設定です。利用者の BveShadow.ini (2026-10-31 時点、Quality = medium) の写しです。-->
+    <None Include="bench.ini" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

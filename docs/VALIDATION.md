@@ -16,6 +16,8 @@
 | 実GPUによる人工場面の描画と統合試験 | 31項目すべて成功しました。 |
 | 元版と候補版のシェーダー描画比較 | 17場面すべてでPNGのSHA-256が一致しました。 |
 
+2026年11月1日の追記: 上の描画試験の結果は2026年10月26日の版のもので、今の版(37c3106)には当てはまりません。37c3106では`tools/RenderCheck`はビルドできますが、19項目のうち15項目が失敗します。シェーダーの場面は、`Program.cs`に手書きした定数の並びが今の`ShadowReceiver.hlsl`と合わず、真っ白(255)になります。統合レンダラーの試験は、`ModelInfo`のprivateなコンストラクター(今は引数9個)に7個の引数を渡すため`MissingMethodException`になります。この不一致は直していません。速さと見た目の確認には、下の「オフラインの計測」を使います。
+
 [描画比較画像](validation/20261026/render-comparison.png)、[描画結果JSON](validation/20261026/current-report.json)、[単体テストTRX](validation/20261026/core.trx)、[元版の結果](validation/20261026/baseline-report.json)、[画像比較の結果](validation/20261026/shader-image-comparison.json)を保存しています。[環境記録](validation/20261026/environment.json)と[候補DLLのSHA-256](validation/20261026/summary.json)も参照してください。
 
 実行時に読み込まれた描画ライブラリは、GACのx64版SlimDX 4.0.13.43でした。プロジェクトが参照するNuGetパッケージはSlimDX 4.0.13.44です。
@@ -28,9 +30,54 @@ Windows SDKの`fxc.exe`、.NET SDK 8以降、.NET Framework 4.8、DirectXエン�
 ./tools/check.ps1 -Render
 ```
 
-日時別の`artifacts/checks-.../`に単体テストのTRXと、描画結果のJSON・PNGを保存します。`-Output`で保存先を指定できます。`-Render`を省くと、GPU描画を実行せずにビルド、単体テスト、18通りのシェーダーコンパイルを確認します。
+日時別の`artifacts/checks-.../`に単体テストのTRXと、描画結果のJSON・PNGを保存します。`-Output`で保存先を指定できます。`-Render`を省くと、GPU描画を実行せずにビルド、単体テスト、シェーダーコンパイル、道具(`tools/RenderCheck`、`tools/RouteProfileCheck`、`tools/ShadowBench`)のビルドを確認します。
+
+シェーダーコンパイルは`tools/check-shaders.ps1`(Git Bashでは`tools/check-shaders.sh`)が行います。どのファイルをどのプロファイルでコンパイルするかは、本体の`ShaderSet.Compile`と`ShaderSet.CompilePixelShader`の呼び出しから読み取ります。37c3106では18個のファイルから74個のプログラム(頂点・ピクセルシェーダーの組は4通りの変種)をコンパイルします。どこからも呼ばれないファイルがあると失敗にします。プログラムごとに、fxcの「approximately N instruction slots used」(命令の枠の数)を表示し、`-Report <ファイル>`でMarkdownの表を書きます。
 
 元のソースでも同じ描画試験を実行する場合は、`git archive v0.1.7-attachment`で別フォルダーへ展開し、`RenderCheck.csproj`の`BveShadowSourceRoot`へその`src/BveShadow`を指定します。`--shader-dir`だけでは統合レンダラーは変更されません。
+
+## オフラインの計測 (tools/ShadowBench)
+
+BVEを起動せずに、本体のCore、Rendering、シェーダーを実GPUのDirect3D 9デバイスで動かし、速さと見た目を測る道具です。人工の路線(4 km、モデル30種、置いた物6439個、駅のガラス屋根、道路橋、半径800 mのカーブ、すれ違う列車)を、利用者の画面と同じ1059×781の投影で描きます。配布物には入れません(`package.ps1`は扱いません)。
+
+```powershell
+dotnet build tools/ShadowBench/ShadowBench.csproj -c Release
+tools/ShadowBench/bin/Release/net48/BveShadow.Bench.exe --output <保存先> [--modes timing,look,motion] [--qualities medium] [--draw 800] [--size 1920x1080] [--set Key=Value]
+```
+
+窓が開きます。4段階すべてで、時間だけ(`--modes timing`)なら約1.5分、見た目と走行中の変化を含めると約7分かかります。設定は利用者のini(Quality = medium)の写しの`bench.ini`を使い、`--set`で上書きします。
+
+変更の前後を比べるときは`ab.ps1`を使います。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/ShadowBench/ab.ps1 -Base 37c3106 -Rounds 3 -Look -Motion [-Out <保存先>] [-Qualities medium] [-Extra "--draw 800"]
+```
+
+Aは`-Base`のコミット(`git archive`で取り出します)、Bは作業ツリーのソースです。保存先の既定は`%TEMP%\BveShadow-bench\ab-<日時>`で、作業ツリーには書きません。時間はA B、B Aの順に交互に`-Rounds`組測り、`pairs.txt`にまとめます。区間(run、stop、jump)のどれかで目安の比(下記)の揃った組が`-Rounds`組に届かない段階は、届くまで、最大`-MaxExtraRounds`組(既定6)をその段階だけ足して測ります。`-Extra`はBveShadow.Bench.exeへそのまま渡す引数で、1つの文字列なら空白で分けます(`powershell -File`から配列を渡すと1つの文字列になるためです)。見た目と走行中の変化は決まった結果になるので1組だけ測り、`image-compare/compare.txt`にまとめます。`pairs.txt`に遅くなった項目(SLOWER)があると、終了コード2で終わります。4段階すべてで17分ほど、組を足すと20分ほどかかります。時間を測っている間は、ほかのGPUの処理を動かさないでください。
+
+測定道具のソースは、AにもBにも今の物を使います。そのため`tools/ShadowBench`は37c3106とそれより後のどの版のソースでもビルドできなければなりません。本体の内部(privateな物や、版によって形の変わる物)に触る所は`BenchAccess.cs`に集め、名前で探します。見つからない数はNaN(報告では空)にします。
+
+測る物は次のとおりです。
+
+| 測定 | 内容 |
+| --- | --- |
+| 時間(timing) | 最初に300フレーム描いて捨て、GPUのクロックを上げます。段階ごとに、ならし120フレームのあと走行1800フレーム(25 m/s)を描きます。次に走り終えた場所で新しいレンダラーを作り、ならし120フレームのあと停車300フレーム、ジャンプのあと300フレーム、装置の作り直し(`ReleaseDeviceResources`のあと同じ設定で`device.Reset`)のあと120フレームを描きます。ならし(結果に入れません)の間はフレームごとにGPUが描き終えるまで、測る区間ではSunProbeの読み戻しの印が終わるまで待ちます(表の下の注)。CPUはPerfTimerの工程(影マップ、ガラス、太陽、重ね描き、AO、仕上げ)とSunProbeの読み戻し(`sunProbePoll`)、GPUはPerfTimerのクエリで測ります。描画回数、カスケードの描き直しの割合と理由、`renderer.Render`と`PollProbe`の中で割り当てたメモリも数えます。 |
+| 見た目(look) | 700 m、960 m、1400 mに止めた画面(`look-*.png`)と、太陽の影だけにした影の割合(`factor-*.png`)を保存します。影の割合を基準と比べ、距離の帯ごとに`darkRecall`(基準で暗い画素のうち暗くできた割合)と`falseDarkRate`(基準で明るい画素を暗くした割合)を出します。基準はultraで、4枚のカスケードを描画距離まで、4096 px、毎フレーム描き直し、`FarShadow=off`と`ReceiverBatchDistance=off`で描きます。この2つのキーは37c3106には無く「不明なキー」の注意になりますが、測定は続けます。 |
+| 走行中の変化(motion) | 1200フレームを毎フレーム読み戻し、前のフレームの影の割合を、カメラの動きと画素ごとの距離で今のフレームへ移して比べます。`meanDelta`は同じ点の差の平均(うねり)、`popsPerFrame`は8×8画素の区画で差の平均が0.10を超えた数(急な出現)、`darkFraction`は暗い区画の割合、`farPopsP99`と`farPopsMax`は60 mより遠い区画の急な変化です。`stats`は続く2フレーム、`stats15`は0.25秒離れたフレームどうしの比較です。 |
+
+注: 37c3106のSunProbeは、印(イベントのクエリ)を出した次のフレームで読み戻し、6フレームおきに繰り返します。GPUがたまたま遅れて印が終わっていないと、読み戻しが1フレームずれます。ずれると、読み戻しがカスケードの描き直しや覆いの地図(8フレームおき)と同じフレームに重なるかどうかが変わり、CPUの95%点が2通りに分かれていました(ultraの走行で2.97 msと3.3 ms、mediumで約7%)。そのため測定道具は、ならしではGPUを待ち、測る区間ではPresentのあとに印が終わるまで待ちます(`Driver.WaitForProbe`)。印のところまでしか待たないので、読み戻しで待つ時間(印のあとに残ったGPUの仕事)はふだんと変わりません。待ったフレームの数と時間は`probeWait`に書き、BveShadowのCPUの時間には入れません。停車からあとを新しいレンダラーで測るのも、走行の間の状態を持ち越さないためです。
+
+`pairs.txt`は、段階と区間(run、stop、jump)ごとに、組ごとの比(B÷A)の中央値を出します。「目安の比」は、AとBで同じ仕事(CPUの決まった計算と、BVEの代わりに描く景色のGPU時間)の比です。このPCでは、測っている途中でGPUの目安が急に2倍ほどになり、2分ほど続くことがあります。CPUの目安と走行のGPUの目安が0.95〜1.05の外の組、停車とジャンプ(300フレームで、それ自体が±5%ほど揺れます)のGPUの目安が0.90〜1.10の外の組は、PCの状態が変わった組として、その段階と区間の中央値から除きます。除いた組には「(除く)」と書きます。SLOWERは`Compare.cs`の幅を超えた項目です。影の合計の平均は比1.05超かつ0.03 ms超、95%点は比1.08超かつ0.1 ms超、工程ごとの平均は比1.10超かつ0.03 ms超です。2026年11月1日に37c3106どうし(A/A)を`-Rounds 3 -Look -Motion`で測ったときは、影の合計の比の中央値(4段階×3区間×CPUとGPU×平均と95%点の48項目)が0.955〜1.027で、SLOWERはありませんでした。走行中の変化と基準と比べた暗さの数はすべて同じで、PNG 45枚はすべて画素まで一致しました。
+
+`compare.txt`は、時間(1回ずつなので目安)、割り当て、装置の作り直し、描画回数などの数、走行中の変化、基準と比べた暗さ、同じ名前のPNGの画素の差を並べます。画像ごとに少しでも違う画素の数(無ければ「一致」)を書き、1画素でも違う画像は`cmp-*.png`(A、B、4倍にした差)に保存します。走行中の変化と基準と比べた暗さは、AとBで違う数の個数を1行で書きます。同じ版どうしなら、走行中の変化の数はすべて同じになり、画像も一致します。例外として`factor-*-700.png`(low、medium、high)では、自列車の影の中にある目の前のレール2本が暗くならないことがときどきあります(2026年11月1日には、lowの見た目の測定6回のうち1回で起き、15,735画素(1.9%)が違いました)。レンダラーを作って最初に止めた場所(700 m)だけで起き、走行中の変化には出ません。原因は調べていません(実時間で進む値やGPUの読み戻しの届く時期で結果が変わる所があります)。このような画像が1〜2%違うときは、見た目を両方で測り直してから判断します。
+
+割り当ては`AppDomain.MonitoringTotalAllocatedMemorySize`の差です。この値は8 KBほどの単位で増えるので、最大は8 KB刻みになり、平均は全フレームでならした値になります。
+
+限界は次のとおりです。
+
+- BVEの`Model.Draw`と`FrameRecorder.OnModelDraw`による本物の記録はBveTypesが要るので動かせず、同じ装置の読み出しをする近似で代えています。記録の時間(BveShadow.logの「記録」)は測れません。
+- 夜(局所光、前照灯)、トンネルと地下(路線の指定)、MSAA、ITVやMultiViewの追加の描画は試しません。
+- 人工の路線は実際の路線より近くの物が少なく(重ね描きは415件、実際は646〜731件)、GPUの時間はBVEの中より短く出ます。変更の前後の比較に使い、fpsの値そのものには使いません。
 
 ## 変更前との比較
 
