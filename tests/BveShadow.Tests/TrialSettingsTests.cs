@@ -109,8 +109,16 @@ namespace BveShadow.Tests
             PropertyDescriptor p = model.GetProperties()["Weather"];
             Assert.Equal("天候",p.DisplayName);
             Assert.True(p.Converter.GetStandardValuesExclusive());
-            p.SetValue(model,"曇天");
+            p.SetValue(model,"曇り");
             Assert.Equal(WeatherKind.Overcast,model.Settings.Weather);
+        }
+        [Fact]
+        public void WeatherNamesMatchThePauseScreen()
+        {
+            // 試験用画面の天候の名前は、一時停止の画面の段 (路線のまま / 晴れ / 曇り) と同じにします。
+            RuntimeItem weather = RuntimeItemCatalog.Find("bveshadow.weather");
+            Assert.Equal(weather.Steps, Find("Weather").Labels);
+            Assert.Equal(weather.Values, Find("Weather").Values);
         }
         [Fact]
         public void TrialCatalogCannotMoveTrainOrWriteDiagnostics()

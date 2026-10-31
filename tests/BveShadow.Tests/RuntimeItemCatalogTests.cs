@@ -354,5 +354,15 @@ namespace BveShadow.Tests
             Assert.Equal(0.9, RuntimeItemCatalog.NumberValue(RuntimeItemCatalog.Find("bveshadow.num.strength"), read), 4);
             Assert.True(ShadowSettings.Parse(lines, null).Strength < 0.85f);
         }
+
+        [Fact]
+        public void OnlyTheResetActionHasNoSaveSentence()
+        {
+            // 値を持つ項目には「BVE を閉じると元に戻ります。」を付けます。設定ファイルの値に戻す操作は、閉じても取り消されないので付けません。
+            Assert.Equal("", RuntimeItemCatalog.PersistOf(RuntimeItemCatalog.Find(RuntimeItemCatalog.ResetId)));
+            foreach (RuntimeItem item in Items.Where(x => x.Kind != RuntimeItemKind.Action))
+                Assert.Equal(RuntimeItemCatalog.Persist, RuntimeItemCatalog.PersistOf(item));
+            Assert.Equal("session", RuntimeItemCatalog.Persist);
+        }
     }
 }

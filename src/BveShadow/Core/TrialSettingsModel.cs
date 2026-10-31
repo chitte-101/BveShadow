@@ -63,7 +63,7 @@ namespace BveShadow.Core
             N("StationShadow", "駅での影の倍率", "影・画質", "0〜1で指定します。1で駅による低減を止めます。"),
             B("OwnTrainShadow", "自列車の影", "影・画質"),
             B("StaticShadowCache", "影マップの再利用", "影・画質"),
-            C("Weather", "天候", "天候・色", new[]{"route","clear","overcast"}, new[]{"路線のまま","晴天","曇天"}),
+            C("Weather", "天候", "天候・色", new[]{"route","clear","overcast"}, new[]{"路線のまま","晴れ","曇り"}),
             C("SunSeason", "季節", "天候・色", new[]{"off","spring","summer","autumn","winter"}, new[]{"路線の光のまま","春","夏","秋","冬"}),
             B("DayCycle", "時刻による光の変化", "天候・色"),
             N("SunTimeOffset", "時刻のずれ（時間）", "天候・色", "シナリオ時刻に対するずれです。"),

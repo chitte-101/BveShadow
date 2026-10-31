@@ -94,7 +94,7 @@ namespace BveShadow.Core
 
         public RuntimeCondition Condition { get; internal set; }
 
-        /// <summary>説明です。保存の文 (BVE を閉じると元に戻ります。) は hub が足します。</summary>
+        /// <summary>説明です。保存の文 (BVE を閉じると元に戻ります。) は hub が足します (操作の項目には足しません)。</summary>
         public string Help { get; internal set; }
     }
 
@@ -114,8 +114,15 @@ namespace BveShadow.Core
         public const int ShadowGroupOrder = 40;
         public const int LightsGroupOrder = 50;
 
-        /// <summary>どの項目も、BVE を閉じると ini の値に戻ります。</summary>
+        /// <summary>値を持つ項目は、どれも BVE を閉じると ini の値に戻ります。</summary>
         public const string Persist = "session";
+
+        /// <summary>
+        /// hub に渡す保存の種類です。値を持つ項目は session (説明に「BVE を閉じると元に戻ります。」が付きます) です。
+        /// 「設定ファイルの値に戻す」は ini の値に戻す操作で、BVE を閉じても取り消されないので、保存の文を付けません ("")。
+        /// </summary>
+        public static string PersistOf(RuntimeItem item)
+            => item.Kind == RuntimeItemKind.Action ? "" : Persist;
 
         public const int LevelBasic = 0;
         public const int LevelDetail = 1;

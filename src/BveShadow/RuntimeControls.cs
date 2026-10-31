@@ -94,7 +94,7 @@ namespace BveShadow
                 count++;
                 if (!VisualToolV2) continue;
 
-                VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.Persist, item.Help);
+                VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.PersistOf(item), item.Help);
                 // 路線の指定の行は、シナリオごとに出すか隠すかが変わるので、UpdateProfileRow で渡します。
                 if (item.Condition != RuntimeCondition.None && item.Condition != RuntimeCondition.ProfileRead)
                 {
