@@ -100,7 +100,9 @@ namespace BveShadow
             // 調査データ (scene.txt と保存のログ) に、路線の指定の様子を添えます (仕様 13.4)。
             Renderer.ProfileReport = DescribeProfileForCapture;
             Renderer.ProfileSummary = DescribeProfileSummary;
-            Renderer.HighBeam = Settings.HeadlightBeam != "low";
+            // BveShadow の切り替えのビームです。車両の状態に従う車両では、描き始めに車両の状態で描くビームを書きます (UpdateVehicleFrame)。
+            BveShadowHighBeam = Settings.HeadlightBeam != "low";
+            Renderer.HighBeam = BveShadowHighBeam;
             if (Settings.TraceFrames > 0) Renderer.TracePath = Path.Combine(directory, "BveShadow.trace.csv");
             Metrics = new FrameMetrics(Settings.MetricsIntervalSeconds, Stopwatch.Frequency);
 
@@ -130,6 +132,9 @@ namespace BveShadow
                 PatchPanelBrightness();
                 PatchDeviceReset();
                 PatchProfileLoading();
+                // 車両の灯火の指定です (車両の仕様 3.6): Vehicle.Load で車両ファイルを控え、運転台の部品の描画に割り込みます。
+                PatchVehicleLoading();
+                PatchPanelElements();
 
                 // デバイスが失われたあとで BVE が Device.Reset を呼ぶ直前には、MainForm.OnDeviceLost が呼ばれます。
                 // ObjectDrawer.OnDeviceLost は BVE6 では呼ばれないので、こちらでも面を手放します。
@@ -638,6 +643,8 @@ namespace BveShadow
             FakeShadowMaterials.Suppress(IsActive && Settings.FakeShadows != "keep");
             // ChangeMaterial と ChangeAlpha も、影を切っている間 (Ctrl+S、Bypass) は元に戻し、素の BVE の絵にします。
             MaterialOverrides.SetApplied(IsActive);
+            // 車両の灯火の状態 (前照灯のハイ・ローと消灯、運転台の光の絵を隠す集合) です。BveShadow を切ったフレームでも呼び、隠す集合を外します。
+            UpdateVehicleFrame();
             UpdateBackDrawDistance(e.Instance, IsActive);
 
             if (!IsActive)
@@ -726,6 +733,7 @@ namespace BveShadow
             if (!double.IsNaN(LastFrameLocation) && !double.IsNaN(location) && Math.Abs(location - LastFrameLocation) > ZoneOverlay.JumpDistance)
             {
                 Renderer.NotifyJump();
+                NotifyVehicleJump();
             }
             LastFrameLocation = location;
         }
@@ -1617,6 +1625,8 @@ namespace BveShadow
             AutoRunSeconds = 0;
             LastFrameLocation = double.NaN;
             ResetLightSession();
+            // 車両の灯火の状態と隠す集合を捨てます。次のシナリオへ持ち越しません。
+            ResetVehicleSession();
             Passes.Reset();
             LoggedOtherPass = false;
         }
@@ -1625,6 +1635,14 @@ namespace BveShadow
         {
             HasFailed = true;
             Log.Write(message + " このセッションでは影の描画を停止します。", ex);
+            // BveShadow が光を描かなくなるので、隠していた運転台の光の絵を元に戻します。
+            try
+            {
+                DropVehicleSession();
+            }
+            catch (Exception)
+            {
+            }
             try
             {
                 Renderer.Dispose();
@@ -1843,7 +1861,10 @@ namespace BveShadow
         /// </summary>
         private bool HeadlightKeyWasDown;
 
-        /// <summary>設定したキーで、前照灯のハイビームとロービームを切り替えます。</summary>
+        /// <summary>
+        /// 設定したキーで、前照灯のハイビームとロービームを切り替えます。前照灯が車両の状態 (ATS のパネルの値など) に従っている車両では切り替えず、
+        /// シナリオで 1 回だけログに書きます (車両の仕様 9.4、決めたこと D4。OnHeadlightKeyPressed)。
+        /// </summary>
         private void UpdateHeadlightKey()
         {
             if (Settings.HeadlightKeyCode == 0) return;
@@ -1854,11 +1875,7 @@ namespace BveShadow
                 && (!Settings.HeadlightKeyShift || IsKeyDown(0x10))
                 && (!Settings.HeadlightKeyAlt || IsKeyDown(0x12));
 
-            if (down && !HeadlightKeyWasDown)
-            {
-                Renderer.HighBeam = !Renderer.HighBeam;
-                Log.Write(Renderer.HighBeam ? "前照灯をハイビームにしました。" : "前照灯をロービーム (減光) にしました。");
-            }
+            if (down && !HeadlightKeyWasDown) OnHeadlightKeyPressed();
 
             HeadlightKeyWasDown = down;
         }
@@ -1929,10 +1946,12 @@ namespace BveShadow
             CurrentDevice = null;
             BveHacker.ScenarioClosed -= OnScenarioClosed;
             BveHacker.ScenarioCreated -= OnScenarioCreated;
+            BveHacker.ScenarioCreated -= OnVehicleScenarioCreated;
             if (UsesFastDrawHooks) FastDrawHooks.Uninstall();
             MainPassHooks.Uninstall();
             LightHooks.Uninstall();
             PanelHooks.Uninstall();
+            PanelElementHooks.Uninstall();
             if (VisualToolRegistered) VisualToolBridge.Unregister(HubPrefix);
             MaterialOverrides.RestoreAll();
             foreach (HarmonyPatch patch in Patches) patch.Dispose();

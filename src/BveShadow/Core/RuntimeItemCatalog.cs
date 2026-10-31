@@ -26,11 +26,20 @@ namespace BveShadow.Core
         /// <summary>路線の指定です。切ると off、入れると ini の値 (off なら on) にします。</summary>
         RouteProfile,
 
-        /// <summary>前照灯です。Headlight と HeadlightBeam の 2 つで決めます。</summary>
+        /// <summary>
+        /// 前照灯です。Headlight と HeadlightBeam と、運転中だけのキー HeadlightFollow (車両に合わせる) の 3 つで決めます。
+        /// HeadlightBeam のハイ・ローは、車両の状態が分かる車両ではそのシナリオの間の固定、それ以外は BveShadow の切り替えです (どちらにするかは RuntimeControls が決めます)。
+        /// </summary>
         Headlight,
 
         /// <summary>運転台の明暗です。CabDayCycle と CabShadow の 2 つで決めます。</summary>
         Cab,
+
+        /// <summary>車両の灯火の指定です。VehicleProfile と VehiclePanelHide の 2 つで決めます (設定の設計 6.7 の表)。</summary>
+        VehicleProfile,
+
+        /// <summary>急行灯・尾灯の光です。VehicleLamps と、運転中だけのキー VehicleLampChoice (点ける) の 2 つで決めます。</summary>
+        VehicleLamps,
     }
 
     /// <summary>項目を変えられる条件です。どれも影と光 (Enabled) がオンであることを含みます。</summary>
@@ -50,6 +59,12 @@ namespace BveShadow.Core
 
         /// <summary>このシナリオで路線の指定のファイルを読んだときだけ行を出します。出しているときの条件は Enabled と同じです。</summary>
         ProfileRead,
+
+        /// <summary>この車両に車両の灯火の指定 (プリセットを含む) があるときだけ行を出します。出しているときの条件は Enabled と同じです。</summary>
+        VehicleRead,
+
+        /// <summary>車両の灯火の指定を使っていて、その指定に急行灯か尾灯があるときだけ行を出します。出しているときの条件は LocalLights と同じです。</summary>
+        VehicleLampsRead,
     }
 
     /// <summary>運転中に変える項目 1 つです。表は <see cref="RuntimeItemCatalog.Items"/> です。</summary>
@@ -131,12 +146,37 @@ namespace BveShadow.Core
         public const string EnabledId = Prefix;
         public const string ProfileId = Prefix + ".profile";
         public const string ResetId = Prefix + ".reset";
+        public const string HeadlightId = Prefix + ".headlight";
+        public const string MarkerId = Prefix + ".marker";
+        public const string VehicleId = Prefix + ".vehicle";
 
         public const string On = "オン";
         public const string Off = "オフ";
 
         /// <summary>路線の指定の行を隠すときの理由です。行は出ませんが、hub に渡す文として持ちます。</summary>
         public const string ProfileUnreadReason = "このシナリオでは路線の指定を読んでいません。";
+
+        /// <summary>車両の灯火の指定の行を隠すときの理由です。</summary>
+        public const string VehicleUnreadReason = "この車両には車両の灯火の指定がありません。";
+
+        /// <summary>急行灯・尾灯の光の行を隠すときの理由です。</summary>
+        public const string VehicleLampsUnreadReason = "この車両の指定には急行灯と尾灯がありません。";
+
+        /// <summary>
+        /// 前照灯の「車両に合わせる」を表す、運転中だけのキーです (ini には書きません)。true なら車両の状態に従い、false ならハイかローを選んでいます。
+        /// 設定ファイルの値としては、HeadlightControl が bveshadow でなければ true です。
+        /// </summary>
+        public const string HeadlightFollowKey = "HeadlightFollow";
+
+        /// <summary>急行灯・尾灯の光の「点ける」(on) と「車両に合わせる」(vehicle) を表す、運転中だけのキーです (ini には書きません)。設定ファイルの値としては vehicle です。</summary>
+        public const string VehicleLampChoiceKey = "VehicleLampChoice";
+
+        /// <summary>ini のキーではなく、運転中にだけ持つ値のキーかどうかです。RuntimeControls が受け持ち、設定の行には重ねません。</summary>
+        public static bool IsRuntimeKey(string key) => key == HeadlightFollowKey || key == VehicleLampChoiceKey;
+
+        /// <summary>シナリオ (車両) ごとに、行を出すか隠すかが変わる条件かどうかです。RuntimeControls がシナリオごとに条件を渡し直します。</summary>
+        public static bool IsSessionRow(RuntimeCondition condition)
+            => condition == RuntimeCondition.ProfileRead || condition == RuntimeCondition.VehicleRead || condition == RuntimeCondition.VehicleLampsRead;
 
         private static readonly string[] RouteStrengthSteps = { "使わない", "半分", "使う" };
         private static readonly string[] RouteStrengthValues = { "0", "0.5", "1" };
@@ -158,9 +198,11 @@ namespace BveShadow.Core
                 "高いほど遠くまで影を出し、重くなります。"),
 
             // ---- 基本 (前照灯と灯り) ----
-            Special(RuntimeItemKind.Choice, RuntimeValueRule.Headlight, LightsGroup, LevelBasic, 10, Prefix + ".headlight", "前照灯", "Headlight",
-                new[] { "ハイビーム", "ロービーム", "消す" }, "ハイビーム", RuntimeCondition.LocalLights,
-                "キー (既定は Ctrl+H) でもハイビームとロービームを切り替えられます。"),
+            // 「車両に合わせる」は車両の状態 (ATS のパネルの値など) に従います。状態の分からない車両では、今のビームのままです (車両の仕様 9.4)。
+            // ハイビームとロービームは、車両に従う車両ではそのシナリオの間の固定、それ以外の車両では BveShadow の切り替えです。
+            Special(RuntimeItemKind.Choice, RuntimeValueRule.Headlight, LightsGroup, LevelBasic, 10, HeadlightId, "前照灯", "Headlight",
+                new[] { "車両に合わせる", "ハイビーム", "ロービーム", "消す" }, "車両に合わせる", RuntimeCondition.LocalLights,
+                "車両に合わせると車両の ATS の切り替えに従い、その間は Ctrl+H が効きません。"),
 
             // ---- 細かい調整 > 影と光 ----
             Switch(ShadowGroup, 110, Prefix + ".ao", "物陰を暗くする", "AmbientOcclusion", 0f, 2f,
@@ -204,6 +246,15 @@ namespace BveShadow.Core
             Choice(LightsGroup, LevelDetail, 120, Prefix + ".headcolor", "前照灯の色", "HeadlightColor",
                 new[] { "車両に合わせる", "ハロゲン", "HID", "LED" }, new[] { "auto", "halogen", "hid", "led" }, "車両に合わせる", RuntimeCondition.LocalLights,
                 "車両に合わせるは、車両の指定の色 (無ければハロゲン) です。HID と LED は白い光です。"),
+            // 「消す」は VehicleLamps = false です。「点ける」は Lit を見ずに点けます (運転中だけの値)。
+            Special(RuntimeItemKind.Choice, RuntimeValueRule.VehicleLamps, LightsGroup, LevelDetail, 130, MarkerId, "急行灯・尾灯の光", "VehicleLamps",
+                new[] { "車両に合わせる", "点ける", "消す" }, "車両に合わせる", RuntimeCondition.VehicleLampsRead,
+                "車両に合わせるは、車両の指定のとおりに点けます。消すと運転台の絵も元に戻ります。"),
+            // 1 つの項目で VehicleProfile と VehiclePanelHide を決めます (設定の設計 6.7)。VehicleProfile の user は選べません
+            // (読むファイルは ini の値だけで決まり、運転中に選んでも効かないため)。
+            Special(RuntimeItemKind.Choice, RuntimeValueRule.VehicleProfile, LightsGroup, LevelDetail, 140, VehicleId, "車両の灯火の指定", "VehicleProfile",
+                new[] { "使う", "光の絵を隠さずに使う", "使わない" }, "使う", RuntimeCondition.VehicleRead,
+                "車両ごとの指定で、前照灯を ATS に合わせ、運転台の光の絵を隠します。"),
 
             // ---- 細かい調整 > 影と光 > 数値で調整 ----
             Number(ShadowGroup, 10, "Strength", "影の濃さ", 0, 1, 0.05, "{0:0.00}", "0.9",
@@ -293,9 +344,16 @@ namespace BveShadow.Core
 
         private static readonly ConcurrentDictionary<string, TrialSetting> Readers = new ConcurrentDictionary<string, TrialSetting>();
 
-        /// <summary>設定の値を、ini に書く形 (小文字) で読みます。試験用画面と同じ読み方 (TrialSetting.Read) です。</summary>
+        /// <summary>
+        /// 設定の値を、ini に書く形 (小文字) で読みます。試験用画面と同じ読み方 (TrialSetting.Read) です。
+        /// 運転中だけのキー (<see cref="IsRuntimeKey"/>) は、設定ファイルのときの値です (前照灯は HeadlightControl が bveshadow でなければ車両に合わせる、急行灯・尾灯の光は vehicle)。
+        /// </summary>
         public static string ReadValue(ShadowSettings settings, string key)
-            => Readers.GetOrAdd(key, k => new TrialSetting(k, k, null, null)).Read(settings);
+        {
+            if (key == HeadlightFollowKey) return settings.HeadlightControlByBveShadow ? "false" : "true";
+            if (key == VehicleLampChoiceKey) return "vehicle";
+            return Readers.GetOrAdd(key, k => new TrialSetting(k, k, null, null)).Read(settings);
+        }
 
         /// <summary>入切の今の状態です。raw はキー → 値 (小文字) です。</summary>
         public static bool ToggleState(RuntimeItem item, Func<string, string> raw)
@@ -317,10 +375,18 @@ namespace BveShadow.Core
             switch (item.Rule)
             {
                 case RuntimeValueRule.Headlight:
-                    if (raw("Headlight") == "off") return 2;
-                    return raw("HeadlightBeam") == "low" ? 1 : 0;
+                    // 消すなら「消す」、車両に従っていれば「車両に合わせる」、それ以外は今のビーム (固定していればその値) です (車両の仕様 11.2)。
+                    if (raw("Headlight") == "off") return 3;
+                    if (raw(HeadlightFollowKey) == "true") return 0;
+                    return raw("HeadlightBeam") == "low" ? 2 : 1;
                 case RuntimeValueRule.Cab:
                     return CabChoice(raw("CabDayCycle") == "true", raw("CabShadow"));
+                case RuntimeValueRule.VehicleProfile:
+                    if (raw("VehicleProfile") == "off") return 2;
+                    return raw("VehiclePanelHide") == "off" ? 1 : 0;
+                case RuntimeValueRule.VehicleLamps:
+                    if (raw("VehicleLamps") == "false") return 2;
+                    return raw(VehicleLampChoiceKey) == "on" ? 1 : 0;
                 default:
                     return MatchValue(item.Values, raw(item.Key));
             }
@@ -393,20 +459,41 @@ namespace BveShadow.Core
             switch (item.Rule)
             {
                 case RuntimeValueRule.Headlight:
-                    if (index == 2)
+                    if (index == 3)
                     {
+                        // 消すときは向きも固定も変えません (点け直したときに、元の向きに戻ります)。
                         changes.Add(Pair("Headlight", "off"));
                         break;
                     }
                     // 点けるときは ini の点け方 (auto か on) に戻します。ini で off なら auto (夜とトンネルで点ける) にします。
                     string headlight = fileRaw("Headlight");
                     changes.Add(Pair("Headlight", headlight == "off" ? "auto" : headlight));
-                    changes.Add(Pair("HeadlightBeam", index == 0 ? "high" : "low"));
+                    if (index == 0)
+                    {
+                        changes.Add(Pair(HeadlightFollowKey, "true"));
+                        break;
+                    }
+                    changes.Add(Pair(HeadlightFollowKey, "false"));
+                    changes.Add(Pair("HeadlightBeam", index == 1 ? "high" : "low"));
                     break;
                 case RuntimeValueRule.Cab:
                     CabValues(index, fileRaw("CabShadow"), out bool dayCycle, out string cabShadow);
                     changes.Add(Pair("CabDayCycle", dayCycle ? "true" : "false"));
                     changes.Add(Pair("CabShadow", cabShadow));
+                    break;
+                case RuntimeValueRule.VehicleProfile:
+                    VehicleValues(index, fileRaw("VehicleProfile"), fileRaw("VehiclePanelHide"), out string profile, out string panelHide);
+                    changes.Add(Pair("VehicleProfile", profile));
+                    changes.Add(Pair("VehiclePanelHide", panelHide));
+                    break;
+                case RuntimeValueRule.VehicleLamps:
+                    if (index == 2)
+                    {
+                        changes.Add(Pair("VehicleLamps", "false"));
+                        break;
+                    }
+                    changes.Add(Pair("VehicleLamps", "true"));
+                    changes.Add(Pair(VehicleLampChoiceKey, index == 1 ? "on" : "vehicle"));
                     break;
                 default:
                     if (item.Values != null && index < item.Values.Length) changes.Add(Pair(item.Key, item.Values[index]));
@@ -460,6 +547,33 @@ namespace BveShadow.Core
             cabShadow = index < 2 ? "route" : fileCabShadow == "routefirst" ? "routefirst" : "shadow";
         }
 
+        // ---- 車両の灯火の指定 ----------------------------------------------------------------
+
+        /// <summary>
+        /// 車両の灯火の指定の段 (0 = 使う、1 = 光の絵を隠さずに使う、2 = 使わない) に書く VehicleProfile と VehiclePanelHide です (設定の設計 6.7 の表)。
+        /// 使うときの VehicleProfile は ini の値 (off なら on)、VehiclePanelHide は使うなら ini の値 (off なら auto)、使わないなら ini の値のままです。
+        /// </summary>
+        public static void VehicleValues(int index, string fileProfile, string filePanelHide, out string profile, out string panelHide)
+        {
+            string use = fileProfile == "off" || string.IsNullOrEmpty(fileProfile) ? "on" : fileProfile;
+            string hide = string.IsNullOrEmpty(filePanelHide) ? "auto" : filePanelHide;
+            switch (index)
+            {
+                case 1:
+                    profile = use;
+                    panelHide = "off";
+                    break;
+                case 2:
+                    profile = "off";
+                    panelHide = hide;
+                    break;
+                default:
+                    profile = use;
+                    panelHide = hide == "off" ? "auto" : hide;
+                    break;
+            }
+        }
+
         // ---- 条件 ----------------------------------------------------------------------------
 
         /// <summary>項目を変えられるかどうかです。偽なら hub は値を出したまま変えられなくします。</summary>
@@ -472,6 +586,7 @@ namespace BveShadow.Core
                 case RuntimeCondition.SeasonSelected:
                     return MatchValue(SeasonValues, raw("SunSeason")) > 0;
                 case RuntimeCondition.LocalLights:
+                case RuntimeCondition.VehicleLampsRead:
                     return raw("LocalLights") == "true";
                 case RuntimeCondition.MeshNormals:
                     return raw("ShadowNormals") == "mesh";
@@ -487,7 +602,8 @@ namespace BveShadow.Core
             {
                 case RuntimeCondition.None: return null;
                 case RuntimeCondition.SeasonSelected: return "季節が「路線のまま」のときと、影と光がオフのときは変えられません。";
-                case RuntimeCondition.LocalLights: return "灯りと前照灯の光か、影と光がオフのときは変えられません。";
+                case RuntimeCondition.LocalLights:
+                case RuntimeCondition.VehicleLampsRead: return "灯りと前照灯の光か、影と光がオフのときは変えられません。";
                 case RuntimeCondition.MeshNormals: return "面の向きが「モデルの法線」で、影と光がオンのときだけ変えられます。";
                 default: return "影と光がオフのときは変えられません。";
             }

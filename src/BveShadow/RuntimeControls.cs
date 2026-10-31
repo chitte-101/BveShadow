@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using BveShadow.Core;
+using BveShadow.Core.Vehicles;
 
 namespace BveShadow
 {
@@ -36,7 +37,27 @@ namespace BveShadow
         /// </summary>
         private readonly Dictionary<string, string> PendingOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool? PendingEnabled;
+
+        /// <summary>BveShadow の切り替えのビームです (設定ファイルの値に戻すとき)。車両の状態とは別に持ちます。</summary>
         private bool? PendingHighBeam;
+
+        /// <summary>
+        /// 前照灯の項目 (と試験用画面の前照灯の向き) で選んだ段です。車両に従う車両ではそのシナリオの間の固定、それ以外の車両では BveShadow の切り替えにします。
+        /// どちらにするかは、当てるとき (ApplyHeadlightRequest) に車両の様子で決めます。
+        /// </summary>
+        private HeadlightRequest? PendingHeadlight;
+
+        /// <summary>急行灯・尾灯の光で選んだ「点ける」(On) か「車両に合わせる」(Vehicle) です。「消す」は ini の VehicleLamps = false で表します。</summary>
+        private VehicleLampChoice? PendingLampChoice;
+
+        /// <summary>前照灯の項目で選んだ段です (消すは Headlight = off で表すので、ここには入れません)。</summary>
+        private enum HeadlightRequest
+        {
+            /// <summary>車両に合わせる: TS HUD の固定をやめます。</summary>
+            Vehicle,
+            High,
+            Low,
+        }
 
         /// <summary>設定ファイルの値に戻すことを頼まれたかどうかです。当てるのは次の Tick か描画の始まりです。</summary>
         private bool PendingReset;
@@ -48,6 +69,10 @@ namespace BveShadow
 
         /// <summary>路線の指定の行を出しているかどうかです (版 2 の hub だけ)。まだ条件を渡していなければ null です。</summary>
         private bool? ProfileRowShown;
+
+        /// <summary>車両の灯火の指定の行と、急行灯・尾灯の光の行を出しているかどうかです (版 2 の hub だけ)。まだ条件を渡していなければ null です。</summary>
+        private bool? VehicleRowShown;
+        private bool? VehicleLampsRowShown;
 
         /// <summary>キー → 今の値 (小文字) と、キー → 設定ファイルの値 です。RuntimeItemCatalog に渡します。</summary>
         private Func<string, string> CurrentReader;
@@ -72,7 +97,9 @@ namespace BveShadow
                 VisualToolRegistered = true;
                 RegisterVisualToolItems();
             }
-            if (VisualToolV2) UpdateProfileRow();
+            if (!VisualToolV2) return;
+            UpdateProfileRow();
+            UpdateVehicleRows();
         }
 
         private void RegisterVisualToolItems()
@@ -88,15 +115,17 @@ namespace BveShadow
             foreach (RuntimeItem item in RuntimeItemCatalog.Items)
             {
                 // 版 1 の hub では、項目が 1 列に並びます。数値で調整の項目と操作は渡さず、今までの 20 項目と同じ範囲にします。
+                // 車両の指定があるときだけの行 (車両の灯火の指定、急行灯・尾灯の光) も渡しません。版 1 の hub は行を隠せず、どの車両でも出てしまうためです。
                 if (!VisualToolV2 && (item.Level > RuntimeItemCatalog.LevelDetail
-                    || item.Kind == RuntimeItemKind.Number || item.Kind == RuntimeItemKind.Action)) continue;
+                    || item.Kind == RuntimeItemKind.Number || item.Kind == RuntimeItemKind.Action
+                    || item.Condition == RuntimeCondition.VehicleRead || item.Condition == RuntimeCondition.VehicleLampsRead)) continue;
                 if (!RegisterVisualToolItem(item)) continue;
                 count++;
                 if (!VisualToolV2) continue;
 
                 VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.PersistOf(item), item.Help);
-                // 路線の指定の行は、シナリオごとに出すか隠すかが変わるので、UpdateProfileRow で渡します。
-                if (item.Condition != RuntimeCondition.None && item.Condition != RuntimeCondition.ProfileRead)
+                // 路線の指定と車両の灯火の行は、シナリオごとに出すか隠すかが変わるので、UpdateProfileRow と UpdateVehicleRows で渡します。
+                if (item.Condition != RuntimeCondition.None && !RuntimeItemCatalog.IsSessionRow(item.Condition))
                 {
                     VisualToolBridge.SetCondition(item.Id, () => RuntimeItemCatalog.Available(item, CurrentReader),
                         RuntimeItemCatalog.Reason(item.Condition), false);
@@ -150,6 +179,31 @@ namespace BveShadow
                 VisualToolBridge.SetCondition(item.Id, () => false, RuntimeItemCatalog.ProfileUnreadReason, true);
         }
 
+        /// <summary>
+        /// 車両の灯火の指定の行は、この車両に指定 (プリセットを含む) を読んだときだけ出します (ini の VehicleProfile が off なら読まないので出しません)。
+        /// 急行灯・尾灯の光の行は、さらに車両の指定を使っていて、BveShadow が描く急行灯か尾灯があるときだけ出します。
+        /// 出しているときは、影と光 (と灯り) がオフなら変えられなくします。条件を渡すのは、出すか隠すかが変わったときだけです。
+        /// </summary>
+        private void UpdateVehicleRows()
+        {
+            VehicleSession session = CurrentVehicle;
+            bool vehicle = FileSettings.VehicleProfile != "off" && session != null && !VehicleFailed && session.Plan.HasAnyProfile;
+            bool lamps = vehicle && VehicleGlowsDrawn && Settings.VehicleProfile != "off" && session.Plan.GlowCount > 0;
+            UpdateSessionRow(RuntimeItemCatalog.VehicleId, vehicle, ref VehicleRowShown, RuntimeItemCatalog.VehicleUnreadReason);
+            UpdateSessionRow(RuntimeItemCatalog.MarkerId, lamps, ref VehicleLampsRowShown, RuntimeItemCatalog.VehicleLampsUnreadReason);
+        }
+
+        private void UpdateSessionRow(string id, bool shown, ref bool? last, string hiddenReason)
+        {
+            if (last == shown) return;
+            last = shown;
+            RuntimeItem item = RuntimeItemCatalog.Find(id);
+            if (shown)
+                VisualToolBridge.SetCondition(item.Id, () => RuntimeItemCatalog.Available(item, CurrentReader), RuntimeItemCatalog.Reason(item.Condition), false);
+            else
+                VisualToolBridge.SetCondition(item.Id, () => false, hiddenReason, true);
+        }
+
         private bool RouteProfileKeyWasDown;
 
         /// <summary>
@@ -188,6 +242,9 @@ namespace BveShadow
             PendingReset = true;
             PendingEnabled = FileSettings.Enabled;
             PendingHighBeam = FileSettings.HeadlightBeam != "low";
+            // 前照灯の固定をやめて車両に合わせ、急行灯・尾灯の光も車両に合わせます (どちらも設定ファイルには無い、運転中だけの値です)。
+            PendingHeadlight = HeadlightRequest.Vehicle;
+            PendingLampChoice = VehicleLampChoice.Vehicle;
         }
 
         /// <summary>前の Tick 以降に頼まれた変更を当てます。</summary>
@@ -212,8 +269,19 @@ namespace BveShadow
             }
             if (PendingHighBeam.HasValue)
             {
-                Renderer.HighBeam = PendingHighBeam.Value;
+                SetBveShadowHighBeam(PendingHighBeam.Value);
                 PendingHighBeam = null;
+            }
+            if (PendingHeadlight.HasValue)
+            {
+                HeadlightRequest request = PendingHeadlight.Value;
+                PendingHeadlight = null;
+                ApplyHeadlightRequest(request);
+            }
+            if (PendingLampChoice.HasValue)
+            {
+                LampChoice = PendingLampChoice.Value;
+                PendingLampChoice = null;
             }
             if (PendingOverrides.Count == 0) { PublishTrialSettings(); return; }
 
@@ -242,28 +310,40 @@ namespace BveShadow
 
         /// <summary>
         /// 項目の表 (RuntimeItemCatalog) が作った「キー = 値」を頼みます。Enabled と HeadlightBeam は設定の行ではなく、
-        /// 影の入り切りと前照灯の向き (キーでも変わる今の状態) に当てます。
+        /// 影の入り切りと前照灯の向き (キーでも変わる今の状態) に当てます。前照灯の「車両に合わせる」(HeadlightFollow) と
+        /// 急行灯・尾灯の「点ける」(VehicleLampChoice) は、運転中だけの値なので、設定の行には重ねません。
         /// </summary>
         private void Request(IEnumerable<KeyValuePair<string, string>> changes)
         {
+            string beam = null;
+            string follow = null;
             foreach (KeyValuePair<string, string> change in changes)
             {
                 if (change.Key == "Enabled") PendingEnabled = change.Value == "true";
-                else if (change.Key == "HeadlightBeam") PendingHighBeam = change.Value == "high";
+                else if (change.Key == "HeadlightBeam") beam = change.Value;
+                else if (change.Key == RuntimeItemCatalog.HeadlightFollowKey) follow = change.Value;
+                else if (change.Key == RuntimeItemCatalog.VehicleLampChoiceKey)
+                    PendingLampChoice = change.Value == "on" ? VehicleLampChoice.On : VehicleLampChoice.Vehicle;
                 else Override(change.Key, change.Value);
             }
+            if (follow == "true") PendingHeadlight = HeadlightRequest.Vehicle;
+            else if (beam != null) PendingHeadlight = beam == "high" ? HeadlightRequest.High : HeadlightRequest.Low;
         }
 
         private void Override(string key, string value) => PendingOverrides[key] = value;
 
         /// <summary>
         /// キーの今の値を、ini に書く形 (小文字) で返します。まだ当てていない変更があればその値です (メニューの表示をすぐに変えるためです)。
-        /// Enabled と HeadlightBeam は、キーでも変わる今の状態です。天候のほかは、天候を掛ける前の値です。
+        /// Enabled と HeadlightBeam は、キーでも変わる今の状態です (HeadlightBeam は、固定していればその値、それ以外は描いているビーム)。
+        /// HeadlightFollow は前照灯が車両の状態に従っているか、VehicleLampChoice は急行灯・尾灯の「点ける」を選んでいるかです。
+        /// 天候のほかは、天候を掛ける前の値です。
         /// </summary>
         private string CurrentRaw(string key)
         {
             if (key == "Enabled") return (PendingEnabled ?? IsEnabled) ? "true" : "false";
-            if (key == "HeadlightBeam") return (PendingHighBeam ?? Renderer.HighBeam) ? "high" : "low";
+            if (key == "HeadlightBeam") return ShownHighBeam() ? "high" : "low";
+            if (key == RuntimeItemCatalog.HeadlightFollowKey) return ShownHeadlightFollow() ? "true" : "false";
+            if (key == RuntimeItemCatalog.VehicleLampChoiceKey) return (PendingLampChoice ?? LampChoice) == VehicleLampChoice.On ? "on" : "vehicle";
             if (PendingOverrides.TryGetValue(key, out string pending)) return pending.Trim().ToLowerInvariant();
 
             bool weather = key == "Weather";

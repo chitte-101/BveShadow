@@ -24,8 +24,30 @@ namespace BveShadow.Tests
         private static Func<string, string> Reader(ShadowSettings settings)
             => key => RuntimeItemCatalog.ReadValue(settings, key);
 
+        /// <summary>変更を ini の行にします。運転中だけのキー (HeadlightFollow など) は ini には書かないので、行にしません。</summary>
         private static string[] Lines(IEnumerable<KeyValuePair<string, string>> changes)
-            => new[] { "IniVersion = 2" }.Concat(changes.Select(c => c.Key + " = " + c.Value)).ToArray();
+            => new[] { "IniVersion = 2" }.Concat(changes.Where(c => !RuntimeItemCatalog.IsRuntimeKey(c.Key)).Select(c => c.Key + " = " + c.Value)).ToArray();
+
+        /// <summary>変更を当てたあとの値を読みます。ini のキーは行に重ねて読み、運転中だけのキーは変更の値をそのまま返します (RuntimeControls と同じ)。</summary>
+        private static Func<string, string> Applied(IEnumerable<KeyValuePair<string, string>> changes)
+        {
+            var list = changes.ToList();
+            Func<string, string> read = Reader(Lines(list));
+            return key =>
+            {
+                foreach (KeyValuePair<string, string> change in list)
+                    if (RuntimeItemCatalog.IsRuntimeKey(key) && change.Key == key) return change.Value;
+                return read(key);
+            };
+        }
+
+        /// <summary>base の値に、いくつかのキーの値を重ねて読みます (運転中の状態をまねるため)。</summary>
+        private static Func<string, string> With(Func<string, string> read, params string[] pairs)
+        {
+            var values = new Dictionary<string, string>();
+            for (int i = 0; i + 1 < pairs.Length; i += 2) values[pairs[i]] = pairs[i + 1];
+            return key => values.TryGetValue(key, out string value) ? value : read(key);
+        }
 
         private static double Parse(string text) => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
 
@@ -58,16 +80,19 @@ namespace BveShadow.Tests
         [Fact]
         public void PagesHaveTheDesignedRows()
         {
-            // 細かい調整 > 影と光 は 12 項目と「設定ファイルの値に戻す」、前照灯と灯り は 2 項目です。
+            // 細かい調整 > 影と光 は 12 項目と「設定ファイルの値に戻す」、前照灯と灯り は 4 項目です (設定の設計 6.7。急行灯・尾灯の光と車両の灯火の指定は、車両に指定があるときだけ出ます)。
             Assert.Equal(12, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelDetail && x.Kind != RuntimeItemKind.Action));
             Assert.Equal(RuntimeItemKind.Action, RuntimeItemCatalog.Find(RuntimeItemCatalog.ResetId).Kind);
-            Assert.Equal(2, Items.Count(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelDetail));
+            Assert.Equal(new[] { "bveshadow.lights", "bveshadow.headcolor", "bveshadow.marker", "bveshadow.vehicle" },
+                Items.Where(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelDetail).OrderBy(x => x.Order).Select(x => x.Id).ToArray());
             // 数値で調整は、影と光が 27 行、前照灯と灯りが 5 行です。
             Assert.Equal(27, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
             Assert.Equal(5, Items.Count(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
             // 古い hub (版 1) に渡す項目は、今までの 20 項目から運転台の 2 項目を 1 つにした 19 項目です。
+            // 車両に指定があるときだけの 2 行は、版 1 の hub では隠せないので渡しません (RuntimeControls.RegisterVisualToolItems)。
             Assert.Equal(19, Items.Count(x => x.Level <= RuntimeItemCatalog.LevelDetail
-                && (x.Kind == RuntimeItemKind.Toggle || x.Kind == RuntimeItemKind.Choice)));
+                && (x.Kind == RuntimeItemKind.Toggle || x.Kind == RuntimeItemKind.Choice)
+                && x.Condition != RuntimeCondition.VehicleRead && x.Condition != RuntimeCondition.VehicleLampsRead));
         }
 
         [Fact]
@@ -85,6 +110,8 @@ namespace BveShadow.Tests
                 else Assert.True(reason.Length <= 50, $"{condition}: {reason.Length} 字「{reason}」");
             }
             Assert.True(RuntimeItemCatalog.ProfileUnreadReason.Length <= 50);
+            Assert.True(RuntimeItemCatalog.VehicleUnreadReason.Length <= 50);
+            Assert.True(RuntimeItemCatalog.VehicleLampsUnreadReason.Length <= 50);
         }
 
         [Fact]
@@ -126,7 +153,7 @@ namespace BveShadow.Tests
                         var warnings = new List<string>();
                         ShadowSettings.Parse(Lines(changes), warnings);
                         Assert.Empty(warnings);
-                        Assert.Equal(i, RuntimeItemCatalog.ChoiceIndex(item, Reader(Lines(changes))));
+                        Assert.Equal(i, RuntimeItemCatalog.ChoiceIndex(item, Applied(changes)));
                     }
                     // 範囲の外の段は何も書きません。
                     Assert.Empty(RuntimeItemCatalog.ChoiceChanges(item, -1, file));
@@ -276,12 +303,16 @@ namespace BveShadow.Tests
             Func<string, string> fileOff = Reader(new[] { "Headlight = off" });
             Func<string, string> fileOn = Reader(new[] { "Headlight = on" });
 
-            List<KeyValuePair<string, string>> low = RuntimeItemCatalog.ChoiceChanges(headlight, 1, fileOff);
+            List<KeyValuePair<string, string>> low = RuntimeItemCatalog.ChoiceChanges(headlight, 2, fileOff);
             Assert.Contains(new KeyValuePair<string, string>("Headlight", "auto"), low);
             Assert.Contains(new KeyValuePair<string, string>("HeadlightBeam", "low"), low);
-            Assert.Contains(new KeyValuePair<string, string>("Headlight", "on"), RuntimeItemCatalog.ChoiceChanges(headlight, 0, fileOn));
-            // 消すときは向きを変えません (点け直したときに、元の向きに戻ります)。
-            Assert.Equal(new[] { new KeyValuePair<string, string>("Headlight", "off") }, RuntimeItemCatalog.ChoiceChanges(headlight, 2, fileOn));
+            Assert.Contains(new KeyValuePair<string, string>("HeadlightFollow", "false"), low);
+            Assert.Contains(new KeyValuePair<string, string>("Headlight", "on"), RuntimeItemCatalog.ChoiceChanges(headlight, 1, fileOn));
+            // 車両に合わせるときも、点け方は ini に戻します。向きは書きません (車両の状態が分からない車両では、今の向きのままです)。
+            Assert.Equal(new[] { new KeyValuePair<string, string>("Headlight", "auto"), new KeyValuePair<string, string>("HeadlightFollow", "true") },
+                RuntimeItemCatalog.ChoiceChanges(headlight, 0, fileOff));
+            // 消すときは向きも固定も変えません (点け直したときに、元の向きに戻ります)。
+            Assert.Equal(new[] { new KeyValuePair<string, string>("Headlight", "off") }, RuntimeItemCatalog.ChoiceChanges(headlight, 3, fileOn));
         }
 
         [Fact]
@@ -374,6 +405,134 @@ namespace BveShadow.Tests
             Assert.Equal(2, RuntimeItemCatalog.ChoiceIndex(RuntimeItemCatalog.Find("bveshadow.weather"), read));
             Assert.Equal(0.9, RuntimeItemCatalog.NumberValue(RuntimeItemCatalog.Find("bveshadow.num.strength"), read), 4);
             Assert.True(ShadowSettings.Parse(lines, null).Strength < 0.85f);
+        }
+
+        [Fact]
+        public void HeadlightFollowsTheVehicleByDefault()
+        {
+            // 車両の灯火を入れたので、前照灯に「車両に合わせる」の段を足し、既定にしました (設定の設計 6.7)。
+            // 設定ファイルの値としては、HeadlightControl が bveshadow でなければ車両に合わせます。
+            RuntimeItem headlight = RuntimeItemCatalog.Find(RuntimeItemCatalog.HeadlightId);
+            Assert.Equal(new[] { "車両に合わせる", "ハイビーム", "ロービーム", "消す" }, headlight.Steps);
+            Assert.Equal("車両に合わせる", headlight.Default);
+            Assert.Equal(RuntimeItemCatalog.LevelBasic, headlight.Level);
+            Assert.Equal(RuntimeCondition.LocalLights, headlight.Condition);
+            // 車両に従っている間は Ctrl+H が効かないことを、説明に書きます。
+            Assert.Contains("Ctrl+H", headlight.Help);
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(headlight, Reader(ShadowSettings.Default)));
+            Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(headlight, Reader(new[] { "HeadlightControl = bveshadow" })));
+            Assert.Equal(2, RuntimeItemCatalog.ChoiceIndex(headlight, Reader(new[] { "HeadlightControl = bveshadow", "HeadlightBeam = low" })));
+
+            // 運転中の表示: 消すなら「消す」、車両に従っていれば「車両に合わせる」、それ以外 (固定・状態の分からない車両) は今のビームです (車両の仕様 11.2)。
+            Func<string, string> running = Reader(ShadowSettings.Default);
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(headlight, With(running, "HeadlightFollow", "true", "HeadlightBeam", "low")));
+            Assert.Equal(2, RuntimeItemCatalog.ChoiceIndex(headlight, With(running, "HeadlightFollow", "false", "HeadlightBeam", "low")));
+            Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(headlight, With(running, "HeadlightFollow", "false", "HeadlightBeam", "high")));
+            Assert.Equal(3, RuntimeItemCatalog.ChoiceIndex(headlight, With(running, "HeadlightFollow", "true", "Headlight", "off")));
+
+            // ハイとローは、向きと「車両に合わせない」を一緒に書きます (固定にするか BveShadow の切り替えにするかは RuntimeControls が決めます)。
+            List<KeyValuePair<string, string>> high = RuntimeItemCatalog.ChoiceChanges(headlight, 1, running);
+            Assert.Contains(new KeyValuePair<string, string>("HeadlightBeam", "high"), high);
+            Assert.Contains(new KeyValuePair<string, string>("HeadlightFollow", "false"), high);
+            Assert.DoesNotContain(RuntimeItemCatalog.ChoiceChanges(headlight, 0, running), c => c.Key == "HeadlightBeam");
+        }
+
+        [Fact]
+        public void RuntimeKeysAreNotWrittenToTheIni()
+        {
+            // 車両に合わせる (HeadlightFollow) と急行灯・尾灯の「点ける」(VehicleLampChoice) は運転中だけの値で、ini のキーではありません。
+            foreach (string key in new[] { RuntimeItemCatalog.HeadlightFollowKey, RuntimeItemCatalog.VehicleLampChoiceKey })
+            {
+                Assert.True(RuntimeItemCatalog.IsRuntimeKey(key));
+                var warnings = new List<string>();
+                ShadowSettings.Parse(new[] { key + " = true" }, warnings);
+                Assert.Single(warnings);
+            }
+            foreach (RuntimeItem item in Items)
+                if (item.Key != null) Assert.False(RuntimeItemCatalog.IsRuntimeKey(item.Key), item.Id);
+
+            // 設定ファイルの値として読むと、前照灯は HeadlightControl で決まり、急行灯・尾灯は車両に合わせるです。
+            Assert.Equal("true", RuntimeItemCatalog.ReadValue(ShadowSettings.Default, RuntimeItemCatalog.HeadlightFollowKey));
+            Assert.Equal("false", RuntimeItemCatalog.ReadValue(ShadowSettings.Parse(new[] { "HeadlightControl = bveshadow" }, null), RuntimeItemCatalog.HeadlightFollowKey));
+            Assert.Equal("vehicle", RuntimeItemCatalog.ReadValue(ShadowSettings.Default, RuntimeItemCatalog.VehicleLampChoiceKey));
+        }
+
+        [Fact]
+        public void VehicleItemSetsProfileAndPanelHideTogether()
+        {
+            // 設定の設計 6.7 の表: 1 つの項目で VehicleProfile と VehiclePanelHide を決めます。bveshadow.panelhide は作りません。
+            RuntimeItem vehicle = RuntimeItemCatalog.Find(RuntimeItemCatalog.VehicleId);
+            Assert.Equal("車両の灯火の指定", vehicle.Label);
+            Assert.Equal(new[] { "使う", "光の絵を隠さずに使う", "使わない" }, vehicle.Steps);
+            Assert.Equal("使う", vehicle.Default);
+            Assert.Equal(RuntimeItemCatalog.LightsGroup, vehicle.Group);
+            Assert.Equal(RuntimeItemCatalog.LevelDetail, vehicle.Level);
+            Assert.Equal(RuntimeCondition.VehicleRead, vehicle.Condition);
+            Assert.Null(RuntimeItemCatalog.Find(RuntimeItemCatalog.Prefix + ".panelhide"));
+
+            string Pair(int index, params string[] file)
+            {
+                Dictionary<string, string> changes = RuntimeItemCatalog.ChoiceChanges(vehicle, index, Reader(file)).ToDictionary(c => c.Key, c => c.Value);
+                Assert.Equal(2, changes.Count);
+                return changes["VehicleProfile"] + "/" + changes["VehiclePanelHide"];
+            }
+            // 使う: VehicleProfile は ini の値、VehiclePanelHide は ini の値 (off なら auto)。
+            Assert.Equal("on/auto", Pair(0));
+            Assert.Equal("user/profile", Pair(0, "VehicleProfile = user", "VehiclePanelHide = profile"));
+            Assert.Equal("on/auto", Pair(0, "VehiclePanelHide = off"));
+            // 光の絵を隠さずに使う: VehicleProfile は ini の値、VehiclePanelHide = off。
+            Assert.Equal("on/off", Pair(1));
+            Assert.Equal("user/off", Pair(1, "VehicleProfile = user"));
+            // 使わない: VehicleProfile = off、VehiclePanelHide は ini の値。
+            Assert.Equal("off/profile", Pair(2, "VehiclePanelHide = profile"));
+            // user は段に無いので選べませんが、ini の user は「使う」で壊しません。
+            Assert.DoesNotContain(vehicle.Steps, s => s.Contains("利用者"));
+
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(vehicle, Reader(new[] { "VehicleProfile = user", "VehiclePanelHide = profile" })));
+            Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(vehicle, Reader(new[] { "VehiclePanelHide = off" })));
+            Assert.Equal(2, RuntimeItemCatalog.ChoiceIndex(vehicle, Reader(new[] { "VehicleProfile = off", "VehiclePanelHide = off" })));
+        }
+
+        [Fact]
+        public void MarkerItemFollowsTheVehicleAndCanForceOrHide()
+        {
+            RuntimeItem marker = RuntimeItemCatalog.Find(RuntimeItemCatalog.MarkerId);
+            Assert.Equal("急行灯・尾灯の光", marker.Label);
+            Assert.Equal(new[] { "車両に合わせる", "点ける", "消す" }, marker.Steps);
+            Assert.Equal("車両に合わせる", marker.Default);
+            Assert.Equal(RuntimeItemCatalog.LightsGroup, marker.Group);
+            Assert.Equal(RuntimeItemCatalog.LevelDetail, marker.Level);
+            Assert.Equal(RuntimeCondition.VehicleLampsRead, marker.Condition);
+
+            Func<string, string> file = Reader(ShadowSettings.Default);
+            // 消すは ini の VehicleLamps = false です。ini で切ってあれば「消す」と出ます。
+            Assert.Equal(new[] { new KeyValuePair<string, string>("VehicleLamps", "false") }, RuntimeItemCatalog.ChoiceChanges(marker, 2, file));
+            Assert.Equal(2, RuntimeItemCatalog.ChoiceIndex(marker, Reader(new[] { "VehicleLamps = false" })));
+            // 点けるは運転中だけの値で、VehicleLamps も入れ直します。
+            Assert.Equal(new[] { new KeyValuePair<string, string>("VehicleLamps", "true"), new KeyValuePair<string, string>("VehicleLampChoice", "on") },
+                RuntimeItemCatalog.ChoiceChanges(marker, 1, file));
+            Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(marker, With(file, "VehicleLampChoice", "on")));
+            Assert.Equal(2, RuntimeItemCatalog.ChoiceIndex(marker, With(file, "VehicleLampChoice", "on", "VehicleLamps", "false")));
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(marker, file));
+        }
+
+        [Fact]
+        public void VehicleRowsAreShownPerVehicle()
+        {
+            // 車両の灯火の行は、路線の指定の行と同じく、シナリオ (車両) ごとに出すか隠すかを RuntimeControls が渡し直します。
+            Assert.True(RuntimeItemCatalog.IsSessionRow(RuntimeCondition.ProfileRead));
+            Assert.True(RuntimeItemCatalog.IsSessionRow(RuntimeCondition.VehicleRead));
+            Assert.True(RuntimeItemCatalog.IsSessionRow(RuntimeCondition.VehicleLampsRead));
+            Assert.False(RuntimeItemCatalog.IsSessionRow(RuntimeCondition.LocalLights));
+
+            // 出しているときは、車両の灯火の指定は影と光、急行灯・尾灯の光はさらに灯りの光がオフなら変えられません。
+            RuntimeItem vehicle = RuntimeItemCatalog.Find(RuntimeItemCatalog.VehicleId);
+            RuntimeItem marker = RuntimeItemCatalog.Find(RuntimeItemCatalog.MarkerId);
+            Assert.True(RuntimeItemCatalog.Available(vehicle, Reader(new[] { "LocalLights = false" })));
+            Assert.False(RuntimeItemCatalog.Available(vehicle, Reader(new[] { "Enabled = false" })));
+            Assert.False(RuntimeItemCatalog.Available(marker, Reader(new[] { "LocalLights = false" })));
+            Assert.True(RuntimeItemCatalog.Available(marker, Reader(ShadowSettings.Default)));
+            Assert.Equal(RuntimeItemCatalog.Reason(RuntimeCondition.LocalLights), RuntimeItemCatalog.Reason(RuntimeCondition.VehicleLampsRead));
         }
 
         [Fact]

@@ -37,8 +37,17 @@ namespace BveShadow.Rendering
         /// <summary>テクスチャごとの平均の色です。光の色に使います。</summary>
         private ConditionalWeakTable<Texture, StrongBox<NVector3>> TextureAverages = new ConditionalWeakTable<Texture, StrongBox<NVector3>>();
 
-        /// <summary>前照灯がハイビームかどうかです。HeadlightBeam で決まり、運転中は HeadlightKey で切り替えます。</summary>
+        /// <summary>
+        /// 前照灯がハイビームかどうかです。HeadlightBeam で決まり、運転中は HeadlightKey で切り替えます。
+        /// 車両の灯火の指定で前照灯の状態が車両 (ATS のパネルの値など) から分かるときは、描き始めにその状態を書きます (ShadowExtension.UpdateVehicleFrame)。
+        /// </summary>
         public bool HighBeam { get; set; } = true;
+
+        /// <summary>
+        /// 車両の状態が「消灯」で、前照灯を描かないかどうかです (車両の仕様 7.3)。描き始めに ShadowExtension.UpdateVehicleFrame が書きます。
+        /// 指定の無い車両と、状態が分からない車両では偽のまま (今までどおり) です。
+        /// </summary>
+        public bool VehicleHeadlightOff { get; set; }
 
         /// <summary>直前のフレームの夜の度合い・トンネルの度合い・光源の数です。調査データに出します。</summary>
         public float LastNightFactor { get; private set; }
@@ -101,7 +110,7 @@ namespace BveShadow.Rendering
             LastNightFactor = night;
             LastTunnelFactor = tunnel;
             bool headlightForced = Settings.Headlight == "on";
-            bool headlightOn = Settings.Headlight != "off" && Settings.HeadlightIntensity > 0;
+            bool headlightOn = Settings.Headlight != "off" && Settings.HeadlightIntensity > 0 && !VehicleHeadlightOff;
             // 昼の屋外では描きません (前照灯をいつも点ける指定のときを除きます)。
             if (night < 0.002f && tunnel < 0.002f && !headlightForced) return;
 

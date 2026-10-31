@@ -103,7 +103,8 @@ namespace BveShadow
                 else if (request.Key == "Enabled") PendingEnabled = request.Value == "true";
                 else {
                     Override(request.Key, request.Value);
-                    if (request.Key == "HeadlightBeam") PendingHighBeam = request.Value == "high";
+                    // 前照灯の向きは、一時停止の画面の前照灯と同じく、車両に従う車両ではそのシナリオの間の固定にします。
+                    if (request.Key == "HeadlightBeam") PendingHeadlight = request.Value == "high" ? HeadlightRequest.High : HeadlightRequest.Low;
                 }
             }
         }
