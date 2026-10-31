@@ -656,6 +656,8 @@ namespace BveShadow.Rendering
             SceneNightFactor = NightFactor(scene);
             // 運転台の明暗 (CabShadow) の影の重みです。読み戻した運転台の日なたを、毎フレームならします。
             UpdateCabShade(scene);
+            // 自列車の位置の背景が真っ黒で昼なら、地下とみなします (下の SunProbe に渡します)。
+            UpdateBackgroundCue(device, scene);
             // 時刻による変化では、次のフレームの BVE の光をこの向き (季節と時刻から求めた太陽) にそろえます。
             SunTowardCamera = DayCycleActive || FlatRoute ? scene.TowardLight : (NVector3?)null;
             // 路線の光を地面に対して固定したときも、次のフレームの BVE の光をこの向きにそろえます。
@@ -1922,7 +1924,8 @@ namespace BveShadow.Rendering
             // 雨や雪のマップ (路線が天候を選んでいる) で、天候を路線に任せているときは、太陽のまぶしさを出しません。
             if (RouteRainy && Settings.Weather == WeatherKind.Route) Glare.Dimming = 0;
             // 区間の GlareScale と、地下と宣言した所では出さない分 (min(1, K_U + C_U)) です。影マップを省く芯では 0 です。
-            Glare.Dimming *= Frame.GlareScale;
+            // 真っ黒な背景で地下とみなした所も、地下へ寄せた分だけ出しません (BackgroundGlareScale)。
+            Glare.Dimming *= Frame.GlareScale * BackgroundGlareScale;
             using (SurfaceLease target = DeviceSurfaces.RenderTarget(0))
             {
                 Glare.Render(device, target.Value, scene.TowardLight, scene.Projection, scene.ProjectionMatrix, viewport,
@@ -2909,6 +2912,7 @@ namespace BveShadow.Rendering
             text.AppendLine($"太陽のまぶしさ: {Glare.LastState}");
             text.AppendLine($"局所光 (試作): 夜の度合い {LastNightFactor:0.00}、トンネルの度合い {LastTunnelFactor:0.00} (地上らしさ {Probe.AboveGround:0.00})、光源 {LastLocalLightCount} 灯、描画 {LastLocalLightDraws} 回");
             text.AppendLine(DescribeSkyCover());
+            text.AppendLine(DescribeBackgroundCue());
             if (!double.IsNaN(LastSunElevation))
             {
                 text.AppendLine($"季節から求めた太陽: 高さ {LastSunElevation:0.#} 度、方位 {LastSunAzimuth:0.#} 度 (時刻 {SceneTimeHours:0.00} 時、季節 {Settings.SunSeason})");

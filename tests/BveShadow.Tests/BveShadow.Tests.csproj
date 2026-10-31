@@ -17,6 +17,8 @@
     <None Include="..\..\README.md" Link="README.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- 設定のキーの一覧 (IniKeyCatalog) が Apply の case を漏らさず持つかを、ソースを読んで確かめるためです。 -->
     <None Include="..\..\src\BveShadow\Core\ShadowSettings.cs" Link="ShadowSettings.cs" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 画面全体の絵作りのコントラストが、Core の ToneCurve と同じ式かを確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\Shaders\ColorGrade.hlsl" Link="ColorGrade.hlsl" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 試験で読むファイルです。Routes は RouteProfileCheck が出す駅の表、X は材質の並びだけを書いた自作の .x です。 -->

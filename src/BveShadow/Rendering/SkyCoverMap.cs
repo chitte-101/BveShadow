@@ -162,7 +162,8 @@ namespace BveShadow.Rendering
                 CabFollow = CabProbeFollow,
                 CoverMap = cover ? CoverTexture : null,
                 CoverTaps = cover ? CoverTaps : null,
-                ForceUnderground = CoverForcesUnderground,
+                // 上から見て全部覆われたまま進んだ所と、昼なのに背景が真っ黒な所 (BackgroundCue) は、太陽の向きによらず地下へ寄せます。
+                ForceUnderground = CoverForcesUnderground || BackgroundForcesUnderground,
             };
         }
 

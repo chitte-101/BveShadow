@@ -25,6 +25,19 @@ sampler2D s_Meter  : register(s2);   // 1 画素だけの、太陽が見えて�
 
 static const float3 Luma = float3(0.299, 0.587, 0.114);
 
+// 黒 (0) と白 (1) と中間の灰色 (0.5) を動かさないコントラストです。y = x^c ÷ (x^c + (1 − x)^c)。
+// c が 1 より大きいと S 字に締まり、1 より小さいとなだらかになります。c = 1 ならそのままです (Core の ToneCurve.Contrast と同じ式です)。
+// 以前の (x − 0.5) × c + 0.5 は暗い所を下へ押し出し、c = 1.06 (晴れの天候) でも 0.048 の暗部が 0.021 に沈んで、暗いトンネルが真っ黒になっていました。
+float Contrast(float x, float c)
+{
+    x = saturate(x);
+    if (abs(c - 1) < 1e-4) return x;
+    float k = max(c, 0.01);
+    float a = pow(x, k);
+    float b = pow(saturate(1 - x), k);
+    return a / max(a + b, 1e-6);
+}
+
 float4 PSMain(float2 texCoord : TEXCOORD0) : COLOR0
 {
     float3 color = tex2D(s_Screen, texCoord).rgb;
@@ -64,8 +77,8 @@ float4 PSMain(float2 texCoord : TEXCOORD0) : COLOR0
     // 暗部を締めます。太陽が実際に見えているときだけ、さらに強く絞ります。
     toned = pow(saturate(toned), 1 + g_Bloom.z + g_Bloom.w * glare);
 
-    // コントラストです。中間の明るさを軸に伸び縮みさせます。
-    toned = (toned - 0.5) * (g_Tone.x * (1 + g_Curve.x * glare)) + 0.5;
+    // コントラストです。黒と白と中間の灰色を動かさずに、S 字に伸び縮みさせます。逆光で増える分 (GlareContrast) も同じ曲線に掛けます。
+    toned = Contrast(toned, g_Tone.x * (1 + g_Curve.x * glare));
 
     color *= max(toned, 0) / luma;
 

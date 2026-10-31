@@ -756,6 +756,7 @@ namespace BveShadow
 
             CollectCabIlluminance(map);
             CollectLateMoves(map, objectDrawerSource, models);
+            CollectBackgrounds(objectDrawerSource, models);
 
             // 路線の駅と距離程です。路線ごとの指定 (区間) を書くときや、調べる場所を決めるときに使います。
             try
@@ -859,26 +860,75 @@ namespace BveShadow
             {
                 MapFunctionList list = ObjectDrawer.FromSource(objectDrawerSource)?.Background?.BackgroundObjects;
                 if (list is null || modelType is null) return models;
-                for (int i = 0; i < list.Count; i++)
-                {
-                    object item = list[i]?.Src;
-                    // 背景の 1 つ 1 つは、描くモデルをフィールドに持っています。型を名前で決めつけずに、モデルの型のフィールドを探します。
-                    for (Type type = item?.GetType(); type != null; type = type.BaseType)
-                    {
-                        foreach (System.Reflection.FieldInfo field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
-                        {
-                            if (field.FieldType != modelType) continue;
-                            object model = field.GetValue(item);
-                            if (model != null) models.Add(model);
-                        }
-                    }
-                }
+                for (int i = 0; i < list.Count; i++) AddBackgroundModels(list[i]?.Src, modelType, models);
             }
             catch (Exception ex)
             {
                 Log.Write("背景の一覧を読み取れませんでした。Transparent の指定は背景にも当てます。", ex);
             }
             return models;
+        }
+
+        /// <summary>
+        /// 背景の 1 つ 1 つ (BVE の背景の変わり目) が描くモデルを集めます。背景はモデルをフィールドに持っています。
+        /// 型を名前で決めつけずに、モデルの型のフィールドを探します。
+        /// </summary>
+        private static void AddBackgroundModels(object item, Type modelType, ICollection<object> models)
+        {
+            for (Type type = item?.GetType(); type != null; type = type.BaseType)
+            {
+                foreach (System.Reflection.FieldInfo field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                {
+                    if (field.FieldType != modelType) continue;
+                    object model = field.GetValue(item);
+                    if (model != null) models.Add(model);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 背景の変わり目 (Background.Change) の距離程と、そこから使う背景のモデルを読み、描画側に背景ごとの平均の明るさを求めさせます。
+        /// 天井の物を置かずに背景を真っ黒にして地下を表す路線で、昼なのに真っ黒な背景を使う所を地下とみなすためです (BackgroundCue)。
+        /// BVE が背景を切り替える所は、自列車の距離程で決まるものとして扱います。読めなければ、背景の暗さは使いません (今までどおりです)。
+        /// </summary>
+        private void CollectBackgrounds(object objectDrawerSource, List<StructureModelNames> models)
+        {
+            var locations = new List<double>();
+            var sources = new List<object>();
+            try
+            {
+                Type modelType = models.Count > 0 ? models[0].Source.GetType() : null;
+                MapFunctionList list = ObjectDrawer.FromSource(objectDrawerSource)?.Background?.BackgroundObjects;
+                if (list != null && modelType != null)
+                {
+                    var found = new List<object>();
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        MapObjectBase item = list[i];
+                        if (item is null) continue;
+                        found.Clear();
+                        AddBackgroundModels(item.Src, modelType, found);
+                        locations.Add(item.Location);
+                        sources.Add(found.Count > 0 ? found[0] : null);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("背景の変わり目を読み取れませんでした。背景の暗さは地下の手がかりに使いません。", ex);
+                locations.Clear();
+                sources.Clear();
+            }
+
+            try
+            {
+                Renderer.SetBackgrounds(CurrentDevice, locations, sources, models);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("背景の明るさを求められませんでした。背景の暗さは地下の手がかりに使いません。", ex);
+                Renderer.ClearBackgrounds();
+            }
         }
 
         private void SetLateMoves(bool apply)
@@ -1552,6 +1602,8 @@ namespace BveShadow
             NamesReady = false;
             Renderer.ReleaseDeviceResources();
             Renderer.ResetDiagnostics();
+            // 背景の変わり目と明るさは、次のシナリオへ持ち越しません。
+            Renderer.ClearBackgrounds();
             Capture.Reset();
             Jumped = false;
 
