@@ -816,6 +816,7 @@ namespace BveShadow.Rendering
                         RenderCoverMap(device, draws, scene, originalTarget, originalDepth, originalViewport);
                         RenderSunProbe(device, scene, originalTarget, originalViewport, frame.TrackPoints);
                     }
+                    if (JumpSettleFrames > 0) JumpSettleFrames--;
                     if (measuring) Perf.Lap(PerfPhase.Probe);
 
                     if (Capture.ShouldCapture())
@@ -1766,8 +1767,25 @@ namespace BveShadow.Rendering
 
             GetCoverProbes(scene, frameTrackPoints);
             ProbeExtras extras = GetProbeExtras(scene, frameTrackPoints);
+            // ジャンプの直後は、前の場所の値から少しずつ寄せず、跳んだ先で測った値をそのまま使います。
+            float follow = JumpSettleFrames > 0 ? 1f : Settings.CoveredFollow;
             Probe.Render(device, target, viewport, ShadowAtlas, CoverPoints, CoverSpreads, CoverBiases,
-                Settings.CoveredFollow, in extras);
+                follow, in extras);
+        }
+
+        /// <summary>ジャンプの直後に、判定を前の値から寄せずに測り直すフレーム数の残りです。</summary>
+        private int JumpSettleFrames;
+
+        /// <summary>
+        /// 駅ジャンプなどで自列車が大きく動いたことを知らせます。跳ぶ前の場所の「地上か地下か」の判定と運転台の明暗を持ち越さないよう、
+        /// 上から見た覆いの判定を始めからにし、次の数フレームは SunProbe を跳んだ先で測った値にそのまま合わせます
+        /// (地上の駅から地下の駅へ跳んだとき、地上の光のまま残るのを防ぎます)。
+        /// </summary>
+        public void NotifyJump()
+        {
+            JumpSettleFrames = 12;
+            ResetCover();
+            Probe.ForgetPoll();
         }
 
         /// <summary>
@@ -3193,6 +3211,9 @@ namespace BveShadow.Rendering
             AoBlurShader = null;
             AoUnlitShader?.Dispose();
             AoUnlitShader = null;
+            // 床下の疑似影のシェーダーも、装置を作り直したあとは前の装置のものなので作り直します。
+            FakeShadowShader?.Dispose();
+            FakeShadowShader = null;
             ReleaseLocalLightResources(true);
             SkyShader?.Dispose();
             SkyShader = null;

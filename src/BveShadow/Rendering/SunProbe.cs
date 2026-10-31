@@ -223,6 +223,15 @@ namespace BveShadow.Rendering
         public const int PointCount = 8;
 
         /// <summary>
+        /// 置いてある読み出しの印を捨て、次の判定ですぐに読み出しの印を置き直します。ジャンプの直後に、跳ぶ前の場所の値を読まないためです。
+        /// </summary>
+        public void ForgetPoll()
+        {
+            PollIssued = false;
+            FramesSincePoll = int.MaxValue / 2;
+        }
+
+        /// <summary>
         /// 判定の値を、指定した地上らしさ (0〜1) で埋めます。前の値として読む面も同じ値にするので、次の判定はこの値から寄せていきます。
         /// CPU から見た値 (<see cref="AboveGround"/>) も合わせます。地下で判定を止めていたあと (路線の指定の芯を出たとき) に、
         /// 6 フレームに 1 回の読み戻しを待たずに、その場所の区間の値から始めるために使います (仕様 6.8)。

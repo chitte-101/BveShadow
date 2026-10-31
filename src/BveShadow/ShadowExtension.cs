@@ -115,6 +115,7 @@ namespace BveShadow
                 AddPatch(objectDrawerDraw, PatchType.Prefix, OnObjectDrawerDrawing);
                 AddPatch(objectDrawerDraw, PatchType.Postfix, OnObjectDrawerDrawn);
                 PatchMainPass();
+                PatchDrawDistance();
 
                 FastMethod backgroundDraw = background.GetSourceMethodOf(nameof(Background.Draw));
                 AddPatch(backgroundDraw, PatchType.Prefix, OnBackgroundDrawing);
@@ -679,6 +680,7 @@ namespace BveShadow
                 }
 
                 CurrentDevice = device;
+                DetectJump();
                 if (!(device is null)) Renderer.PollProbe(device);
                 if (!NamesReady)
                 {
@@ -706,6 +708,25 @@ namespace BveShadow
             }
             FrameProcessingTicks = Metrics.Enabled ? Stopwatch.GetTimestamp() - startedAt : 0;
             return PatchInvokationResult.DoNothing(e);
+        }
+
+        /// <summary>前のフレームの自列車の距離程 [m] です。ジャンプ (100 m を超える移動) を見分けます。</summary>
+        private double LastFrameLocation = double.NaN;
+
+        /// <summary>
+        /// 自列車が前のフレームから 100 m を超えて動いたら、ジャンプとして描画側へ知らせます。路線の指定が無い路線でも見分けます。
+        /// 跳ぶ前の場所の「地上か地下か」を跳んだ先へ持ち越さないためです (地上から地下の駅へ跳んだときなど)。
+        /// </summary>
+        private void DetectJump()
+        {
+            double location;
+            try { location = BveHacker.IsScenarioCreated ? BveHacker.Scenario.VehicleLocation.Location : double.NaN; }
+            catch (Exception) { location = double.NaN; }
+            if (!double.IsNaN(LastFrameLocation) && !double.IsNaN(location) && Math.Abs(location - LastFrameLocation) > ZoneOverlay.JumpDistance)
+            {
+                Renderer.NotifyJump();
+            }
+            LastFrameLocation = location;
         }
 
         /// <summary>
@@ -1209,7 +1230,11 @@ namespace BveShadow
                     Recorder.AnchorEpoch++;
                 }
 
-                AnchorBlock = max > min ? (min + max) / 2 : -1;
+                // 次のフレームで比べるブロックは、自列車のいるブロックにします。BVE が描画の基準 (行列が単位行列) にするブロックで、
+                // 描く範囲がどう伸び縮みしても必ず入っています。範囲の中ほどにすると、ITV のプラグインが描画距離を書き換えて
+                // 範囲が縮んだときに外れ、ジャンプと取り違えて取っておいた影を捨てていました。
+                int trainBlock = ReadTrainBlockIndex();
+                AnchorBlock = trainBlock >= min && trainBlock < max ? trainBlock : max > min ? (min + max) / 2 : -1;
                 if (AnchorBlock >= 0) AnchorBlockWorld = blocks[AnchorBlock].WorldMatrix;
 
                 // 各ブロックの起点 (レールの高さ) から 2 m 上の点を集めます。
@@ -1238,6 +1263,13 @@ namespace BveShadow
                 Recorder.AnchorEpoch++;
                 Recorder.AnchorOrientationEpoch++;
             }
+        }
+
+        /// <summary>自列車のいるブロックの番号です。読めなければ −1 です。</summary>
+        private int ReadTrainBlockIndex()
+        {
+            try { return BveHacker.IsScenarioCreated ? BveHacker.Scenario.VehicleLocation.BlockIndex : -1; }
+            catch (Exception) { return -1; }
         }
 
         private static bool SameMatrix(Matrix a, Matrix b)
@@ -1402,6 +1434,43 @@ namespace BveShadow
             return PatchInvokationResult.DoNothing(e);
         }
 
+        /// <summary>
+        /// BVE が前後の描画距離を求め直すメソッド (DrawDistanceManager.UpdateEachDirectionDrawDistance) の後ろに割り込みます。
+        /// BVE は描画距離の設定が変わるたびに (ITV のプラグインが一時的に描画距離を書き換えて戻したときも) 後ろの距離を元の値に戻し、
+        /// 続けて描くブロックの範囲を作り直します。ここで後ろの距離を伸ばしておけば、作り直す範囲にも伸ばした距離が入ります。
+        /// </summary>
+        private void PatchDrawDistance()
+        {
+            try
+            {
+                FastMethod update = BveHacker.BveTypes.GetClassInfoOf<DrawDistanceManager>()
+                    .GetSourceMethodOf(nameof(DrawDistanceManager.UpdateEachDirectionDrawDistance));
+                AddPatch(update, PatchType.Postfix, OnDrawDistanceUpdated);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("描画距離を求め直すメソッドに割り込めませんでした。後ろの建物の影は、描画距離の設定が変わると一時的に欠けることがあります。", ex);
+            }
+        }
+
+        private PatchInvokationResult OnDrawDistanceUpdated(object sender, PatchInvokedEventArgs e)
+        {
+            try
+            {
+                double wanted = Settings.ShadowBackDistance;
+                if (!IsActive || !(wanted > 0) || e.Instance is null || !ReferenceEquals(e.Instance, BackDrawDistanceOwner)) return PatchInvokationResult.DoNothing(e);
+                DrawDistanceManager distances = DrawDistanceManager.FromSource(e.Instance);
+                // いま BVE が求め直した値が、BVE の元の値です。
+                double original = distances.BackDrawDistance;
+                OriginalBackDrawDistance = original;
+                if (original < wanted) distances.BackDrawDistance = wanted;
+            }
+            catch (Exception)
+            {
+            }
+            return PatchInvokationResult.DoNothing(e);
+        }
+
         /// <summary>BVE がもともと持っていた、カメラの後ろを描く距離 [m] です。伸ばしていなければ NaN です。</summary>
         private double OriginalBackDrawDistance = double.NaN;
         private object BackDrawDistanceOwner;
@@ -1493,6 +1562,7 @@ namespace BveShadow
             DeferredStructures = null;
             DeferredProvider = null;
             AutoRunSeconds = 0;
+            LastFrameLocation = double.NaN;
             ResetLightSession();
             Passes.Reset();
             LoggedOtherPass = false;
