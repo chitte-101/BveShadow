@@ -24,14 +24,54 @@ namespace BveShadow
         private volatile TrialSnapshot TrialState;
         private TrialSettingsHost TrialHost;
         private readonly ConcurrentQueue<KeyValuePair<string,string>> TrialRequests = new ConcurrentQueue<KeyValuePair<string,string>>();
+        /// <summary>試験用画面を作るかどうかを決めたかどうかです。最初のシナリオで一度だけ決めます。</summary>
+        private bool TrialSettingsDecided;
+
+        /// <summary>決める時刻です。最初のシナリオで Tick か描画の始まりが来てから 1 秒後にします。</summary>
+        private DateTime TrialDecisionTime;
+
+        /// <summary>
+        /// 試験用画面 (通知領域のアイコンと Ctrl+Shift+F10) は、BVE Visual Tool が無いか、Visual Tool の一時停止の画面も
+        /// hub に登録した TS HUD の一時停止メニューも無いとき (PauseUiAvailable が偽のとき) だけ作ります。
+        /// どちらかがあれば BveShadow の項目はそこに並ぶので、入口を 2 つにしません。
+        /// 決めるのは最初のシナリオの Tick か描画の始まり (一時停止中) で、そのあとは決め直しません。
+        /// ScenarioCreated ではなくここで決めるのは、通知領域のアイコンとタイマーを BVE の画面のスレッドで作るためです。
+        /// 1 秒待つのは、TS HUD が hub を見つけて登録するのが、最初の Tick になる場合があるためです。
+        /// </summary>
+        private void UpdateTrialSettingsDecision()
+        {
+            if (TrialSettingsDecided) return;
+            try
+            {
+                if (!BveHacker.IsScenarioCreated) return;
+            }
+            catch (Exception)
+            {
+                return;
+            }
+
+            DateTime now = DateTime.UtcNow;
+            if (TrialDecisionTime == default(DateTime)) TrialDecisionTime = now.AddSeconds(1);
+            if (now < TrialDecisionTime) return;
+            TrialSettingsDecided = true;
+
+            if (VisualToolBridge.PauseUiAvailable())
+            {
+                Log.Write("設定は一時停止の画面 (BVE Visual Tool) で変えられます。");
+                return;
+            }
+            StartTrialSettings();
+        }
+
         private void StartTrialSettings()
         {
-            PublishTrialSettings();
+            if (Renderer == null) return;
+            TrialState = new TrialSnapshot(Settings, IsEnabled, Renderer.HighBeam);
             try {
                 TrialHost = new TrialSettingsHost(() => (string[])TrialState.Lines.Clone(), () => TrialState.Enabled,
                     QueueTrialSetting,
                     () => QueueTrialSetting("__reset", ""));
-                Log.Write("試験用設定画面はCtrl+Shift+F10、または通知領域のBveShadowアイコンから開けます。");
+                Log.Write("BVE Visual Tool の一時停止の画面が使えないので、試験用設定画面を用意しました。Ctrl+Shift+F10 か、通知領域の BveShadow のアイコンから開けます。");
             } catch (Exception ex) { Log.Write("試験用設定画面の準備に失敗しました。影の描画は継続します。", ex); }
         }
         private void QueueTrialSetting(string key, string value)
@@ -46,7 +86,8 @@ namespace BveShadow
         }
         private void PublishTrialSettings()
         {
-            if (Renderer == null) return;
+            // 試験用画面を作っていなければ、渡す値も作りません。
+            if (Renderer == null || TrialHost == null) return;
             TrialSnapshot prior = TrialState;
             if (prior != null && ReferenceEquals(prior.SourceIdentity, Settings.SourceLines)
                 && prior.Enabled == IsEnabled && prior.HighBeam == Renderer.HighBeam) return;

@@ -33,6 +33,7 @@ namespace BveShadow
         private static readonly Type[] GroupArgs = { typeof(string), typeof(string), typeof(int) };
         private static readonly Type[] DescribeArgs = { typeof(string), typeof(string), typeof(int), typeof(int), typeof(string), typeof(string) };
         private static readonly Type[] ConditionArgs = { typeof(string), typeof(Func<bool>), typeof(string), typeof(bool) };
+        private static readonly Type[] NoArgs = Type.EmptyTypes;
 
         private static Type Hub;
         private static DateTime NextSearch;
@@ -110,6 +111,27 @@ namespace BveShadow
         /// </summary>
         public static bool SetCondition(string id, Func<bool> available, string reason, bool hideWhenUnavailable)
             => Call("SetCondition", ConditionArgs, id, available, reason, hideWhenUnavailable);
+
+        /// <summary>
+        /// BVE Visual Tool の一時停止の画面か、hub に登録した TS HUD の一時停止メニューが使えるかどうかです。
+        /// hub が無いときと、PauseUiAvailable の無い hub (版 1) のときは偽です。2 秒の間隔を待たずに探します。
+        /// </summary>
+        public static bool PauseUiAvailable()
+        {
+            NextSearch = DateTime.MinValue;
+            if (!TryFind()) return false;
+            MethodInfo method = Find("PauseUiAvailable", NoArgs);
+            if (method is null || method.ReturnType != typeof(bool)) return false;
+            try
+            {
+                return (bool)method.Invoke(null, null);
+            }
+            catch (Exception ex)
+            {
+                Log.Write($"BVE Visual Tool の一時停止の画面があるかを調べられませんでした。{ex.GetBaseException().Message}");
+                return false;
+            }
+        }
 
         private static MethodInfo Find(string name, Type[] args)
         {

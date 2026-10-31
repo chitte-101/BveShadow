@@ -159,7 +159,7 @@ namespace BveShadow
         private void UpdateRouteProfileKey()
         {
             if (Settings.RouteProfileKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.RouteProfileKeyCode)
                 && (!Settings.RouteProfileKeyCtrl || IsKeyDown(0x11))

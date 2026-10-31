@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace BveShadow.Core
 {
@@ -58,7 +59,7 @@ namespace BveShadow.Core
             N("AmbientOcclusion", "物陰の暗さ（AO）", "影・画質", "0〜3で指定します。0で無効になります。"),
             N("AoRadius", "AOの半径（m）", "影・画質", "AOを調べる半径です。"),
             N("AoDistance", "AOの距離（m）", "影・画質", "遠くでは徐々に薄くなります。"),
-            N("ShadowBackDistance", "後方の描画距離（m）", "影・画質", "影を出す間の後方描画距離です。0で路線のままになります。"),
+            N("ShadowBackDistance", "後方の描画距離（m）", "影・画質", "影を出す間の後方描画距離です。0 で BVE のまま (後ろは約 50 m) です。"),
             N("StationShadow", "駅での影の倍率", "影・画質", "0〜1で指定します。1で駅による低減を止めます。"),
             B("OwnTrainShadow", "自列車の影", "影・画質"),
             B("StaticShadowCache", "影マップの再利用", "影・画質"),
@@ -135,7 +136,9 @@ namespace BveShadow.Core
             ShadowSettings.Parse(baseline, oldWarnings);
             var warnings = new List<string>();
             ShadowSettings candidate = ShadowSettings.Parse(ShadowSettings.Overlay(baseline, candidateChanges), warnings);
-            string[] errors = warnings.Except(oldWarnings).ToArray();
+            // Overlay は変えたキーの行を外して末尾に足すので、その行より後ろの警告は行番号がずれます。
+            // 行番号を外してから比べ、ini に前からある警告を、変更で増えた警告と取り違えないようにします。
+            string[] errors = warnings.Select(WithoutLineNumber).Except(oldWarnings.Select(WithoutLineNumber)).ToArray();
             if (errors.Length > 0) throw new ArgumentException(string.Join(Environment.NewLine, errors));
             // 選択項目にない数値が保存されるのを防ぎます（解像度など）。
             ShadowSettings baseCandidate = ShadowSettings.Parse(ShadowSettings.Overlay(baseline, candidateChanges), null, "route");
@@ -145,6 +148,9 @@ namespace BveShadow.Core
             changes.Clear(); changes.AddRange(candidateChanges);
             changed(setting.Key, normalized);
         }
+        // 設定の警告の頭の「N 行目: 」です (ShadowSettings.Parse)。
+        private static readonly Regex LineNumber = new Regex(@"^\d+ 行目: ", RegexOptions.CultureInvariant);
+        private static string WithoutLineNumber(string warning) => LineNumber.Replace(warning, "");
         public override PropertyDescriptorCollection GetProperties() => GetProperties(null);
         public override PropertyDescriptorCollection GetProperties(Attribute[] attributes)
             => new PropertyDescriptorCollection(TrialSettingsCatalog.Items.Select(x => new TrialProperty(x)).ToArray());

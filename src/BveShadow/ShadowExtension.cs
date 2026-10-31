@@ -143,7 +143,7 @@ namespace BveShadow
             }
 
             Log.Write($"BveShadow {Version} を読み込みました。解像度 {Settings.Resolution}px、カスケード {string.Join(" / ", Settings.CascadeDistances)} m、影の濃さ {Settings.Strength}。");
-            StartTrialSettings();
+            // 試験用画面を作るかどうかは、ほかの拡張機能の用意が済んだあと、最初のシナリオで決めます (UpdateTrialSettingsDecision)。
         }
 
         public override string Title => "BveShadow";
@@ -617,6 +617,7 @@ namespace BveShadow
             // 一時停止中は Tick が呼ばれないので、TS HUD のメニューで選んだ値はフレームの描き始めにも当てます。
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
+            UpdateTrialSettingsDecision();
 
             // フレームの間隔は、影を切っているときも測ります。素の BVE と比べられるようにするためです。
             if (Metrics.Enabled)
@@ -1586,6 +1587,30 @@ namespace BveShadow
 
         private static bool IsKeyDown(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
 
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>
+        /// 手前の窓が BVE の主画面かどうかです。影・天候・前照灯・路線の指定のキーは、このときだけ受け付けます。
+        /// 試験用画面や MultiView・PanelViewEX の窓が手前のときに Ctrl+S などを押しても、影や天候が変わらないようにします
+        /// (BVE のどれかの窓が手前かどうか (Form.ActiveForm) だけでは、これらの窓を見分けられません)。
+        /// 主画面が分からないときは、今までどおり BVE のどれかの窓が手前かどうかで決めます。
+        /// </summary>
+        private bool IsMainWindowForeground()
+        {
+            IntPtr main = IntPtr.Zero;
+            try
+            {
+                System.Windows.Forms.Form form = BveHacker.MainFormSource;
+                if (form != null && !form.IsDisposed && form.IsHandleCreated) main = form.Handle;
+            }
+            catch (Exception)
+            {
+            }
+            if (main == IntPtr.Zero) return System.Windows.Forms.Form.ActiveForm != null;
+            return GetForegroundWindow() == main;
+        }
+
         /// <summary>
         /// シナリオの時刻を描画側へ渡します。季節を指定しているときに、太陽の位置を決めるのに使います。
         /// </summary>
@@ -1742,7 +1767,7 @@ namespace BveShadow
         private void UpdateToggleKey()
         {
             if (Settings.ToggleKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.ToggleKeyCode)
                 && (!Settings.ToggleKeyCtrl || IsKeyDown(0x11))
@@ -1770,7 +1795,7 @@ namespace BveShadow
         private void UpdateHeadlightKey()
         {
             if (Settings.HeadlightKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.HeadlightKeyCode)
                 && (!Settings.HeadlightKeyCtrl || IsKeyDown(0x11))
@@ -1789,7 +1814,7 @@ namespace BveShadow
         private void UpdateWeatherKey()
         {
             if (Settings.WeatherKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.WeatherKeyCode)
                 && (!Settings.WeatherKeyCtrl || IsKeyDown(0x11))
@@ -1820,6 +1845,7 @@ namespace BveShadow
             UpdateRouteProfileKey();
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
+            UpdateTrialSettingsDecision();
             UpdateSceneTime();
             UpdateStationFactor();
             UpdateCabIlluminance();
