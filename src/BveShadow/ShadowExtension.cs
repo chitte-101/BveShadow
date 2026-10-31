@@ -1798,8 +1798,8 @@ namespace BveShadow
 
             if (down && !WeatherKeyWasDown)
             {
-                // TS HUD のメニューで選んだ天候からも順に進めます。当てるのは同じ Tick の ApplyRuntimeChanges です。
-                WeatherKind next = ShadowSettings.NextWeather(ShadowSettings.ParseWeatherName(Current("Weather", ShadowSettings.WeatherName(Settings.Weather))));
+                // TS HUD や一時停止の画面で選んだ天候からも順に進めます。当てるのは同じ Tick の ApplyRuntimeChanges です。
+                WeatherKind next = ShadowSettings.NextWeather(ShadowSettings.ParseWeatherName(CurrentRaw("Weather")));
                 Override("Weather", ShadowSettings.WeatherName(next));
                 Log.Write($"天候を「{WeatherLabel(next)}」にしました。");
             }
@@ -1807,8 +1807,9 @@ namespace BveShadow
             WeatherKeyWasDown = down;
         }
 
+        /// <summary>天候の名前です。一時停止の画面の段 (路線のまま / 晴れ / 曇り) とそろえます。</summary>
         private static string WeatherLabel(WeatherKind weather)
-            => weather == WeatherKind.Clear ? "晴天" : weather == WeatherKind.Overcast ? "曇天" : "路線のまま";
+            => weather == WeatherKind.Clear ? "晴れ" : weather == WeatherKind.Overcast ? "曇り" : "路線のまま";
 
         public override void Tick(TimeSpan elapsed)
         {

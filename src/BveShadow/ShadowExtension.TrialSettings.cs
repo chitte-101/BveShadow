@@ -57,14 +57,9 @@ namespace BveShadow
         {
             KeyValuePair<string,string> request;
             while (TrialRequests.TryDequeue(out request)) {
-                if (request.Key == "__reset") {
-                    PendingOverrides.Clear(); RuntimeOverrides.Clear();
-                    PendingEnabled = FileSettings.Enabled;
-                    PendingHighBeam = FileSettings.HeadlightBeam != "low";
-                    Settings.CopyFrom(FileSettings);
-                    Renderer.InvalidateCascadeCache();
-                    UpdateProfileActivation();
-                } else if (request.Key == "Enabled") PendingEnabled = request.Value == "true";
+                // 設定ファイルの値に戻す処理は、BVE Visual Tool の「設定ファイルの値に戻す」と同じです。当てるのは続く ApplyRuntimeChanges です。
+                if (request.Key == "__reset") ResetToFileSettings();
+                else if (request.Key == "Enabled") PendingEnabled = request.Value == "true";
                 else {
                     Override(request.Key, request.Value);
                     if (request.Key == "HeadlightBeam") PendingHighBeam = request.Value == "high";
