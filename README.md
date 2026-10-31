@@ -85,7 +85,7 @@ BVE Visual Tool が無いときなど、一時停止の画面が使えないと�
 | `HeadlightShadow` | `true` | 前照灯の光で物の影を落とすかどうか。前照灯から見た影マップを 1 枚描きます |
 | `HeadlightSpacing` | `2` | 左右の前照灯の間隔 [m]。0 なら中央に 1 灯 |
 | `HeadlightBeam` | `high` | 前照灯の向き。`high` はほぼ水平に遠くまで狭く (ハイビーム)、`low` は下へ向けて手前を広めに (ロービーム、減光) |
-| `HeadlightColor` | `halogen` | 前照灯の光の色。`halogen` (3400 K)・`hid` (4300 K)・`led` (5700 K) か、色温度 [K] の数 |
+| `HeadlightColor` | `auto` | 前照灯の光の色。`halogen` (3400 K)・`hid` (4300 K)・`led` (5700 K) か、色温度 [K] の数。`auto` は車両の灯火の指定の色、無ければ `halogen` |
 | `HeadlightKey` | `Ctrl+H` | 運転中に前照灯のハイビームとロービームを切り替えるキー。`none` で無効 |
 | `Quality` | `medium` | 影の描画の重さの段階 (`low` / `medium` / `high` / `ultra`)。影を出す距離・間引く間隔・遠くの小物の省き方・AO の距離・取っておく影マップの広さをまとめて決めます。`low` は 120 m、`medium` は 200 m、`high` は 450 m、`ultra` は 600 m まで影を出します。個別の項目を書けばそちらが優先です |
 | `Resolution` | `2048` | カスケード 1 枚の解像度 [px] (512〜4096) |

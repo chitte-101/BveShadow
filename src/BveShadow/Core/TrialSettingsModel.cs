@@ -83,7 +83,7 @@ namespace BveShadow.Core
             B("LocalLights", "夜間照明・前照灯の光", "照明・トンネル"),
             C("Headlight", "前照灯の点灯", "照明・トンネル", new[]{"auto","on","off"}, new[]{"自動","点灯","消灯"}),
             C("HeadlightBeam", "前照灯の向き", "照明・トンネル", new[]{"high","low"}, new[]{"ハイビーム","ロービーム"}),
-            C("HeadlightColor", "前照灯の色", "照明・トンネル", new[]{"halogen","hid","led"}, new[]{"ハロゲン","HID","LED"}),
+            C("HeadlightColor", "前照灯の色", "照明・トンネル", new[]{"auto","halogen","hid","led"}, new[]{"車両に合わせる","ハロゲン","HID","LED"}),
             N("HeadlightIntensity", "前照灯の強さ", "照明・トンネル", "光の強さの倍率です。"),
             N("HeadlightRange", "前照灯の距離（m）", "照明・トンネル", "照らす距離です。"),
             N("HeadlightAngle", "前照灯の広がり（度）", "照明・トンネル", "光の広がりの角度です。"),

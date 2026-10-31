@@ -200,9 +200,10 @@ namespace BveShadow.Core
             // ---- 細かい調整 > 前照灯と灯り ----
             Toggle(LightsGroup, LevelDetail, 110, Prefix + ".lights", "灯りと前照灯の光", "LocalLights", On, RuntimeCondition.Enabled,
                 "切ると前照灯と急行灯も光りません。昼のトンネルでも使います。"),
+            // 「車両に合わせる」は HeadlightColor = auto です (車両の指定の色、無ければハロゲン。設定の設計 6.7)。
             Choice(LightsGroup, LevelDetail, 120, Prefix + ".headcolor", "前照灯の色", "HeadlightColor",
-                new[] { "ハロゲン", "HID", "LED" }, new[] { "halogen", "hid", "led" }, "ハロゲン", RuntimeCondition.LocalLights,
-                "ハロゲンは黄色みのある白、HID と LED は白い光です。"),
+                new[] { "車両に合わせる", "ハロゲン", "HID", "LED" }, new[] { "auto", "halogen", "hid", "led" }, "車両に合わせる", RuntimeCondition.LocalLights,
+                "車両に合わせるは、車両の指定の色 (無ければハロゲン) です。HID と LED は白い光です。"),
 
             // ---- 細かい調整 > 影と光 > 数値で調整 ----
             Number(ShadowGroup, 10, "Strength", "影の濃さ", 0, 1, 0.05, "{0:0.00}", "0.9",

@@ -285,6 +285,27 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void HeadlightColorFollowsTheVehicleByDefault()
+        {
+            // HeadlightColor = auto を足したので、前照灯の色に「車両に合わせる」の段を足し、既定にしました (設定の設計 6.7)。
+            RuntimeItem headcolor = RuntimeItemCatalog.Find("bveshadow.headcolor");
+            Assert.Equal(new[] { "車両に合わせる", "ハロゲン", "HID", "LED" }, headcolor.Steps);
+            Assert.Equal(new[] { "auto", "halogen", "hid", "led" }, headcolor.Values);
+            Assert.Equal("車両に合わせる", headcolor.Default);
+            Assert.Equal(RuntimeItemCatalog.LightsGroup, headcolor.Group);
+            Assert.Equal(RuntimeItemCatalog.LevelDetail, headcolor.Level);
+
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(headcolor, Reader(ShadowSettings.Default)));
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(headcolor, Reader(new[] { "HeadlightColor = auto" })));
+            // 古い ini (halogen) のままの人には、ハロゲンの段が出ます。
+            Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(headcolor, Reader(new[] { "HeadlightColor = halogen" })));
+            Assert.Equal(new[] { new KeyValuePair<string, string>("HeadlightColor", "auto") },
+                RuntimeItemCatalog.ChoiceChanges(headcolor, 0, Reader(new[] { "HeadlightColor = led" })));
+            Assert.Equal(new[] { new KeyValuePair<string, string>("HeadlightColor", "hid") },
+                RuntimeItemCatalog.ChoiceChanges(headcolor, 2, Reader(ShadowSettings.Default)));
+        }
+
+        [Fact]
         public void ValuesBetweenStepsShowTheNearestStepAndUnknownValuesShowNone()
         {
             Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(RuntimeItemCatalog.Find("bveshadow.routelight"), Reader(new[] { "RouteLight = 0.6" })));

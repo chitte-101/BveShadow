@@ -234,33 +234,6 @@ namespace BveShadow.Core.Vehicles
             }
         }
 
-        /// <summary>
-        /// 車両のファイルに BveShadow.ini のキーを書いたときの、対応する車両の指定の語です (車両の仕様 11.3)。
-        /// 表に無いキーは IniKeyCatalog の知らせのままにします。
-        /// </summary>
-        private static string IniVehicleHint(string key)
-        {
-            switch (key.ToLowerInvariant())
-            {
-                case "headlightheight":
-                case "headlightspacing":
-                    return "車両の指定では Lamp の Position (と Mirror) で書きます。";
-                case "headlightangle":
-                case "headlightrange":
-                case "headlightbeam":
-                    return "車両の指定では HighBeam{} と LowBeam{} の Angle・Range で書きます。";
-                case "headlightcolor":
-                    return "車両の指定では Lamp の Color で書きます。";
-                case "owntrainnose":
-                case "owntrainwidth":
-                case "owntrainheight":
-                case "owntrainlength":
-                    return "車両の指定では Car の EyeToFront・Width・Height・Length で書きます。";
-                default:
-                    return null;
-            }
-        }
-
         /// <summary>条件を書く欄の種類です。書ける条件の形が違います。</summary>
         private enum ConditionUse
         {
@@ -461,21 +434,11 @@ namespace BveShadow.Core.Vehicles
             }
 
             /// <summary>
-            /// ini のキーを書いたときの知らせです。車両の指定に対応する語があれば、それを知らせます (車両の仕様 11.3)。
-            /// 無ければ路線の指定と同じ区分の文言にしますが、路線の作者向けの添え書き (Zone の倍率など) は車両の指定では使えないので外します。
+            /// ini のキーを書いたときの知らせです。車両の指定に対応する語があれば、それを知らせて「この文を飛ばします。」を添えます (車両の仕様 11.3)。
+            /// 無ければ路線の指定と同じ区分の文言から、路線の作者向けの添え書きを外したものです。表と文言は IniKeyCatalog (IniKeyInfo.VehicleMessage) が持ちます。
             /// </summary>
             private static string IniMessage(IniKeyInfo info, string skipped)
-            {
-                string hint = IniVehicleHint(info.Name);
-                if (hint != null) return $"『{info.Name}』は BveShadow.ini のキーです。{hint}{skipped}";
-                string message = info.AuthorMessage;
-                if (info.Hint != null && message.EndsWith(info.Hint, StringComparison.Ordinal))
-                {
-                    message = message.Substring(0, message.Length - info.Hint.Length);
-                    if (message.IndexOf("書けません", StringComparison.Ordinal) < 0) message += "車両の指定には書けません。";
-                }
-                return message;
-            }
+                => info.VehicleHint != null ? info.VehicleMessage + skipped : info.VehicleMessage;
 
             /// <summary>どれかのブロックの代入の形の欄の名前かどうかです。</summary>
             private static bool IsAssignWord(string name)

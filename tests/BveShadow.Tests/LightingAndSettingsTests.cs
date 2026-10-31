@@ -167,6 +167,124 @@ namespace BveShadow.Tests
             Assert.Equal(defaults.Lift, settings.Lift);
             Assert.Equal(defaults.WarmCool, settings.WarmCool);
             Assert.Equal(defaults.Vignette, settings.Vignette);
+
+            // 前照灯と車両の灯火 (車両の仕様 11.1) です。
+            Assert.Equal(defaults.HeadlightColor, settings.HeadlightColor);
+            Assert.Equal(defaults.HeadlightKelvin, settings.HeadlightKelvin);
+            Assert.Equal(defaults.VehicleProfile, settings.VehicleProfile);
+            Assert.Equal(defaults.VehiclePanelHide, settings.VehiclePanelHide);
+            Assert.Equal(defaults.HeadlightControl, settings.HeadlightControl);
+            Assert.Equal(defaults.VehicleLamps, settings.VehicleLamps);
+            Assert.Equal(defaults.VehicleOrigin, settings.VehicleOrigin);
+            Assert.Equal(defaults.VehicleProfileKey, settings.VehicleProfileKey);
+            Assert.Equal(defaults.VehicleDebug, settings.VehicleDebug);
+            foreach (string key in new[] { "HeadlightColor", "VehicleProfile", "VehiclePanelHide", "HeadlightControl", "VehicleLamps", "VehicleOrigin", "VehicleProfileKey", "VehicleDebug" })
+                Assert.Contains(key, settings.ExplicitKeys);
+            // 確かめるためだけの隠しキーは、配る ini に書きません。
+            Assert.DoesNotContain("VehiclePanelHideMethod", settings.ExplicitKeys);
+        }
+
+        [Fact]
+        public void VehicleLightKeysHaveTheirDefaults()
+        {
+            ShadowSettings defaults = ShadowSettings.Default;
+            Assert.Equal("on", defaults.VehicleProfile);
+            Assert.Equal("auto", defaults.VehiclePanelHide);
+            Assert.Equal("auto", defaults.HeadlightControl);
+            Assert.False(defaults.HeadlightControlByBveShadow);
+            Assert.True(defaults.VehicleLamps);
+            Assert.Equal("auto", defaults.VehicleOrigin);
+            Assert.Equal("none", defaults.VehicleProfileKey);
+            Assert.Equal(0, defaults.VehicleProfileKeyCode);
+            Assert.False(defaults.VehicleDebug);
+            Assert.Equal("hook", defaults.VehiclePanelHideMethod);
+            // 前照灯の色の既定は auto で、車両の指定に色が無ければハロゲン (3400 K) です。
+            Assert.Equal("auto", defaults.HeadlightColor);
+            Assert.True(defaults.HeadlightColorAuto);
+            Assert.Equal(3400f, defaults.HeadlightKelvin);
+        }
+
+        [Fact]
+        public void ParsesVehicleLightKeys()
+        {
+            var warnings = new List<string>();
+            ShadowSettings settings = ShadowSettings.Parse(new[]
+            {
+                "VehicleProfile = USER",
+                "VehiclePanelHide = Profile",
+                "HeadlightControl = BveShadow",
+                "VehicleLamps = false",
+                "VehicleOrigin = ViewPoint",
+                "VehicleProfileKey = Ctrl+Shift+V",
+                "VehicleDebug = true",
+                "VehiclePanelHideMethod = list",
+                "HeadlightColor = hid",
+            }, warnings);
+
+            Assert.Empty(warnings);
+            Assert.Equal("user", settings.VehicleProfile);
+            Assert.Equal("profile", settings.VehiclePanelHide);
+            Assert.Equal("bveshadow", settings.HeadlightControl);
+            Assert.True(settings.HeadlightControlByBveShadow);
+            Assert.False(settings.VehicleLamps);
+            Assert.Equal("viewpoint", settings.VehicleOrigin);
+            Assert.Equal("Ctrl+Shift+V", settings.VehicleProfileKey);
+            Assert.Equal((int)'V', settings.VehicleProfileKeyCode);
+            Assert.True(settings.VehicleProfileKeyCtrl && settings.VehicleProfileKeyShift && !settings.VehicleProfileKeyAlt);
+            Assert.True(settings.VehicleDebug);
+            Assert.Equal("list", settings.VehiclePanelHideMethod);
+            Assert.False(settings.HeadlightColorAuto);
+            Assert.Equal(4300f, settings.HeadlightKelvin);
+
+            // 値を書いていないキーの行 (VehicleProfileKey =) は none と同じです。
+            ShadowSettings empty = ShadowSettings.Parse(new[] { "VehicleProfileKey =" }, warnings);
+            Assert.Empty(warnings);
+            Assert.Equal("none", empty.VehicleProfileKey);
+            Assert.Equal(0, empty.VehicleProfileKeyCode);
+
+            // 古い ini の halogen はそのままハロゲンで、車両の色は使いません。
+            ShadowSettings halogen = ShadowSettings.Parse(new[] { "HeadlightColor = halogen" }, warnings);
+            Assert.False(halogen.HeadlightColorAuto);
+            Assert.Equal(3400f, halogen.HeadlightKelvin);
+            ShadowSettings auto = ShadowSettings.Parse(new[] { "HeadlightColor = led", "HeadlightColor = AUTO" }, warnings);
+            Assert.True(auto.HeadlightColorAuto);
+            Assert.Equal(3400f, auto.HeadlightKelvin);
+        }
+
+        [Theory]
+        [InlineData("VehicleProfile = maybe")]
+        [InlineData("VehiclePanelHide = on")]
+        [InlineData("HeadlightControl = plugin")]
+        [InlineData("VehicleLamps = sometimes")]
+        [InlineData("VehicleOrigin = eye")]
+        [InlineData("VehiclePanelHideMethod = patch")]
+        [InlineData("VehicleDebug = 2")]
+        public void UnknownVehicleLightValuesWarnAndKeepTheDefault(string line)
+        {
+            var warnings = new List<string>();
+            ShadowSettings settings = ShadowSettings.Parse(new[] { line }, warnings);
+            Assert.Single(warnings);
+            ShadowSettings defaults = ShadowSettings.Default;
+            Assert.Equal(defaults.VehicleProfile, settings.VehicleProfile);
+            Assert.Equal(defaults.VehiclePanelHide, settings.VehiclePanelHide);
+            Assert.Equal(defaults.HeadlightControl, settings.HeadlightControl);
+            Assert.Equal(defaults.VehicleLamps, settings.VehicleLamps);
+            Assert.Equal(defaults.VehicleOrigin, settings.VehicleOrigin);
+            Assert.Equal(defaults.VehiclePanelHideMethod, settings.VehiclePanelHideMethod);
+            Assert.Equal(defaults.VehicleDebug, settings.VehicleDebug);
+        }
+
+        [Fact]
+        public void VehicleLightKeysSurviveCopyFrom()
+        {
+            // 運転中の切り替え (CopyFrom) でも、車両の灯火のキーが写ります。
+            ShadowSettings source = ShadowSettings.Parse(new[] { "VehicleProfile = off", "VehicleOrigin = ini", "VehiclePanelHideMethod = list", "VehicleProfileKey = F8" }, null);
+            ShadowSettings target = ShadowSettings.Default;
+            target.CopyFrom(source);
+            Assert.Equal("off", target.VehicleProfile);
+            Assert.Equal("ini", target.VehicleOrigin);
+            Assert.Equal("list", target.VehiclePanelHideMethod);
+            Assert.Equal(0x77, target.VehicleProfileKeyCode);
         }
 
         [Theory]

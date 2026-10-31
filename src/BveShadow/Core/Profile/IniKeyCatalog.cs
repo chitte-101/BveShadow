@@ -31,11 +31,12 @@ namespace BveShadow.Core.Profile
     /// <summary>BveShadow.ini の 1 つのキーです。</summary>
     public sealed class IniKeyInfo
     {
-        public IniKeyInfo(string name, IniKeyKind kind, string hint)
+        public IniKeyInfo(string name, IniKeyKind kind, string hint, string vehicleHint = null)
         {
             Name = name;
             Kind = kind;
             Hint = hint;
+            VehicleHint = vehicleHint;
         }
 
         /// <summary>キーの名前です (BveShadow.ini に書く綴り)。</summary>
@@ -45,6 +46,32 @@ namespace BveShadow.Core.Profile
 
         /// <summary>作者が代わりに使える書き方です。無ければ null です。</summary>
         public string Hint { get; }
+
+        /// <summary>
+        /// 車両の指定 (BveShadow.Vehicle.txt など) で代わりに使う語です (車両の仕様 11.3)。無ければ null です。
+        /// 前照灯の形と自車の寸法は、路線の指定では利用者の好みですが、車両の指定では車両の事実として書けます。
+        /// </summary>
+        public string VehicleHint { get; }
+
+        /// <summary>
+        /// 車両の指定のファイルにこのキーを書いたときの知らせの文言です。
+        /// 車両の指定に対応する語があればそれを知らせ (「『HeadlightHeight』は BveShadow.ini のキーです。車両の指定では Lamp の Position (と Mirror) で書きます。」)、
+        /// 無ければ路線の指定と同じ区分の文言にします。路線の作者向けの添え書き (Zone の倍率など) は車両の指定では使えないので外します。
+        /// </summary>
+        public string VehicleMessage
+        {
+            get
+            {
+                if (VehicleHint != null) return $"『{Name}』は BveShadow.ini のキーです。{VehicleHint}";
+                string message = AuthorMessage;
+                if (Hint != null && message.EndsWith(Hint, StringComparison.Ordinal))
+                {
+                    message = message.Substring(0, message.Length - Hint.Length);
+                    if (message.IndexOf("書けません", StringComparison.Ordinal) < 0) message += "車両の指定には書けません。";
+                }
+                return message;
+            }
+        }
 
         /// <summary>
         /// 作者のファイルにこのキーを書いたときの知らせの文言です。
@@ -87,7 +114,7 @@ namespace BveShadow.Core.Profile
 
     /// <summary>
     /// BveShadow.ini のすべてのキーの表です。路線の指定のファイルに ini のキーを書いたとき、「知らない指定」とはせず、
-    /// 区分ごとの理由を添えて警告するのに使います (仕様 10 章)。
+    /// 区分ごとの理由を添えて警告するのに使います (仕様 10 章)。車両の指定のファイルに書いたときは、対応する車両の語を添えます (VehicleMessage、車両の仕様 11.3)。
     /// ShadowSettings.Apply にキーを足したら、ここにも足してください (試験で確かめます)。
     /// </summary>
     public static class IniKeyCatalog
@@ -97,6 +124,12 @@ namespace BveShadow.Core.Profile
         private const string Station = "駅のホームの範囲は、作者が Zone の Platform と Stations で書きます。";
         private const string Underground = "地下かどうかは、作者が Zone の Underground で書きます。";
         private const string Lamp = "照明器具は、作者が Structure の LightSource で書きます。";
+
+        // 車両の指定に書いたときの、対応する車両の語です (車両の仕様 11.3)。
+        private const string VehiclePosition = "車両の指定では Lamp の Position (と Mirror) で書きます。";
+        private const string VehicleBeam = "車両の指定では HighBeam{} と LowBeam{} の Angle・Range で書きます。";
+        private const string VehicleColor = "車両の指定では Lamp の Color で書きます。";
+        private const string VehicleCar = "車両の指定では Car の EyeToFront・Width・Height・Length で書きます。";
 
         private static readonly IniKeyInfo[] Keys =
         {
@@ -155,10 +188,10 @@ namespace BveShadow.Core.Profile
             Taste("SignalReceivesShadow"),
             Taste("SignalRange"),
             Taste("OwnTrainShadow"),
-            Taste("OwnTrainLength"),
-            Taste("OwnTrainWidth"),
-            Taste("OwnTrainHeight"),
-            Taste("OwnTrainNose"),
+            VehicleFact("OwnTrainLength", VehicleCar),
+            VehicleFact("OwnTrainWidth", VehicleCar),
+            VehicleFact("OwnTrainHeight", VehicleCar),
+            VehicleFact("OwnTrainNose", VehicleCar),
             Taste("CabIlluminanceDark", Underground),
             Taste("UseCabIlluminance", Underground),
             Taste("CoveredFollow", Underground),
@@ -208,13 +241,13 @@ namespace BveShadow.Core.Profile
             Taste("LocalLightIntensity", LocalLight),
             Taste("Headlight", LocalLight),
             Taste("HeadlightIntensity", LocalLight),
-            Taste("HeadlightRange"),
-            Taste("HeadlightAngle"),
-            Taste("HeadlightHeight"),
-            Taste("HeadlightSpacing"),
+            VehicleFact("HeadlightRange", VehicleBeam),
+            VehicleFact("HeadlightAngle", VehicleBeam),
+            VehicleFact("HeadlightHeight", VehiclePosition),
+            VehicleFact("HeadlightSpacing", VehiclePosition),
             Taste("HeadlightShadow"),
-            Taste("HeadlightBeam"),
-            Taste("HeadlightColor"),
+            VehicleFact("HeadlightBeam", VehicleBeam),
+            VehicleFact("HeadlightColor", VehicleColor),
             Taste("FakeShadows"),
             Taste("RouteLightFollowsTrack"),
             Taste("FlatLightSun"),
@@ -262,6 +295,14 @@ namespace BveShadow.Core.Profile
             Control("RouteLight"),
             Control("RouteProfileKey"),
             Control("RouteDebug"),
+            Control("VehicleProfile"),
+            Control("VehiclePanelHide"),
+            Control("HeadlightControl"),
+            Control("VehicleLamps"),
+            Control("VehicleOrigin"),
+            Control("VehicleProfileKey"),
+            Control("VehicleDebug"),
+            Control("VehiclePanelHideMethod"),
             Control("DebugView"),
             Control("ShowShadowMap"),
             Control("JumpTo"),
@@ -303,5 +344,8 @@ namespace BveShadow.Core.Profile
         private static IniKeyInfo Taste(string name, string hint = null) => new IniKeyInfo(name, IniKeyKind.Taste, hint);
         private static IniKeyInfo Weather(string name) => new IniKeyInfo(name, IniKeyKind.Weather, null);
         private static IniKeyInfo Control(string name) => new IniKeyInfo(name, IniKeyKind.Control, null);
+
+        /// <summary>路線の指定では好みの項目で、車両の指定では対応する車両の語で書く項目です (車両の仕様 11.3)。</summary>
+        private static IniKeyInfo VehicleFact(string name, string vehicleHint) => new IniKeyInfo(name, IniKeyKind.Taste, null, vehicleHint);
     }
 }

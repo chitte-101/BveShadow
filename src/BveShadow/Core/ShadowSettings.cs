@@ -562,11 +562,17 @@ namespace BveShadow.Core
         /// <summary>
         /// 前照灯の光の色です。halogen (3400 K)・hid (4300 K)・led (5700 K) の名前か、色温度 [K] を数で書きます (2500〜9000)。
         /// 京急の車両のようなハロゲンは黄色みのある白、最近の車両の LED や HID は白い光です。
+        /// auto (既定) は、車両の指定の Lamp に色があればその色、無ければ halogen です (車両の仕様 7.4)。
         /// </summary>
-        public string HeadlightColor { get; private set; } = "halogen";
+        public string HeadlightColor { get; private set; } = "auto";
 
-        /// <summary><see cref="HeadlightColor"/> の色温度 [K] です。</summary>
+        /// <summary>
+        /// <see cref="HeadlightColor"/> の色温度 [K] です。auto なら halogen と同じ 3400 K で、車両の指定に色の無い灯と、指定の無い車両に使います。
+        /// </summary>
         public float HeadlightKelvin { get; private set; } = 3400f;
+
+        /// <summary>前照灯の色が auto (車両の指定の色を使う) かどうかです。</summary>
+        public bool HeadlightColorAuto => HeadlightColor == "auto";
 
         /// <summary>運転中に前照灯のハイビームとロービームを切り替えるキーです。none で無効にします。</summary>
         public string HeadlightKey { get; private set; } = "Ctrl+H";
@@ -863,6 +869,56 @@ namespace BveShadow.Core
 
         /// <summary>路線の指定を作る人のための調査です。区間の出入りをログに書き、ストラクチャーと材質の表を diagnostics に書きます。</summary>
         public bool RouteDebug { get; private set; }
+
+        // ---- 車両の灯火 (車両の仕様 11.1) ----
+
+        /// <summary>
+        /// 車両の灯火の指定 (BveShadow.Vehicle.txt・BveShadow.Vehicles フォルダー・同梱のプリセット) の使い方です。
+        /// on: すべて使う、user: BveShadow.user.txt の Vehicle ブロックだけ使う、off: 探さない (今までと同じ 2 灯と BveShadow の切り替え)。
+        /// ファイルを読むかどうかは、設定ファイルに書いた値だけで決めます (路線の RouteProfile と同じ)。
+        /// </summary>
+        public string VehicleProfile { get; private set; } = "on";
+
+        /// <summary>
+        /// 運転台の光の絵 (作者が描いた前照灯などの光) を隠すかどうかです。
+        /// auto: 車両の指定と同梱のプリセットのとおりに隠す、profile: 車両の指定 (プリセットを除く) のとおりだけ隠す、off: 隠さない。
+        /// </summary>
+        public string VehiclePanelHide { get; private set; } = "auto";
+
+        /// <summary>
+        /// 前照灯のハイ・ローを何で決めるかです。
+        /// auto: 状態の分かる車両は ATS プラグインに合わせる (その車両では HeadlightKey は効かない)、bveshadow: いつも HeadlightKey と一時停止の画面で決める。
+        /// </summary>
+        public string HeadlightControl { get; private set; } = "auto";
+
+        /// <summary>HeadlightControl = bveshadow かどうかです (車両の状態を見ずに BveShadow の切り替えで決める)。</summary>
+        public bool HeadlightControlByBveShadow => HeadlightControl == "bveshadow";
+
+        /// <summary>車両の指定にある急行灯・標識灯・尾灯の光を描くかどうかです。</summary>
+        public bool VehicleLamps { get; private set; } = true;
+
+        /// <summary>
+        /// 車両の灯の原点 (前の端の面と車体の中心線) を何で決めるかです。
+        /// auto: 車両の指定 (プリセットを除く) があり、車両の [ViewPoint] が読めればそこから、無ければ ini (OwnTrainNose とカメラの中心)、
+        /// viewpoint: いつも [ViewPoint] から、ini: いつも今までどおり。
+        /// </summary>
+        public string VehicleOrigin { get; private set; } = "auto";
+
+        /// <summary>運転中に車両の指定を入り切りするキーです (見比べ用)。none (か空) で無効にします。</summary>
+        public string VehicleProfileKey { get; private set; } = "none";
+        public int VehicleProfileKeyCode { get; private set; }
+        public bool VehicleProfileKeyCtrl { get; private set; }
+        public bool VehicleProfileKeyShift { get; private set; }
+        public bool VehicleProfileKeyAlt { get; private set; }
+
+        /// <summary>車両の指定を作る人のための調査です (パネルの部品の表、状態の変化、押した ATS キーと変わったパネルの番号、下書き、灯の目印)。</summary>
+        public bool VehicleDebug { get; private set; }
+
+        /// <summary>
+        /// 運転台の部品を隠す仕組みです (説明に載せない、確かめるためだけのキー)。
+        /// hook: 部品の描画の前処理で飛ばす (既定)、list: 予備の仕組み (部品の一覧から抜く) を使う (車両の仕様 8.2)。
+        /// </summary>
+        public string VehiclePanelHideMethod { get; private set; } = "hook";
 
         /// <summary>
         /// 設定ファイル (と、重ねた運転中の上書き) に書いてあり、読み取れたキーです。大文字と小文字は区別しません。
@@ -1266,6 +1322,7 @@ namespace BveShadow.Core
             string text = (value ?? string.Empty).Trim().ToLowerInvariant();
             switch (text)
             {
+                case "auto": HeadlightKelvin = 3400f; break;
                 case "halogen": HeadlightKelvin = 3400f; break;
                 case "hid": HeadlightKelvin = 4300f; break;
                 case "led": HeadlightKelvin = 5700f; break;
@@ -1323,6 +1380,52 @@ namespace BveShadow.Core
             RouteProfileKeyCtrl = ctrl;
             RouteProfileKeyShift = shift;
             RouteProfileKeyAlt = alt;
+        }
+
+        private void SetVehicleProfile(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (mode != "on" && mode != "user" && mode != "off") throw new FormatException($"VehicleProfile の「{value}」は分かりません。on、user、off のいずれかです。");
+            VehicleProfile = mode;
+        }
+
+        private void SetVehiclePanelHide(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (mode != "auto" && mode != "profile" && mode != "off") throw new FormatException($"VehiclePanelHide の「{value}」は分かりません。auto、profile、off のいずれかです。");
+            VehiclePanelHide = mode;
+        }
+
+        private void SetHeadlightControl(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (mode != "auto" && mode != "bveshadow") throw new FormatException($"HeadlightControl の「{value}」は分かりません。auto か bveshadow です。");
+            HeadlightControl = mode;
+        }
+
+        private void SetVehicleOrigin(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (mode != "auto" && mode != "viewpoint" && mode != "ini") throw new FormatException($"VehicleOrigin の「{value}」は分かりません。auto、viewpoint、ini のいずれかです。");
+            VehicleOrigin = mode;
+        }
+
+        private void SetVehicleProfileKey(string value)
+        {
+            // 空のままの行 (VehicleProfileKey =) も none と同じに読みます。
+            VehicleProfileKey = string.IsNullOrWhiteSpace(value) ? "none" : value;
+            ParseKey(value, out int code, out bool ctrl, out bool shift, out bool alt);
+            VehicleProfileKeyCode = code;
+            VehicleProfileKeyCtrl = ctrl;
+            VehicleProfileKeyShift = shift;
+            VehicleProfileKeyAlt = alt;
+        }
+
+        private void SetVehiclePanelHideMethod(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (mode != "hook" && mode != "list") throw new FormatException($"VehiclePanelHideMethod の「{value}」は分かりません。hook か list です。");
+            VehiclePanelHideMethod = mode;
         }
 
         private void SetHeadlight(string value)
@@ -1828,6 +1931,14 @@ namespace BveShadow.Core
                 case "routelight": RouteLight = Clamp(ParseFloat(value), 0, 1); return true;
                 case "routeprofilekey": SetRouteProfileKey(value); return true;
                 case "routedebug": RouteDebug = ParseBool(value); return true;
+                case "vehicleprofile": SetVehicleProfile(value); return true;
+                case "vehiclepanelhide": SetVehiclePanelHide(value); return true;
+                case "headlightcontrol": SetHeadlightControl(value); return true;
+                case "vehiclelamps": VehicleLamps = ParseBool(value); return true;
+                case "vehicleorigin": SetVehicleOrigin(value); return true;
+                case "vehicleprofilekey": SetVehicleProfileKey(value); return true;
+                case "vehicledebug": VehicleDebug = ParseBool(value); return true;
+                case "vehiclepanelhidemethod": SetVehiclePanelHideMethod(value); return true;
                 default: return false;
             }
         }
