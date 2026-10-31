@@ -34,6 +34,12 @@ namespace BveShadow.Core.Profile
         /// <summary>L4 (利用者) のファイル名です (&lt;拡張&gt; の下)。</summary>
         public const string UserFileName = "BveShadow.user.txt";
 
+        /// <summary>
+        /// 車両の指定 (車両の仕様 3.1 の V1) のファイル名です。車両ファイルのフォルダーに置き、続いて BveShadow.Vehicle.*.txt を読みます。
+        /// マップと同じフォルダーにあっても、路線の指定としては読みません。
+        /// </summary>
+        public const string VehicleFileName = "BveShadow.Vehicle.txt";
+
         private sealed class CacheEntry
         {
             public DateTime LastWrite;
@@ -71,7 +77,16 @@ namespace BveShadow.Core.Profile
             return found;
         }
 
-        /// <summary>マップのフォルダーの BveShadow.txt と、BveShadow.*.txt (名前の順) です。</summary>
+        /// <summary>
+        /// 車両の指定のファイル名 (BveShadow.Vehicle.txt と BveShadow.Vehicle.*.txt) かどうかです。大文字と小文字は区別しません。
+        /// マップと車両が同じフォルダーにあるパックで、車両の指定を路線の指定として読まないために使います (車両の仕様 3.5)。
+        /// </summary>
+        public static bool IsVehicleFileName(string name)
+            => name != null
+                && name.StartsWith("BveShadow.Vehicle.", StringComparison.OrdinalIgnoreCase)
+                && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>マップのフォルダーの BveShadow.txt と、BveShadow.*.txt (名前の順) です。車両の指定 (BveShadow.Vehicle*.txt) は除きます。</summary>
         private static void AddAuthorFiles(string directory, List<ProfileFileRef> found, ICollection<string> notes)
         {
             string main = Path.Combine(directory, AuthorFileName);
@@ -88,7 +103,8 @@ namespace BveShadow.Core.Profile
                     if (name.Length > "BveShadow..txt".Length
                         && name.StartsWith("BveShadow.", StringComparison.OrdinalIgnoreCase)
                         && name.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)
-                        && !name.Equals(AuthorFileName, StringComparison.OrdinalIgnoreCase))
+                        && !name.Equals(AuthorFileName, StringComparison.OrdinalIgnoreCase)
+                        && !IsVehicleFileName(name))
                         others.Add(path);
                 }
             }
@@ -125,6 +141,7 @@ namespace BveShadow.Core.Profile
 
         /// <summary>
         /// ファイルを読んで (文字コードの判定 → 字句 → 構文 → 意味) 路線の指定を返します。致命的なエラーか読めないときは null です。
+        /// 車両の指定 (PluginType = Vehicle) だったときも null で、messages にはそのことを知らせる情報が入ります (致命的なエラーにはしません)。
         /// messages には、このファイルについての知らせを返します (読み直さなかったときは、前に読んだときの知らせです)。
         /// </summary>
         public static RouteProfileFile Load(string path, ProfileLayer layer, out IReadOnlyList<ProfileMessage> messages)
@@ -143,7 +160,7 @@ namespace BveShadow.Core.Profile
                 return null;
             }
 
-            string key = layer + "|" + path;
+            string key = CacheKey(layer, ProfileSyntax.Route, path);
             if (Cache.TryGetValue(key, out CacheEntry cached) && cached.LastWrite == lastWrite && cached.Length == length)
             {
                 messages = cached.Messages;
@@ -169,6 +186,12 @@ namespace BveShadow.Core.Profile
             messages = list;
             return file;
         }
+
+        /// <summary>
+        /// 読み直さないための鍵です。BveShadow.user.txt は路線の段 (Route) と車両の段 (Vehicle) が別の読み方でそれぞれ読むので、
+        /// 層とパスに読み方も入れます (車両の仕様 4.1)。
+        /// </summary>
+        private static string CacheKey(ProfileLayer layer, ProfileSyntax syntax, string path) => layer + "|" + syntax + "|" + path;
 
         /// <summary>読んだファイルを忘れます (試験用)。</summary>
         public static void ClearCache() => Cache.Clear();

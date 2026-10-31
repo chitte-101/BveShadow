@@ -15,6 +15,8 @@ namespace BveShadow.Tests
     {
         private const string RouteHeader = "PluginHeader{ BveShadowVersion = 1.00; PluginType = Route; }\n";
 
+        private const string VehicleHeader = "PluginHeader{ BveShadowVersion = 1.00; PluginType = Vehicle; }\n";
+
         private readonly string Root;
         private readonly string MapFolder;
         private readonly string Extension;
@@ -71,6 +73,39 @@ namespace BveShadow.Tests
             // user は BveShadow.user.txt だけ、off は何も探しません。
             Assert.Equal(new[] { ProfileLayer.L4User }, ProfileCatalog.FindFiles(MapPath, Extension, "user", null).Select(f => f.Layer).ToArray());
             Assert.Empty(ProfileCatalog.FindFiles(MapPath, Extension, "off", null));
+        }
+
+        [Fact]
+        public void RouteSearchSkipsVehicleProfiles()
+        {
+            // マップと車両が同じフォルダーにあるパックでも、車両の指定 (BveShadow.Vehicle*.txt) は路線の指定として読みません (車両の仕様 3.5)。
+            Write(Path.Combine(MapFolder, "BveShadow.txt"), RouteHeader);
+            Write(Path.Combine(MapFolder, ProfileCatalog.VehicleFileName), VehicleHeader);
+            Write(Path.Combine(MapFolder, "bveshadow.vehicle.8両.txt"), VehicleHeader);
+            Write(Path.Combine(MapFolder, "BveShadow.Vehicles.txt"), RouteHeader);
+            Write(Path.Combine(MapFolder, "BveShadow.a.txt"), RouteHeader);
+
+            string[] names = ProfileCatalog.FindFiles(MapPath, Extension, "on", null).Select(f => Path.GetFileName(f.Path)).ToArray();
+            Assert.Equal(new[] { "BveShadow.txt", "BveShadow.a.txt", "BveShadow.Vehicles.txt" }, names);
+
+            Assert.True(ProfileCatalog.IsVehicleFileName("BveShadow.Vehicle.txt"));
+            Assert.True(ProfileCatalog.IsVehicleFileName("BVESHADOW.VEHICLE.京急.TXT"));
+            Assert.False(ProfileCatalog.IsVehicleFileName("BveShadow.Vehicles.txt"));
+            Assert.False(ProfileCatalog.IsVehicleFileName("BveShadow.txt"));
+            Assert.False(ProfileCatalog.IsVehicleFileName(null));
+        }
+
+        [Fact]
+        public void VehicleProfileInDistributionFolderIsNotUsed()
+        {
+            // BveShadow.Routes に置いた車両の指定は、致命的なエラーにせず、情報を出して使いません。
+            string path = Path.Combine(Extension, ProfileCatalog.DistributionFolderName, "keikyu1000.txt");
+            Write(path, VehicleHeader + "Lamp \"前照灯\"{ Type = Headlight; Position = (1.05, 3.23, -0.62); Mirror = yes; }\n");
+
+            Assert.Null(ProfileCatalog.Load(path, ProfileLayer.L2Distribution, out IReadOnlyList<ProfileMessage> messages));
+            ProfileMessage info = Assert.Single(messages);
+            Assert.Equal(ProfileSeverity.Info, info.Severity);
+            Assert.Equal("車両の指定 (PluginType = Vehicle) なので、路線の指定としては読みません。", info.Text);
         }
 
         [Fact]

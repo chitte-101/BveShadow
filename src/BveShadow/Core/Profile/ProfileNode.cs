@@ -12,7 +12,10 @@ namespace BveShadow.Core.Profile
         /// <summary><c>名前 "引数", "引数"{ 文 }</c>。ファイル全体も Name が空のブロックです。</summary>
         Block,
 
-        /// <summary>予約語 (If、ApplySwitch、DefineSwitch、SetSwitch、Case、Default、Else) の文です。括弧の対応だけを見て読み飛ばしたもので、中身は持ちません。</summary>
+        /// <summary>
+        /// 予約語 (If、ApplySwitch、DefineSwitch、SetSwitch、Case、Default、Else) の文です。括弧の対応だけを見て読み飛ばしたもので、中身は持ちません。
+        /// 車両の読み方 (ProfileSyntax.Vehicle) では、DefineSwitch と「Default =」はふつうの文として読むので、この種類になりません。
+        /// </summary>
         Reserved,
     }
 
@@ -53,6 +56,12 @@ namespace BveShadow.Core.Profile
 
         /// <summary>数のすぐ後ろに書いた英字と % (3200K の K) です。無ければ null です。</summary>
         public string Suffix;
+
+        /// <summary>
+        /// 組 <c>( 数, 数, … )</c> の中に書いた値なら、その文の中で何番目の組か (1 から) です。組の外は 0 です。
+        /// 組の中の数も、ふつうの数の値として並べます (<c>Position = (0.95, 1.38, -0.35);</c> と <c>Position = 0.95, 1.38, -0.35;</c> は同じ並び)。
+        /// </summary>
+        public int Group;
 
         public int Line;
         public int Column;

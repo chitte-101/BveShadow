@@ -3,20 +3,41 @@ using System.Collections.Generic;
 
 namespace BveShadow.Core.Profile
 {
+    /// <summary>構文の木の作り方 (読み方) です。字句は同じで、予約語の扱いだけが違います。</summary>
+    public enum ProfileSyntax
+    {
+        /// <summary>路線の指定 (BveShadow.txt など) の読み方です。予約語の文は、DefineSwitch も含めて括弧の対応だけを見て読み飛ばします。</summary>
+        Route,
+
+        /// <summary>
+        /// 車両の指定 (BveShadow.Vehicle.txt など) の読み方です。DefineSwitch "名前"{ … } をふつうのブロックとして読み、
+        /// 「Default =」を代入の文として読みます (HeadlightState の Default = Off; のため)。If・ApplySwitch・SetSwitch・Case・Else は、路線と同じく読み飛ばします。
+        /// </summary>
+        Vehicle,
+    }
+
     /// <summary>
     /// 字句の並びから構文の木を作ります (仕様 4.1 の 1 段目)。再帰下降で読みます。
-    /// 致命的なエラーにするのは、使えない文字、予約語の外の式の記号、「;」の抜け、括弧の対応、予期しない字句だけです。
-    /// 文の意味 (置き場所、知らない文、値) は次の段 (ProfileCompiler) で調べます。
+    /// 致命的なエラーにするのは、使えない文字、予約語の外の式の記号、「;」の抜け、括弧の対応 (組の「( )」も)、予期しない字句だけです。
+    /// 文の意味 (置き場所、知らない文、値、組の数の個数) は次の段 (ProfileCompiler など) で調べます。
     /// </summary>
     public static class ProfileParser
     {
         private static readonly string[] ReservedWords = { "If", "ApplySwitch", "DefineSwitch", "SetSwitch", "Case", "Default", "Else" };
 
         /// <summary>
+        /// 車両の指定のブロックの語です (車両の仕様 4.3)。路線の読み方でも、このブロックの中は車両の読み方で読みます。
+        /// BveShadow.user.txt の Vehicle "パターン"{ … } を路線の段で読んでも、中の「Default = Off;」で致命的なエラーにしないためです
+        /// (路線の段はこのブロックを使いません)。
+        /// </summary>
+        private static readonly string[] VehicleBlockWords = { "Vehicle", "Car", "TrainInfo", "Lamp", "HighBeam", "LowBeam", "HeadlightState", "HidePanel" };
+
+        /// <summary>
         /// 構文の木を作ります。根はファイル全体の節 (Name が空のブロック) です。
+        /// syntax は読み方です。書かなければ路線の読み方で、今までと同じ木になります。
         /// 致命的なエラーがあれば、ProfileDiagnostics に書いて null を返します。
         /// </summary>
-        public static ProfileNode Parse(List<ProfileToken> tokens, string file, ProfileDiagnostics diag)
+        public static ProfileNode Parse(List<ProfileToken> tokens, string file, ProfileDiagnostics diag, ProfileSyntax syntax = ProfileSyntax.Route)
         {
             if (tokens is null || tokens.Count == 0 || tokens[tokens.Count - 1].Kind != TokenKind.End)
             {
@@ -28,7 +49,7 @@ namespace BveShadow.Core.Profile
             var parser = new Parser(tokens, file, diag);
             try
             {
-                return parser.ParseFile();
+                return parser.ParseFile(syntax);
             }
             catch (ProfileSyntaxException ex)
             {
@@ -43,6 +64,14 @@ namespace BveShadow.Core.Profile
             foreach (string word in ReservedWords)
                 if (string.Equals(word, name, StringComparison.OrdinalIgnoreCase)) return word;
             return null;
+        }
+
+        /// <summary>車両の指定のブロックの語 (Vehicle、Lamp、HeadlightState など) かどうかです。大文字と小文字は区別しません。</summary>
+        public static bool IsVehicleBlock(string name)
+        {
+            foreach (string word in VehicleBlockWords)
+                if (string.Equals(word, name, StringComparison.OrdinalIgnoreCase)) return true;
+            return false;
         }
 
         private sealed class Parser
@@ -68,15 +97,18 @@ namespace BveShadow.Core.Profile
                 if (Index < Tokens.Count - 1) Index++;
             }
 
-            public ProfileNode ParseFile()
+            public ProfileNode ParseFile(ProfileSyntax syntax)
             {
                 var root = new ProfileNode(NodeKind.Block, string.Empty, 1, 1);
-                ParseStatements(root, null);
+                ParseStatements(root, null, syntax);
                 return root;
             }
 
-            /// <summary>文を並べて読みます。open が null ならファイルの頭 (終わりまで)、そうでなければ対応する「}」までです。</summary>
-            private void ParseStatements(ProfileNode parent, ProfileToken? open)
+            /// <summary>
+            /// 文を並べて読みます。open が null ならファイルの頭 (終わりまで)、そうでなければ対応する「}」までです。
+            /// syntax は、この並びの読み方です。
+            /// </summary>
+            private void ParseStatements(ProfileNode parent, ProfileToken? open, ProfileSyntax syntax)
             {
                 while (true)
                 {
@@ -111,11 +143,24 @@ namespace BveShadow.Core.Profile
                     if (token.Kind == TokenKind.Identifier)
                     {
                         string reserved = ReservedWord(token.Text);
-                        parent.Children.Add(reserved != null ? ParseReserved(reserved) : ParseNamed());
+                        if (reserved != null && syntax == ProfileSyntax.Vehicle && ReadsAsStatement(reserved)) reserved = null;
+                        parent.Children.Add(reserved != null ? ParseReserved(reserved) : ParseNamed(syntax));
                         continue;
                     }
                     throw Unexpected(token);
                 }
+            }
+
+            /// <summary>
+            /// 車両の読み方で、予約語をふつうの文として読むかどうかです。DefineSwitch はブロックとして、
+            /// Default はすぐ後ろが「=」なら代入として読みます (ApplySwitch の外の「Default:」は今までどおり読み飛ばします)。
+            /// </summary>
+            private bool ReadsAsStatement(string reserved)
+            {
+                // 車両の設計 4.1 が挙げるのは DefineSwitch だけですが、HeadlightState の「Default = Off;」(設計 5.6 と 14 章の見本) は、
+                // 予約語の Default のまま読むと「:」を探して致命的なエラーになります。そのため Default も、「=」が続くときだけ代入として読みます。
+                if (reserved == "DefineSwitch") return true;
+                return reserved == "Default" && Index + 1 < Tokens.Count && Tokens[Index + 1].IsSymbol('=');
             }
 
             private static bool CannotStartStatement(ProfileToken token)
@@ -134,8 +179,8 @@ namespace BveShadow.Core.Profile
                 }
             }
 
-            /// <summary>代入の文か、名前付きのブロックを読みます。</summary>
-            private ProfileNode ParseNamed()
+            /// <summary>代入の文か、名前付きのブロックを読みます。車両の指定のブロック (Vehicle、Lamp など) の中は、車両の読み方で読みます。</summary>
+            private ProfileNode ParseNamed(ProfileSyntax syntax)
             {
                 ProfileToken name = Current;
                 Next();
@@ -163,7 +208,7 @@ namespace BveShadow.Core.Profile
                     if (!Current.IsSymbol('{')) throw Unexpected(Current);
                     ProfileToken open = Current;
                     Next();
-                    ParseStatements(block, open);
+                    ParseStatements(block, open, IsVehicleBlock(name.Text) ? ProfileSyntax.Vehicle : syntax);
                     return block;
                 }
 
@@ -178,9 +223,11 @@ namespace BveShadow.Core.Profile
                     Next();
                     return;
                 }
+                int group = 0;
                 while (true)
                 {
-                    node.Values.Add(ParseValue());
+                    if (Current.IsSymbol('(')) ParseGroup(node, ++group);
+                    else node.Values.Add(ParseValue());
                     if (Current.IsSymbol(','))
                     {
                         Next();
@@ -204,37 +251,9 @@ namespace BveShadow.Core.Profile
             private ProfileValue ParseValue()
             {
                 ProfileToken token = Current;
+                if (token.IsSymbol('-') || token.Kind == TokenKind.Number) return ParseNumber();
+
                 var value = new ProfileValue { Line = token.Line, Column = token.Column };
-
-                if (token.IsSymbol('-') || token.Kind == TokenKind.Number)
-                {
-                    bool negative = token.IsSymbol('-');
-                    if (negative)
-                    {
-                        Next();
-                        if (Current.Kind != TokenKind.Number) throw Unexpected(Current);
-                    }
-                    ProfileToken number = Current;
-                    Next();
-                    value.Kind = ValueKind.Number;
-                    value.A = negative ? -number.Number : number.Number;
-                    value.Text = negative ? "-" + number.Text : number.Text;
-                    value.Suffix = number.Suffix;
-
-                    if (Current.IsSymbol('-'))
-                    {
-                        Next();
-                        ProfileToken end = Current;
-                        if (end.Kind != TokenKind.Number) throw Unexpected(end);
-                        Next();
-                        value.Kind = ValueKind.Range;
-                        value.B = end.Number;
-                        value.Text = value.Text + "-" + end.Text;
-                        if (value.Suffix is null) value.Suffix = end.Suffix;
-                    }
-                    return value;
-                }
-
                 switch (token.Kind)
                 {
                     case TokenKind.String:
@@ -252,6 +271,83 @@ namespace BveShadow.Core.Profile
                 value.Text = token.Text;
                 Next();
                 return value;
+            }
+
+            /// <summary>数を 1 つ読みます: [ "-" ] 数 [ "-" 数 ]。後ろに「- 数」が続けば範囲 (9-11) です。</summary>
+            private ProfileValue ParseNumber()
+            {
+                ProfileToken token = Current;
+                var value = new ProfileValue { Line = token.Line, Column = token.Column };
+                bool negative = token.IsSymbol('-');
+                if (negative)
+                {
+                    Next();
+                    if (Current.Kind != TokenKind.Number) throw Unexpected(Current);
+                }
+                ProfileToken number = Current;
+                Next();
+                value.Kind = ValueKind.Number;
+                value.A = negative ? -number.Number : number.Number;
+                value.Text = negative ? "-" + number.Text : number.Text;
+                value.Suffix = number.Suffix;
+
+                if (Current.IsSymbol('-'))
+                {
+                    Next();
+                    ProfileToken end = Current;
+                    if (end.Kind != TokenKind.Number) throw Unexpected(end);
+                    Next();
+                    value.Kind = ValueKind.Range;
+                    value.B = end.Number;
+                    value.Text = value.Text + "-" + end.Text;
+                    if (value.Suffix is null) value.Suffix = end.Suffix;
+                }
+                return value;
+            }
+
+            /// <summary>
+            /// 組 <c>( 数, 数, … )</c> を読みます (車両の仕様 4.1)。中の数 (負の数も、「,」が抜けて範囲になったものも) はふつうの値として node に並べ、
+            /// Group に組の番号 (この文の中で 1 から) を入れます。数の個数 (2〜4 個) は、次の段で欄ごとに調べます。
+            /// 組を書ける欄は車両の指定にだけあります。路線の段は、組を書いた文を警告して飛ばします。
+            /// </summary>
+            private void ParseGroup(ProfileNode node, int group)
+            {
+                ProfileToken open = Current;
+                Next();
+                while (true)
+                {
+                    ProfileToken token = Current;
+                    if (!token.IsSymbol('-') && token.Kind != TokenKind.Number) throw GroupError(open, token, false);
+                    ProfileValue value = ParseNumber();
+                    value.Group = group;
+                    node.Values.Add(value);
+
+                    if (Current.IsSymbol(','))
+                    {
+                        Next();
+                        continue;
+                    }
+                    if (Current.IsSymbol(')'))
+                    {
+                        Next();
+                        return;
+                    }
+                    throw GroupError(open, Current, true);
+                }
+            }
+
+            /// <summary>組の中の誤りです。afterNumber は、数のすぐ後ろ (「,」か「)」のはずの所) かどうかです。</summary>
+            private static ProfileSyntaxException GroupError(ProfileToken open, ProfileToken token, bool afterNumber)
+            {
+                if (token.Kind == TokenKind.Invalid || IsExpressionSymbol(token)) return Unexpected(token);
+                if (afterNumber && token.Kind == TokenKind.Number)
+                    return new ProfileSyntaxException("組の中の数は「,」で区切ります。", token.Line, token.Column);
+                bool closes = token.Kind == TokenKind.End || token.IsSymbol(';') || token.IsSymbol('{') || token.IsSymbol('}');
+                if (closes || afterNumber && token.Kind != TokenKind.Symbol)
+                    return new ProfileSyntaxException($"「(」({open.Line} 行目) に対応する「)」がありません。", token.Line, token.Column);
+                if (token.Kind == TokenKind.String || token.Kind == TokenKind.Identifier || token.Kind == TokenKind.Color)
+                    return new ProfileSyntaxException("組 ( … ) の中には数だけを書きます。", token.Line, token.Column);
+                return Unexpected(token);
             }
 
             /// <summary>予約語の文を、括弧の対応だけを見て読み飛ばします。</summary>
