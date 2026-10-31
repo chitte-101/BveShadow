@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>BveShadow.RenderCheck</AssemblyName>
+    <LangVersion>7.3</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <BveShadowSourceRoot Condition="'$(BveShadowSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\..\src\BveShadow</BveShadowSourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="SlimDX" Version="4.0.13.44" />
+    <PackageReference Include="BveEx.PluginHost" Version="2.1.0" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Numerics" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Core の下のフォルダー (Core\Profile) も取り込みます。Rendering がそこの型 (ZoneState、IStructureRules など) を使うためです。 -->
+    <Compile Include="$(BveShadowSourceRoot)\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Rendering\*.cs" Link="Rendering\%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Log.cs" Link="Log.cs" />
+    <EmbeddedResource Include="$(BveShadowSourceRoot)\Shaders\*.hlsl" LogicalName="BveShadow.Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

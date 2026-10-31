@@ -1,0 +1,29 @@
+{
+  "checked_at": "2026-10-26T10:19:20.9336576+09:00",
+  "desktop": {
+    "checked_at": "2026-10-26T10:19:20.9229349+09:00",
+    "session_id": 1,
+    "connection_state": 0,
+    "session_flags": 0,
+    "lock_state": "locked"
+  },
+  "installed_before": {
+    "path": "C:\\Users\\Public\\Documents\\BveEx\\2.0\\Extensions\\BveShadow.dll",
+    "sha256": "2882531b49d7de858f64c7c5259b54c2406f5f20f2ad78e12faf9579967b3831",
+    "version": "0.1.7.0",
+    "modified": false
+  },
+  "bve5": {
+    "path": "C:\\Program Files (x86)\\mackoy\\BveTs5\\BveTs.exe",
+    "version": "5.8.7554.391"
+  },
+  "bve6": {
+    "path": "C:\\Program Files\\mackoy\\BveTs6\\BveTs.exe",
+    "version": "6.0.7554.619"
+  },
+  "current_candidate_live_bve_tested": false,
+  "current_candidate_bve_scenario": null,
+  "current_candidate_bve_vehicle": null,
+  "real_bve_visual_validated": false,
+  "real_bve_fps_measured": false
+}

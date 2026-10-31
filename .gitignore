@@ -1,0 +1,10 @@
+bin/
+obj/
+*.user
+.vs/
+TestResults/
+artifacts/
+dist/
+*.log
+diagnostics/
+capture.request

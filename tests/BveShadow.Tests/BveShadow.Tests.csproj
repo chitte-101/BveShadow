@@ -1,0 +1,32 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- 試験も本体 (net48) と同じ C# 7.3 で書きます。本体で使えない構文が Core に入らないようにするためです。 -->
+    <LangVersion>7.3</LangVersion>
+    <Nullable>disable</Nullable>
+    <IsPackable>false</IsPackable>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- SlimDX と BveEX に依存しない計算部分だけを、プラグイン本体と同じソースで試験します。下のフォルダー (Core\Profile など) も取り込みます。 -->
+    <Compile Include="..\..\src\BveShadow\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="..\..\src\BveShadow\FrameMetrics.cs" Link="FrameMetrics.cs" />
+    <None Include="..\..\BveShadow.ini" Link="BveShadow.ini" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\README.md" Link="README.md" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 設定のキーの一覧 (IniKeyCatalog) が Apply の case を漏らさず持つかを、ソースを読んで確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\Core\ShadowSettings.cs" Link="ShadowSettings.cs" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
+    <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 試験で読むファイルです。Routes は RouteProfileCheck が出す駅の表、X は材質の並びだけを書いた自作の .x です。 -->
+    <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.11.1" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+  </ItemGroup>
+
+</Project>

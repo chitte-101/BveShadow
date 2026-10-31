@@ -1,0 +1,53 @@
+﻿[CmdletBinding()]
+param([string]$OutputDirectory = '')
+
+$ErrorActionPreference = 'Stop'
+$projectRoot = Split-Path -Parent $PSScriptRoot
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'dist' }
+$OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
+$projectPath = Join-Path $projectRoot 'src\BveShadow\BveShadow.csproj'
+[xml]$project = Get-Content -LiteralPath $projectPath -Raw
+$version = [string]$project.Project.PropertyGroup.Version
+if ($version -notmatch '^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$') { throw 'Invalid package version.' }
+$runtimeZip = Join-Path $OutputDirectory "BveShadow-$version.zip"
+$sourceZip = Join-Path $OutputDirectory "BveShadow-$version-src.zip"
+if ((Test-Path -LiteralPath $runtimeZip) -or (Test-Path -LiteralPath $sourceZip)) {
+    throw 'The package already exists. Choose an empty output directory to preserve prior builds.'
+}
+$workingChanges = & git -C $projectRoot status --porcelain --untracked-files=normal
+if ($LASTEXITCODE -ne 0 -or $workingChanges) { throw 'Commit all source changes before creating the source package.' }
+$committedVersion = & git -C $projectRoot show HEAD:src/BveShadow/BveShadow.csproj
+if ($LASTEXITCODE -ne 0 -or ($committedVersion -join "`n") -notmatch ([regex]::Escape("<Version>$version</Version>"))) {
+    throw 'Committed version differs from the built version.'
+}
+
+& dotnet build $projectPath -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
+
+$staging = Join-Path $OutputDirectory ('staging-' + [guid]::NewGuid().ToString('N'))
+$runtime = Join-Path $staging 'runtime\BveShadow'
+New-Item -ItemType Directory -Path $runtime -Force | Out-Null
+$files = @('BveShadow.ini', 'BveShadow.rules.txt', 'LICENSE', 'README.md')
+foreach ($file in $files) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot $file) -Destination $runtime
+}
+Copy-Item -LiteralPath (Join-Path $projectRoot 'src\BveShadow\bin\Release\BveShadow.dll') -Destination $runtime
+Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $runtime -Recurse
+# Route profile samples go under samples\ so that BveShadow does not load them until the user copies one into BveShadow.Routes\.
+# samples\NightAlphaTest is a private test scenario (it points to a vehicle on the developer's PC) and is not packaged.
+$sampleRoutes = Join-Path $runtime 'samples\BveShadow.Routes'
+New-Item -ItemType Directory -Path $sampleRoutes -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'samples\BveShadow.Routes') -Filter '*.txt' -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $sampleRoutes
+}
+$manifest = Get-ChildItem -LiteralPath $runtime -File -Recurse | Sort-Object FullName | ForEach-Object {
+    $relative = $_.FullName.Substring($runtime.Length + 1).Replace('\', '/')
+    '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative
+}
+[IO.File]::WriteAllLines((Join-Path $runtime 'SHA256SUMS.txt'), $manifest, [Text.UTF8Encoding]::new($false))
+Compress-Archive -LiteralPath $runtime -DestinationPath $runtimeZip -CompressionLevel Optimal
+
+# git archive packages the committed source, so untracked files and credentials cannot enter the archive.
+& git -C $projectRoot archive --format=zip --prefix=BveShadow/ "--output=$sourceZip" HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Source package creation failed.' }
+Get-FileHash -LiteralPath $runtimeZip, $sourceZip -Algorithm SHA256 | Select-Object Path, Hash

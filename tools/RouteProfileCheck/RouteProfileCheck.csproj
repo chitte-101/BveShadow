@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    路線の指定 (docs/author-syntax.md) を、BVE を起動せずに路線のファイルで確かめる道具です (仕様 13.3)。
+    本体と同じ net48・C# 7.3 で、BVE と SlimDX に依存しない Core のソースをそのまま使います。
+  -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>BveShadow.RouteProfileCheck</AssemblyName>
+    <RootNamespace>BveShadow.RouteProfileCheck</RootNamespace>
+    <LangVersion>7.3</LangVersion>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <BveShadowSourceRoot Condition="'$(BveShadowSourceRoot)' == ''">$(MSBuildThisFileDirectory)..\..\src\BveShadow</BveShadowSourceRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Numerics" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="$(BveShadowSourceRoot)\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

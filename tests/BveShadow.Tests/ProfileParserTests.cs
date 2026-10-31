@@ -1,0 +1,399 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+
+using BveShadow.Core.Profile;
+
+using Xunit;
+
+namespace BveShadow.Tests
+{
+    public class ProfileParserTests : ProfileTestBase
+    {
+        private const string File = "test.txt";
+
+        private const string Header = "PluginHeader{ BveShadowVersion = 1.00; PluginType = User; }\n";
+
+        private static ProfileNode Parse(string text, out ProfileDiagnostics diag)
+        {
+            diag = new ProfileDiagnostics();
+            List<ProfileToken> tokens = ProfileLexer.Tokenize(text, File, diag);
+            return ProfileParser.Parse(tokens, File, diag);
+        }
+
+        private static RouteProfileFile Load(string text, out ProfileDiagnostics diag, ProfileLayer layer = ProfileLayer.L4User)
+        {
+            diag = new ProfileDiagnostics();
+            return ProfileCompiler.Load(Encoding.UTF8.GetBytes(text), File, layer, diag);
+        }
+
+        private static IEnumerable<ProfileMessage> Warnings(ProfileDiagnostics diag) => diag.Messages.Where(m => m.Severity == ProfileSeverity.Warning);
+
+        // ---- 見本のファイル (仕様 14.2.1) --------------------------------------
+
+        [Fact]
+        public void SampleFileReadsWithoutFatalOrWarnings()
+        {
+            string path = SamplePath("KTKH_浅草線.txt");
+            var diag = new ProfileDiagnostics();
+            RouteProfileFile file = ProfileCompiler.Load(System.IO.File.ReadAllBytes(path), path, ProfileLayer.L2Distribution, diag);
+
+            // 致命的なエラーも警告も出ません (情報は出てもかまいません)。
+            Assert.DoesNotContain(diag.Messages, m => m.Severity != ProfileSeverity.Info);
+            Assert.NotNull(file);
+            Assert.Equal(ProfileText.Utf8Bom, file.EncodingName);
+            Assert.Equal("KTKH_浅草線.txt", file.FileName);
+
+            Assert.Equal(1.0, file.Header.Version);
+            Assert.Equal("Route", file.Header.Type);
+            Assert.Equal("都営浅草線 地下区間 (KTKH)", file.Header.Name);
+            Assert.Equal("ちって", file.Header.Author);
+            Assert.Single(file.Header.Description);
+
+            Assert.Equal(new[] { "nanakuro\\KTKH\\*_Map*.txt", "都営浅草線・京急本線\\*_Map*.txt" }, file.Target.Map);
+            Assert.Equal(new[] { "浅草線 地下", "大鳥居 地下", "空港線 地下", "地下駅" }, file.Zones.Select(z => z.Name));
+
+            ZoneSpec asakusa = file.Zones[0];
+            RangeSpec range = Assert.Single(asakusa.Ranges);
+            Assert.Equal(3, range.From.Count);
+            Assert.Equal(EdgeKind.Offset, range.From[0].Kind);
+            Assert.Equal("押上", range.From[0].Station);
+            Assert.Equal("曳舟", range.From[0].Toward);
+            Assert.Equal(382, range.From[0].Offset);
+            Assert.Equal(EdgeKind.MapEnd, range.From[1].Kind);
+            Assert.Equal("押上", range.From[1].Station);
+            Assert.Equal("泉岳寺", range.From[2].Station);
+            Assert.Equal(3, range.To.Count);
+            Assert.Equal("馬込車両検修場*", range.To[1].Toward);
+            Assert.Equal(281, range.To[1].Offset);
+            Assert.Equal(EdgeKind.MapEnd, range.To[2].Kind);
+            Assert.Equal(new FadeSpec(60, FadePosition.Inside), asakusa.Fade.Value);
+            Assert.Equal(ZoneSwitch.Yes, asakusa.Values.Underground.Value);
+            Assert.Equal(ZoneSwitch.No, asakusa.Values.Platform.Value);
+            Assert.Equal(ZoneTunnelLighting.Dark, asakusa.Values.TunnelLighting.Value);
+            Assert.Equal(0.12f, asakusa.Values.TunnelAmbient.Value);
+            Assert.True(asakusa.HasRangeStatements);
+            Assert.Null(asakusa.MapCondition);
+
+            ZoneSpec platforms = file.Zones[3];
+            Assert.Empty(platforms.Ranges);
+            Assert.Equal(24, platforms.Stations.Patterns.Length);
+            Assert.Equal("羽田*", platforms.Stations.Patterns[23]);
+            Assert.Equal(new[] { "浅草線 地下", "大鳥居 地下", "空港線 地下" }, platforms.Stations.Within);
+            Assert.Equal(160.0, platforms.Stations.Before);
+            Assert.Equal(15.0, platforms.Stations.After);
+            Assert.Equal(new FadeSpec(50, FadePosition.Outside), platforms.Fade.Value);
+            Assert.Equal(ZoneSwitch.Yes, platforms.Values.Platform.Value);
+            Assert.Equal(0.7f, platforms.Values.FlatLight.Value);
+            Assert.Equal(0.4f, platforms.Values.Exposure.Value);
+            Assert.Equal(3200f, platforms.Values.WhiteBalance.Value.Kelvin);
+            Assert.False(platforms.Values.WhiteBalance.Value.HasTint);
+            Assert.Equal(WhiteBalanceMode.Screen, platforms.Values.WhiteBalance.Value.Mode);
+            Assert.Equal(0.85f, platforms.Values.SaturationScale.Value);
+            Assert.Equal(0.3f, platforms.Values.LocalLightScale.Value);
+            Assert.False(platforms.Values.Underground.Set);
+            Assert.True(platforms.HasRangeStatements);
+
+            StructureSpec lamps = Assert.Single(file.Structures);
+            Assert.Equal(88, lamps.Line);
+            Assert.False(lamps.Invalid);
+            Assert.Empty(lamps.KeyPatterns);
+            Assert.Equal(new[] { "KEIKYU_mike\\wall\\ton\\*.x" }, lamps.XFile);
+            MaterialOp op = Assert.Single(lamps.Ops);
+            Assert.Equal(MaterialKeyword.LightSource, op.Keyword);
+            Assert.Equal(new[] { "light.dds" }, op.Selector.TexturePatterns.ToArray());
+            Assert.False(op.Selector.ContainsIndex(0));
+        }
+
+        [Fact]
+        public void SampleFileReadsTheSameInShiftJis()
+        {
+            // 路線の作者が Shift_JIS で保存しても、同じ指定として読みます。
+            string path = SamplePath("KTKH_浅草線.txt");
+            string text = ProfileText.Decode(System.IO.File.ReadAllBytes(path), path, out _, null);
+            var diag = new ProfileDiagnostics();
+            RouteProfileFile file = ProfileCompiler.Load(Encoding.GetEncoding(932).GetBytes(text), "sjis.txt", ProfileLayer.L1Author, diag);
+
+            Assert.DoesNotContain(diag.Messages, m => m.Severity != ProfileSeverity.Info);
+            Assert.Equal(ProfileText.ShiftJis, file.EncodingName);
+            Assert.Equal(new[] { "浅草線 地下", "大鳥居 地下", "空港線 地下", "地下駅" }, file.Zones.Select(z => z.Name));
+            Assert.Equal("羽空*", file.Zones[3].Stations.Patterns[22]);
+        }
+
+        // ---- RailSim の書き方 ------------------------------------------------
+
+        [Fact]
+        public void ReadsRailSimFixedOrderChangeMaterial()
+        {
+            // RailSim の決まった順 (MaterialID、Diffuse、Ambient、Specular、Emissive、Power) で書いた customizer をそのまま貼れます。
+            RouteProfileFile file = Load(Header +
+                "Structure \"ton_light5\"{\n" +
+                "    ChangeMaterial{\n" +
+                "        MaterialID = 9, 10, 11;\n" +
+                "        Diffuse = 1.0, 1.0, 1.0, 1.0;\n" +
+                "        Ambient = 1.0, 1.0, 1.0;\n" +
+                "        Specular = 0.0, 0.0, 0.0;\n" +
+                "        Emissive = 1.0, 1.0, 1.0;\n" +
+                "        Power = 0.0;\n" +
+                "    }\n" +
+                "}\n", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            ChangeMaterialSpec change = Assert.Single(Assert.Single(file.Structures).Changes);
+            Assert.Equal(new[] { 9, 10, 11 }, change.Target.Indices.ToArray());
+            Assert.Equal(new[] { 1f, 1f, 1f, 1f }, change.Diffuse);
+            Assert.Equal(new[] { 1f, 1f, 1f }, change.Ambient);
+            Assert.Equal(new[] { 0f, 0f, 0f }, change.Specular);
+            Assert.Equal(new[] { 1f, 1f, 1f }, change.Emissive);
+            Assert.Equal(0f, change.Power);
+        }
+
+        [Fact]
+        public void ChangeMaterialFieldsAreInAnyOrder()
+        {
+            RouteProfileFile file = Load(Header +
+                "Structure \"x\"{ ChangeMaterial{ Power = 5; Emissive = 1, 1, 1; MaterialID = All; } }", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            ChangeMaterialSpec change = file.Structures[0].Changes[0];
+            Assert.True(change.Target.All);
+            Assert.Null(change.Diffuse);
+            Assert.Equal(5f, change.Power);
+        }
+
+        [Fact]
+        public void SkipsIfElseAndApplySwitchByBraces()
+        {
+            string text = Header +
+                "Structure \"kasen*\"{\n" +
+                "    If (Switch1 == 1 && Light < -2 || !Night) {\n" +
+                "        NoShadow = 1;\n" +
+                "        Zone \"中\"{ From = 1; To = 2; }\n" +
+                "    } Else If (Switch1 >= 2) {\n" +
+                "        NoShadow = 2;\n" +
+                "    } Else {\n" +
+                "        NoShadow = 3;\n" +
+                "    }\n" +
+                "    ApplySwitch \"Season\" {\n" +
+                "    Case -1:\n" +
+                "        LightSource = 0;\n" +
+                "    Case 0, 2:\n" +
+                "        LightSource = 1;\n" +
+                "    Default:\n" +
+                "        LightSource = 2;\n" +
+                "    }\n" +
+                "    NoCastShadow = 4;\n" +
+                "}\n" +
+                "DefineSwitch \"Season\" { Entry = \"夏\"; Entry = \"冬\"; }\n" +
+                "SetSwitch = \"Season\", 1;\n";
+
+            ProfileNode root = Parse(text, out ProfileDiagnostics parseDiag);
+            Assert.NotNull(root);
+            Assert.Empty(parseDiag.Messages);
+            ProfileNode structure = root.Children[1];
+            Assert.Equal(new[] { NodeKind.Reserved, NodeKind.Reserved, NodeKind.Assignment }, structure.Children.Select(c => c.Kind));
+            Assert.Equal("If", structure.Children[0].Name);
+            Assert.Equal("ApplySwitch", structure.Children[1].Name);
+            Assert.Equal(NodeKind.Reserved, root.Children[2].Kind);
+            Assert.Equal("SetSwitch", root.Children[3].Name);
+
+            RouteProfileFile file = Load(text, out ProfileDiagnostics diag);
+            Assert.Equal(0, diag.Count(ProfileSeverity.Fatal));
+            Assert.Equal(4, Warnings(diag).Count());
+            Assert.Contains(diag.Messages, m => m.Text == "v1 では条件は使えません。この If の中身は当てません。");
+            Assert.Contains(diag.Messages, m => m.Text == "v1 では条件は使えません。この ApplySwitch の中身は当てません。");
+            Assert.Contains(diag.Messages, m => m.Text == "v1 ではスイッチは使えません。この DefineSwitch は当てません。");
+            Assert.Empty(file.Zones);
+            MaterialOp op = Assert.Single(file.Structures[0].Ops);
+            Assert.Equal(MaterialKeyword.NoCastShadow, op.Keyword);
+        }
+
+        [Fact]
+        public void ExpressionOutsideReservedIsFatal()
+        {
+            Assert.Null(Parse("From = 87432+382;", out ProfileDiagnostics diag));
+            ProfileMessage fatal = Assert.Single(diag.Messages);
+            Assert.Equal("ここに『+』は書けません。", fatal.Text);
+            Assert.Equal(13, fatal.Column);
+        }
+
+        // ---- 値 --------------------------------------------------------------
+
+        [Fact]
+        public void ReadsRangesAndNegativeNumbers()
+        {
+            ProfileNode root = Parse("LightSource = 9-11, 14; From = -205; Exposure = -0.5; X = 9 - 11;", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            ProfileValue range = root.Children[0].Values[0];
+            Assert.Equal(ValueKind.Range, range.Kind);
+            Assert.Equal(9, range.A);
+            Assert.Equal(11, range.B);
+            Assert.Equal("9-11", range.Text);
+            Assert.Equal(ValueKind.Number, root.Children[0].Values[1].Kind);
+
+            ProfileValue negative = root.Children[1].Values[0];
+            Assert.Equal(ValueKind.Number, negative.Kind);
+            Assert.Equal(-205, negative.A);
+            Assert.Equal("-205", negative.Text);
+            Assert.Equal(-0.5, root.Children[2].Values[0].A);
+            Assert.Equal(ValueKind.Range, root.Children[3].Values[0].Kind);
+        }
+
+        [Fact]
+        public void ReadsStringsIdentifiersAndBlockArguments()
+        {
+            ProfileNode root = Parse("Structure \"WallL19\", \"WallR19\"{ Fade = 60, inside; }", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            ProfileNode block = Assert.Single(root.Children);
+            Assert.Equal(NodeKind.Block, block.Kind);
+            Assert.Equal(new[] { "WallL19", "WallR19" }, block.BlockArgs.ToArray());
+            ProfileNode fade = Assert.Single(block.Children);
+            Assert.Equal(ValueKind.Identifier, fade.Values[1].Kind);
+            Assert.Equal("inside", fade.Values[1].Text);
+        }
+
+        [Fact]
+        public void EmptyValueIsLeftForCompiler()
+        {
+            ProfileNode root = Parse("X = ;", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            Assert.Empty(root.Children[0].Values);
+        }
+
+        // ---- 「;」のあとのコメント -------------------------------------------
+
+        [Fact]
+        public void TextAfterSemicolonOnSameLineIsCommentWithWarning()
+        {
+            ProfileNode root = Parse("Fade = 60; ; 坑口\nActive = no;  60 m\nFlatLight = 0.5; \"メモ\"\n", out ProfileDiagnostics diag);
+
+            Assert.NotNull(root);
+            Assert.Equal(new[] { "Fade", "Active", "FlatLight" }, root.Children.Select(c => c.Name));
+            Assert.Equal(3, diag.Messages.Count);
+            Assert.All(diag.Messages, m =>
+            {
+                Assert.Equal(ProfileSeverity.Warning, m.Severity);
+                Assert.Equal("『;』のあとはコメントとして読みました。コメントは // で書きます。", m.Text);
+            });
+            Assert.Equal(12, diag.Messages[0].Column);
+        }
+
+        [Fact]
+        public void TwoStatementsOnOneLineAreNotWarned()
+        {
+            ProfileNode root = Parse("Zone \"a\"{ From = 1; To = 2; }; Zone \"b\"{ Range = All; }", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            Assert.Equal(2, root.Children.Count);
+            Assert.Equal(2, root.Children[0].Children.Count);
+        }
+
+        [Fact]
+        public void SemicolonAfterBraceIsEmptyStatement()
+        {
+            ProfileNode root = Parse("Target{ Map = \"a\"; };\n;\nZone \"x\"{ };", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            Assert.Equal(2, root.Children.Count);
+        }
+
+        // ---- 致命的なエラー --------------------------------------------------
+
+        [Fact]
+        public void MissingSemicolonIsFatalAtEndOfLastValue()
+        {
+            Assert.Null(Parse("Zone \"浅草線 地下\"{\n    To = \"泉岳寺\", \"品川\", 629\n}\n", out ProfileDiagnostics diag));
+
+            ProfileMessage fatal = Assert.Single(diag.Messages);
+            Assert.Equal(ProfileSeverity.Fatal, fatal.Severity);
+            Assert.Equal("「;」がありません。", fatal.Text);
+            Assert.Equal(2, fatal.Line);
+            Assert.Equal(26, fatal.Column);
+            Assert.Equal("    To = \"泉岳寺\", \"品川\", 629", fatal.LineText);
+
+            string[] lines = fatal.Format().Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
+            Assert.Equal("BveShadow: 「test.txt」 2 行 26 文字目: 「;」がありません。", lines[0]);
+            Assert.Equal("        To = \"泉岳寺\", \"品川\", 629", lines[1]);
+            // 全角の文字の分は全角の空白で埋め、「^」が 629 のすぐ後ろに来るようにします。
+            Assert.Equal("    " + "          " + "　　　" + "    " + "　　" + "      " + "^", lines[2]);
+        }
+
+        [Fact]
+        public void MissingSemicolonBeforeNextStatementIsFatal()
+        {
+            Assert.Null(Parse("Fade = 60\nActive = no;", out ProfileDiagnostics diag));
+            ProfileMessage fatal = Assert.Single(diag.Messages);
+            Assert.Equal("「;」がありません。", fatal.Text);
+            Assert.Equal(1, fatal.Line);
+            Assert.Equal(10, fatal.Column);
+        }
+
+        [Fact]
+        public void UnclosedBraceIsFatal()
+        {
+            Assert.Null(Parse("PluginHeader{ }\nZone \"a\"{\n  From = 1;\n", out ProfileDiagnostics diag));
+            Assert.Equal("「{」(2 行目) に対応する「}」がありません。", Assert.Single(diag.Messages).Text);
+
+            Assert.Null(Parse("If (a) { X = 1;", out ProfileDiagnostics reserved));
+            Assert.Equal("「{」(1 行目) に対応する「}」がありません。", Assert.Single(reserved.Messages).Text);
+        }
+
+        [Fact]
+        public void ExtraCloseBraceIsFatal()
+        {
+            Assert.Null(Parse("Zone \"a\"{ }\n}", out ProfileDiagnostics diag));
+            ProfileMessage fatal = Assert.Single(diag.Messages);
+            Assert.Equal("「}」に対応する「{」がありません。", fatal.Text);
+            Assert.Equal(2, fatal.Line);
+        }
+
+        [Fact]
+        public void UnexpectedTokenIsFatal()
+        {
+            Assert.Null(Parse("Zone \"a\" \"b\"{ }", out ProfileDiagnostics a));
+            Assert.Equal("予期しない「\"b\"」です。", Assert.Single(a.Messages).Text);
+
+            Assert.Null(Parse("Underground yes;", out ProfileDiagnostics b));
+            Assert.Equal("予期しない「yes」です。", Assert.Single(b.Messages).Text);
+
+            Assert.Null(Parse("= 1;", out ProfileDiagnostics c));
+            Assert.Equal("予期しない「=」です。", Assert.Single(c.Messages).Text);
+        }
+
+        [Fact]
+        public void InvalidCharacterIsFatal()
+        {
+            Assert.Null(Parse("Zone 浅草線{ }", out ProfileDiagnostics diag));
+            ProfileMessage fatal = Assert.Single(diag.Messages);
+            Assert.Equal("使えない文字『浅』です。名前は \"…\" で囲みます。", fatal.Text);
+            Assert.Equal(6, fatal.Column);
+
+            Assert.Null(Parse("Stations = 「押上」;", out ProfileDiagnostics brackets));
+            Assert.Equal("使えない文字『「』です。名前は \"…\" で囲みます。", Assert.Single(brackets.Messages).Text);
+        }
+
+        [Fact]
+        public void ReservedWordsComeBeforeNamedBlocks()
+        {
+            // If のすぐ後ろの Else は、その If の続きとして読みます。間に文があれば、対応する If の無い Else です。
+            ProfileNode root = Parse("If \"x\"{ Zone \"a\"{ } } ELSE { }\nX = 1;\nelse { }\ncase 1:\n", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            Assert.Equal(new[] { "If", "X", "Else", "Case" }, root.Children.Select(c => c.Name));
+            Assert.Equal(new[] { NodeKind.Reserved, NodeKind.Assignment, NodeKind.Reserved, NodeKind.Reserved }, root.Children.Select(c => c.Kind));
+        }
+
+        [Fact]
+        public void LexicalFatalStopsLoad()
+        {
+            RouteProfileFile file = Load(Header + "/* 閉じない", out ProfileDiagnostics diag);
+
+            Assert.Null(file);
+            Assert.Equal(1, diag.Count(ProfileSeverity.Fatal));
+        }
+    }
+}

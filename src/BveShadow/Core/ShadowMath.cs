@@ -1,0 +1,402 @@
+﻿using System;
+using System.Numerics;
+
+namespace BveShadow.Core
+{
+    /// <summary>
+    /// D3D の透視投影行列 (行ベクトル規約) から読み取ったカメラの画角と描画範囲です。
+    /// </summary>
+    public readonly struct CameraProjection
+    {
+        public CameraProjection(float xScale, float yScale, float near, float far, float forward)
+        {
+            XScale = xScale;
+            YScale = yScale;
+            Near = near;
+            Far = far;
+            Forward = forward;
+        }
+
+        public float XScale { get; }
+        public float YScale { get; }
+        public float Near { get; }
+        public float Far { get; }
+
+        /// <summary>カメラ空間で前方を指す Z の符号です。左手系なら +1、右手系なら -1 です。</summary>
+        public float Forward { get; }
+
+        public static bool TryFrom(Matrix4x4 p, out CameraProjection result)
+        {
+            result = default;
+
+            float forward = p.M34;
+            if (!IsFinite(p.M11) || !IsFinite(p.M22) || !IsFinite(p.M33)
+                || !IsFinite(p.M34) || !IsFinite(p.M43) || !IsFinite(p.M44)) return false;
+            if (Math.Abs(Math.Abs(forward) - 1) > 1e-3f || Math.Abs(p.M44) > 1e-3f) return false;
+            if (p.M11 <= 0 || p.M22 <= 0) return false;
+
+            // z_clip = z * M33 + M43、w = z * M34。z_ndc = 0 が手前、1 が奥です。
+            float near = -p.M43 / p.M33 * forward;
+            float far = p.M43 / (p.M34 - p.M33) * forward;
+            if (!(near > 0) || !(far > near) || !IsFinite(near) || !IsFinite(far)) return false;
+
+            result = new CameraProjection(p.M11, p.M22, near, far, forward);
+            return true;
+        }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+
+        /// <summary>カメラ空間の点の前方距離を返します。</summary>
+        public float Depth(Vector3 cameraPosition) => cameraPosition.Z * Forward;
+    }
+
+    public readonly struct BoundingSphere
+    {
+        public BoundingSphere(Vector3 center, float radius)
+        {
+            Center = center;
+            Radius = radius;
+        }
+
+        public Vector3 Center { get; }
+        public float Radius { get; }
+
+        public BoundingSphere Transform(Matrix4x4 m)
+        {
+            Vector3 center = Vector3.Transform(Center, m);
+            var x = new Vector3(m.M11, m.M12, m.M13);
+            var y = new Vector3(m.M21, m.M22, m.M23);
+            var z = new Vector3(m.M31, m.M32, m.M33);
+            float xy = Math.Abs(Vector3.Dot(x, y));
+            float xz = Math.Abs(Vector3.Dot(x, z));
+            float yz = Math.Abs(Vector3.Dot(y, z));
+
+            // A A^T の最大固有値を行の絶対値の和で上から押さえます。
+            // 軸が直交する拡大・回転では最大倍率と一致し、せん断があっても球が縮みません。
+            float scaleSquared = Math.Max(Vector3.Dot(x, x) + xy + xz,
+                Math.Max(Vector3.Dot(y, y) + xy + yz, Vector3.Dot(z, z) + xz + yz));
+            return new BoundingSphere(center, Radius * (float)Math.Sqrt(scaleSquared));
+        }
+    }
+
+    /// <summary>1 つのカスケード (距離帯) の影マップを作るための行列です。</summary>
+    public readonly struct CascadeFit
+    {
+        public CascadeFit(Matrix4x4 cameraToClip, float halfExtent, float depthRange)
+            : this(cameraToClip, Matrix4x4.Identity, halfExtent, depthRange)
+        {
+        }
+
+        public CascadeFit(Matrix4x4 cameraToClip, Matrix4x4 stableToClip, float halfExtent, float depthRange)
+        {
+            CameraToClip = cameraToClip;
+            StableToClip = stableToClip;
+            HalfExtent = halfExtent;
+            DepthRange = depthRange;
+        }
+
+        /// <summary>
+        /// 地面に固定した座標系から光源のクリップ空間への変換です。カメラが動いても変わらないので、
+        /// 描いた影マップを次のフレームでも使い回せます (Rebase)。
+        /// </summary>
+        public Matrix4x4 StableToClip { get; }
+
+        /// <summary>同じ影マップを、いまのカメラから見た変換に直します。</summary>
+        public CascadeFit Rebase(Matrix4x4 stableFromCamera)
+            => new CascadeFit(stableFromCamera * StableToClip, StableToClip, HalfExtent, DepthRange);
+
+        /// <summary>カメラ空間から光源のクリップ空間 (x, y は -1..1、z は 0..1) への変換です。</summary>
+        public Matrix4x4 CameraToClip { get; }
+
+        /// <summary>影マップ 1 枚が覆う範囲の半幅 [m] です。</summary>
+        public float HalfExtent { get; }
+
+        /// <summary>影マップの深度 0..1 が表す長さ [m] です。</summary>
+        public float DepthRange { get; }
+
+        public float TexelSize(int resolution) => HalfExtent * 2 / resolution;
+    }
+
+    public static class ShadowMath
+    {
+        /// <summary>
+        /// カメラ空間で [near, far] の距離帯を囲む球を返します。
+        /// 半径は画角と距離だけで決まるので、カメラが回転しても影マップの解像度が変わりません。
+        /// </summary>
+        public static BoundingSphere SliceBoundingSphere(CameraProjection projection, float near, float far)
+        {
+            if (!(near >= 0) || !IsFinite(near)) throw new ArgumentOutOfRangeException(nameof(near));
+            if (!(far > near) || !IsFinite(far)) throw new ArgumentOutOfRangeException(nameof(far));
+            if (!(projection.XScale > 0) || !IsFinite(projection.XScale)
+                || !(projection.YScale > 0) || !IsFinite(projection.YScale))
+                throw new ArgumentOutOfRangeException(nameof(projection));
+
+            double xs = projection.XScale;
+            double ys = projection.YScale;
+            double kSquared = 1 / (xs * xs) + 1 / (ys * ys);
+
+            // 視線上の中心 c で、手前の角と奥の角までの距離が等しくなる位置を求めます。
+            // (far^2 - near^2) を展開し、薄い距離帯での桁落ちと中間値のオーバーフローを避けます。
+            double c = (far + (double)near) * (1 + kSquared) * 0.5;
+            c = Math.Max(near, Math.Min(far, c));
+            float centerDepth = (float)c;
+
+            // 実際に保持する単精度の中心から測り、中心の丸めによるはみ出しも防ぎます。
+            double toNear = Math.Sqrt((centerDepth - (double)near) * (centerDepth - (double)near) + near * (double)near * kSquared);
+            double toFar = Math.Sqrt((far - (double)centerDepth) * (far - (double)centerDepth) + far * (double)far * kSquared);
+
+            return new BoundingSphere(new Vector3(0, 0, centerDepth * projection.Forward), (float)Math.Max(toNear, toFar));
+        }
+
+        /// <summary>
+        /// 光の進む向きを +Z とする回転行列 (安定空間 → 光源空間) を返します。
+        /// </summary>
+        public static Matrix4x4 LightRotation(Vector3 lightTravelDirection)
+        {
+            Vector3 z = Vector3.Normalize(lightTravelDirection);
+            Vector3 up = Math.Abs(z.Y) > 0.99f ? Vector3.UnitZ : Vector3.UnitY;
+            Vector3 x = Vector3.Normalize(Vector3.Cross(up, z));
+            Vector3 y = Vector3.Cross(z, x);
+
+            return new Matrix4x4(
+                x.X, y.X, z.X, 0,
+                x.Y, y.Y, z.Y, 0,
+                x.Z, y.Z, z.Z, 0,
+                0, 0, 0, 1);
+        }
+
+        /// <summary>
+        /// カスケードの球を光源から見た正射影に収めます。
+        /// 中心は影マップの 1 テクセル単位にそろえ、カメラが動いたときの影のちらつきを抑えます。
+        /// </summary>
+        /// <param name="cameraSphere">カメラ空間の球です。</param>
+        /// <param name="stableFromCamera">カメラ空間から、地面に固定された安定空間への変換です。</param>
+        /// <param name="lightRotation">安定空間から光源空間への回転です。</param>
+        /// <param name="resolution">カスケード 1 枚の解像度 [px] です。</param>
+        /// <param name="casterBackDistance">球より光源側へ広げる距離 [m] です。画面外の影を落とす物体を含めます。</param>
+        /// <param name="filterTexels">
+        /// 影を引くときにタップを広げる半径 [テクセル] です。そのぶん余白を取ります。
+        /// 余白が足りないと、球の縁がタイルの外へはみ出して偽の影が出ます。
+        /// 0 は、ぼかさずに 1 点だけ引く場合です。
+        /// </param>
+        public static CascadeFit FitCascade(BoundingSphere cameraSphere, Matrix4x4 stableFromCamera, Matrix4x4 lightRotation, int resolution, float casterBackDistance, int filterTexels = 1)
+        {
+            if (resolution <= 2) throw new ArgumentOutOfRangeException(nameof(resolution));
+            if (filterTexels < 0) throw new ArgumentOutOfRangeException(nameof(filterTexels));
+            if (!(cameraSphere.Radius > 0) || !IsFinite(cameraSphere.Radius)) throw new ArgumentOutOfRangeException(nameof(cameraSphere));
+            if (!(casterBackDistance >= 0) || !IsFinite(casterBackDistance)) throw new ArgumentOutOfRangeException(nameof(casterBackDistance));
+
+            // 中心を切り捨てでそろえると、元の位置から最大 1 テクセルずれます。
+            // 丸めた後も球全体が収まるよう、そのずれを先に含めます。
+            float halfExtent = (float)(Math.Ceiling(cameraSphere.Radius * (double)resolution / (resolution - 2 * (filterTexels + 1)) * 16) / 16);
+            float texel = halfExtent * 2 / resolution;
+
+            Vector3 centerStable = Vector3.Transform(cameraSphere.Center, stableFromCamera);
+            Vector3 centerLight = Vector3.Transform(centerStable, lightRotation);
+
+            // 1 テクセル単位でそろえます。影を引くタップも 1 テクセル間隔なので、
+            // カスケードが動いても同じ地点は同じタップを引きます。
+            float cx = (float)Math.Floor(centerLight.X / texel) * texel;
+            float cy = (float)Math.Floor(centerLight.Y / texel) * texel;
+            float zNear = centerLight.Z - halfExtent - casterBackDistance;
+            float depthRange = halfExtent * 2 + casterBackDistance;
+
+            var ortho = new Matrix4x4(
+                1 / halfExtent, 0, 0, 0,
+                0, 1 / halfExtent, 0, 0,
+                0, 0, 1 / depthRange, 0,
+                -cx / halfExtent, -cy / halfExtent, -zNear / depthRange, 1);
+
+            Matrix4x4 stableToClip = lightRotation * ortho;
+            return new CascadeFit(stableFromCamera * stableToClip, stableToClip, halfExtent, depthRange);
+        }
+
+        /// <summary>
+        /// 真上から見下ろす正射影 (地面に固定した座標系の −Y へ進む光) の範囲を作ります。上から見た覆いの地図 (SkyCover) に使います。
+        /// 光源空間の x は安定空間の X、y は Z、深度は −Y の向きに測ります。深度 0 が高さ top、1 が top − depthRange です。
+        /// 中心は 1 テクセル単位にそろえ、作り直したときに同じ物が同じテクセルに落ちるようにします。
+        /// </summary>
+        /// <param name="centerStable">地図の中心 (地面に固定した座標系) です。</param>
+        /// <param name="halfExtent">地図が覆う範囲の半幅 [m] です。</param>
+        /// <param name="top">深度 0 の高さ (安定空間の Y) です。これより上の物は、影の元のシェーダーが深度 0 で止めます。</param>
+        /// <param name="depthRange">深度 0..1 が表す長さ [m] です。</param>
+        /// <param name="resolution">地図の解像度 [px] です。</param>
+        /// <param name="stableFromCamera">カメラ空間から、地面に固定した座標系への変換です。</param>
+        public static CascadeFit FitTopDown(Vector3 centerStable, float halfExtent, float top, float depthRange, int resolution, Matrix4x4 stableFromCamera)
+        {
+            if (resolution <= 2) throw new ArgumentOutOfRangeException(nameof(resolution));
+            if (!(halfExtent > 0) || !IsFinite(halfExtent)) throw new ArgumentOutOfRangeException(nameof(halfExtent));
+            if (!(depthRange > 0) || !IsFinite(depthRange)) throw new ArgumentOutOfRangeException(nameof(depthRange));
+
+            Matrix4x4 rotation = LightRotation(-Vector3.UnitY);
+            Vector3 centerLight = Vector3.Transform(centerStable, rotation);
+            float texel = halfExtent * 2 / resolution;
+            float cx = (float)Math.Floor(centerLight.X / texel) * texel;
+            float cy = (float)Math.Floor(centerLight.Y / texel) * texel;
+            // 光源空間の深度は −Y なので、高さ top の面は z = −top です。
+            float zNear = -top;
+
+            var ortho = new Matrix4x4(
+                1 / halfExtent, 0, 0, 0,
+                0, 1 / halfExtent, 0, 0,
+                0, 0, 1 / depthRange, 0,
+                -cx / halfExtent, -cy / halfExtent, -zNear / depthRange, 1);
+
+            Matrix4x4 stableToClip = rotation * ortho;
+            return new CascadeFit(stableFromCamera * stableToClip, stableToClip, halfExtent, depthRange);
+        }
+
+        /// <summary>
+        /// 影マップがカメラ空間の球を、ぼかしの余白 (marginTexels) を残して覆っているかを返します。
+        /// 使い回している影マップを、カメラが動いた先でもまだ使えるかを確かめるのに使います。
+        /// </summary>
+        /// <param name="casterBackDistance">
+        /// 距離帯より光源の側に残しておく長さ [m] です (FitCascade と同じ値)。カメラが光源の側へ進むと減るので、
+        /// 足りなくなったら覆っていないとみなします。高い物の影の元が影マップから外れないようにするためです。
+        /// </param>
+        public static bool CoversSphere(CascadeFit cascade, BoundingSphere cameraSphere, int resolution, int marginTexels, float casterBackDistance = 0)
+        {
+            Vector3 c = Vector3.Transform(cameraSphere.Center, cascade.CameraToClip);
+            float margin = 2f * marginTexels / resolution;
+            float rxy = cameraSphere.Radius / cascade.HalfExtent;
+            float rz = cameraSphere.Radius / cascade.DepthRange;
+            return Math.Abs(c.X) + rxy <= 1 - margin
+                && Math.Abs(c.Y) + rxy <= 1 - margin
+                && c.Z - rz >= casterBackDistance / cascade.DepthRange * 0.999f
+                && c.Z + rz <= 1;
+        }
+
+        /// <summary>
+        /// 光源のクリップ空間から、横に並べた影マップアトラスのテクスチャ座標への変換を返します。
+        /// </summary>
+        public static Matrix4x4 ClipToAtlas(int cascadeIndex, int cascadeCount)
+        {
+            return new Matrix4x4(
+                0.5f / cascadeCount, 0, 0, 0,
+                0, -0.5f, 0, 0,
+                0, 0, 1, 0,
+                (0.5f + cascadeIndex) / cascadeCount, 0.5f, 0, 1);
+        }
+
+        /// <summary>光源のクリップ空間で、球がカスケードの範囲にかかるかを返します。</summary>
+        public static bool IntersectsCascade(BoundingSphere cameraSphere, CascadeFit cascade)
+        {
+            Vector3 c = Vector3.Transform(cameraSphere.Center, cascade.CameraToClip);
+            float rxy = cameraSphere.Radius / cascade.HalfExtent;
+            float rz = cameraSphere.Radius / cascade.DepthRange;
+
+            return Math.Abs(c.X) <= 1 + rxy
+                && Math.Abs(c.Y) <= 1 + rxy
+                && c.Z >= -rz
+                && c.Z <= 1 + rz;
+        }
+
+        /// <summary>球がカメラの視野内かつ指定距離以内にあるかを返します。</summary>
+        public static bool IntersectsView(BoundingSphere cameraSphere, CameraProjection projection, float maxDistance)
+        {
+            Vector3 c = cameraSphere.Center;
+            float r = cameraSphere.Radius;
+            float depth = projection.Depth(c);
+
+            if (depth + r < projection.Near) return false;
+            if (depth - r > maxDistance) return false;
+
+            float xs = projection.XScale;
+            float ys = projection.YScale;
+            if ((Math.Abs(c.X) * xs - depth) / (float)Math.Sqrt(xs * xs + 1) > r) return false;
+            if ((Math.Abs(c.Y) * ys - depth) / (float)Math.Sqrt(ys * ys + 1) > r) return false;
+
+            return true;
+        }
+
+        /// <summary>
+        /// 距離帯の球を、カメラの後ろ方向へ広げます。足元から後ろにかけて影が落ちるようにします。
+        /// </summary>
+        public static BoundingSphere ExtendBackward(BoundingSphere cameraSphere, CameraProjection projection, float distance)
+        {
+            if (!(distance > 0)) return cameraSphere;
+
+            float half = distance * 0.5f;
+            Vector3 center = cameraSphere.Center - new Vector3(0, 0, half * projection.Forward);
+            return new BoundingSphere(center, cameraSphere.Radius + half);
+        }
+
+        public static Vector3 TransformDirection(Vector3 direction, Matrix4x4 m) => Vector3.TransformNormal(direction, m);
+
+        /// <summary>
+        /// 光源へ向かう向きを、真上 (+Y) へ amount (0〜1) の割合で寄せます。
+        /// 曇りの日は空全体が光るので、上を向いた面が明るく、物の真下に影ができます。それを、真上寄りの 1 つの光で表します。
+        /// </summary>
+        public static Vector3 TiltTowardZenith(Vector3 towardLight, float amount) => TiltTowardZenith(towardLight, amount, Vector3.UnitY, float.NegativeInfinity);
+
+        /// <summary>
+        /// 光源へ向かう向きを、up の向きへ寄せます。up はカメラ空間などで表した「真上」です。
+        /// 光源の高さ (up から見た仰角) が minElevation [度] より低いとき (夜や夕暮れの、地平線の下の太陽) は寄せません。
+        /// 地平線の下の光を持ち上げると、夜に影が出てしまうからです。そこから 3 度かけて、寄せる割合を戻します。
+        /// </summary>
+        public static Vector3 TiltTowardZenith(Vector3 towardLight, float amount, Vector3 up, float minElevation)
+        {
+            if (!(amount > 0) || towardLight.LengthSquared() < 1e-12f) return towardLight;
+            Vector3 toward = Vector3.Normalize(towardLight);
+            Vector3 zenith = up.LengthSquared() > 1e-12f ? Vector3.Normalize(up) : Vector3.UnitY;
+            if (!float.IsNegativeInfinity(minElevation))
+            {
+                double elevation = Math.Asin(Math.Max(-1f, Math.Min(1f, Vector3.Dot(toward, zenith)))) * 180 / Math.PI;
+                amount *= (float)Math.Max(0, Math.Min(1, (elevation - minElevation) / 3));
+                if (!(amount > 0)) return towardLight;
+            }
+            Vector3 tilted = Vector3.Lerp(toward, zenith, Math.Min(amount, 1f));
+            return tilted.LengthSquared() > 1e-8f ? Vector3.Normalize(tilted) : zenith;
+        }
+
+        private static bool IsFinite(float value) => !float.IsNaN(value) && !float.IsInfinity(value);
+    }
+
+    /// <summary>季節と時刻から太陽の見かけの位置を求めます。</summary>
+    internal static class SunPath
+    {
+        /// <summary>
+        /// 指定した時刻の太陽の高さと方位を返します。
+        /// </summary>
+        /// <param name="hours">0 時からの経過時間 [時] です。</param>
+        /// <param name="declinationDegrees">季節による太陽の赤緯 [度] です。</param>
+        /// <param name="latitudeDegrees">緯度 [度] です。</param>
+        /// <param name="elevationDegrees">地平線からの高さ [度] です。</param>
+        /// <param name="azimuthDegrees">北から東回りに測った方位 [度] です。</param>
+        public static void Compute(double hours, double declinationDegrees, double latitudeDegrees,
+            out double elevationDegrees, out double azimuthDegrees)
+        {
+            const double ToRadians = Math.PI / 180;
+
+            double declination = declinationDegrees * ToRadians;
+            double latitude = latitudeDegrees * ToRadians;
+
+            // 正午を 0 とした時角です。地球は 1 時間に 15 度回ります。
+            double hourAngle = (hours - 12) * 15 * ToRadians;
+
+            double sinElevation = Math.Sin(latitude) * Math.Sin(declination)
+                + Math.Cos(latitude) * Math.Cos(declination) * Math.Cos(hourAngle);
+            sinElevation = Math.Max(-1, Math.Min(1, sinElevation));
+            double elevation = Math.Asin(sinElevation);
+
+            double cosAzimuth = Math.Cos(latitude) * Math.Cos(elevation);
+            if (Math.Abs(cosAzimuth) < 1e-6)
+            {
+                // 真上か真下にある場合です。方位は決まりません。
+                elevationDegrees = elevation / ToRadians;
+                azimuthDegrees = 180;
+                return;
+            }
+
+            cosAzimuth = (Math.Sin(declination) - sinElevation * Math.Sin(latitude)) / cosAzimuth;
+            cosAzimuth = Math.Max(-1, Math.Min(1, cosAzimuth));
+            double azimuth = Math.Acos(cosAzimuth) / ToRadians;
+
+            // 午前は東、午後は西にあります。
+            if (hourAngle > 0) azimuth = 360 - azimuth;
+
+            elevationDegrees = elevation / ToRadians;
+            azimuthDegrees = azimuth;
+        }
+    }
+}

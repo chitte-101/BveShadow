@@ -1,0 +1,9 @@
+{
+  "candidate_version": "0.1.8-preview.2",
+  "candidate_assembly_version": "0.1.8.0",
+  "candidate_sha256": "88822a45c40870ee4e244cc9f8545ecd30704aa50f2d9a7877fe38cae9c9c511",
+  "unit_passed": "64",
+  "gpu_cases": 31,
+  "gpu_failures": 0,
+  "actual_slimdx": "C:\\WINDOWS\\Microsoft.Net\\assembly\\GAC_64\\SlimDX\\v4.0_4.0.13.43__b1b0c32fd1ffe4f9\\SlimDX.dll"
+}

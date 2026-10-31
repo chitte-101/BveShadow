@@ -1,0 +1,15 @@
+* text=auto
+*.cs text eol=lf
+*.hlsl text eol=lf
+*.md text eol=lf
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.zip binary
+
+# 試験で読むファイルは、文字コードと改行をそのまま保ちます。
+tests/BveShadow.Tests/Fixtures/** -text
+
+# 手元だけの試験用のシナリオ (車両を絶対パスで指しています)。路線のファイルのバイトをそのまま保ち、ソースの ZIP (git archive) には入れません。
+samples/NightAlphaTest export-ignore
+samples/NightAlphaTest/** -text export-ignore
