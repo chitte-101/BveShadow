@@ -382,9 +382,11 @@ namespace BveShadow
             {
                 // 路線の光の向きと指定は、自列車のブロック (分からなければ、そのフレームで最初に設定したブロック) の値を描画側へ渡します。
                 // ブロックごとに求めないとき (路線の指定が無いとき) は、今までどおり設定のたびに書きます。
+                // ITV や MultiView が別の画面へ描いている間は、装置の光だけを同じように変え、描画側へは渡しません。
                 bool otherTrain = !double.IsNaN(OtherTrainX);
-                bool writeRoute = !otherTrain && (!PerBlockLight || !LightAppliedThisFrame || CurrentBlock == TrainBlockIndex);
-                LightAppliedThisFrame = true;
+                bool mainPass = InMainPass;
+                bool writeRoute = mainPass && !otherTrain && (!PerBlockLight || !LightAppliedThisFrame || CurrentBlock == TrainBlockIndex);
+                if (mainPass) LightAppliedThisFrame = true;
 
                 System.Numerics.Vector3? pinned = Renderer.PinnedTowardCamera;
                 bool fixedToGround = LastRouteLightFixed;
@@ -446,7 +448,7 @@ namespace BveShadow
                 else
                     BlockLight.Compute(in bve, in TrainLightSample, FrameProbeAbove, true, anyUnderground, in LightParams, out undimmed, out applied, out dim, out flatShare);
                 // 調査データを保存するフレームだけ、ブロックごとの光を控えます (仕様 13.4)。
-                if (Recorder.RecordDetailedStates) RecordBlockLight(otherTrain ? -2 : CurrentBlock, fromBlock ? x : TrainLocation, dim, flatShare, in applied, fromBlock);
+                if (mainPass && Recorder.RecordDetailedStates) RecordBlockLight(otherTrain ? -2 : CurrentBlock, fromBlock ? x : TrainLocation, dim, flatShare, in applied, fromBlock);
                 // 自列車のブロックに当てた光は、描画の前に装置へ戻すのと、ほかの列車の光を作るのに覚えます。
                 ApplyBlockLight(device, raw, in bve, in undimmed, in applied, flat, pinned, fixedToGround, hasMatrix, blockToCamera, writeRoute);
             }

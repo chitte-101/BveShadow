@@ -114,6 +114,7 @@ namespace BveShadow
                 FastMethod objectDrawerDraw = objectDrawer.GetSourceMethodOf(nameof(ObjectDrawer.Draw));
                 AddPatch(objectDrawerDraw, PatchType.Prefix, OnObjectDrawerDrawing);
                 AddPatch(objectDrawerDraw, PatchType.Postfix, OnObjectDrawerDrawn);
+                PatchMainPass();
 
                 FastMethod backgroundDraw = background.GetSourceMethodOf(nameof(Background.Draw));
                 AddPatch(backgroundDraw, PatchType.Prefix, OnBackgroundDrawing);
@@ -194,6 +195,65 @@ namespace BveShadow
 
         /// <summary>Harmony の静的メソッドで直接割り込んでいるかどうかです。</summary>
         private bool UsesFastDrawHooks;
+
+        /// <summary>
+        /// ObjectDrawer.Draw のうち、BVE 自身の景色の描画 (メインの画面) を見分けます。ITV や MultiView が別の画面へ描く分は、影を付けず、BveShadow の状態も進めません。
+        /// </summary>
+        private readonly MainPassTracker Passes = new MainPassTracker();
+
+        /// <summary>BVE 自身の景色を描いている最中かどうかです。ITV や MultiView が別の画面へ描いている間は偽です。</summary>
+        private bool InMainPass => Passes.InMainPass;
+
+        private bool LoggedOtherPass;
+
+        /// <summary>
+        /// BVE 自身の景色の描画を見分けるために、Scenario.Draw の前後へ割り込みます。
+        /// ITV (CCTV) のプラグインや MultiView は、Scenario.Draw の前処理で ObjectDrawer.Draw を呼んで自分の面へ景色を描きます。
+        /// それも 1 フレームとして扱うと、影マップや SunProbe、運転台の明暗などが別のカメラの値で上書きされ、メインの画面がちらつきます。
+        /// </summary>
+        private void PatchMainPass()
+        {
+            try
+            {
+                var draw = (System.Reflection.MethodInfo)BveHacker.BveTypes.GetClassInfoOf<Scenario>().GetSourceMethodOf(nameof(Scenario.Draw)).Source;
+                if (MainPassHooks.TryInstall(this, draw, out string error))
+                {
+                    Passes.Enabled = true;
+                    return;
+                }
+                Log.Write("景色の描画 (Scenario.Draw) に割り込めないので、ObjectDrawer.Draw のたびに影を描きます。ITV や MultiView の画面を出すと、影がちらつくことがあります: " + error);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("景色の描画 (Scenario.Draw) に割り込めないので、ObjectDrawer.Draw のたびに影を描きます。ITV や MultiView の画面を出すと、影がちらつくことがあります。", ex);
+            }
+        }
+
+        /// <summary>Scenario.Draw の前処理の最後に呼ばれます (MainPassHooks)。ほかの拡張が別の画面へ描く分は、もう済んでいます。</summary>
+        internal void OnSceneDrawStarting() => Passes.SceneStarting();
+
+        /// <summary>Scenario.Draw の後処理の最初に呼ばれます (MainPassHooks)。</summary>
+        internal void OnSceneDrawFinished() => Passes.SceneFinished();
+
+        /// <summary>ObjectDrawer.Draw の前処理で呼びます。BVE 自身の景色の描画なら真です。</summary>
+        private bool BeginObjectDraw()
+        {
+            bool main = Passes.Begin();
+            if (Passes.GaveUp)
+            {
+                Passes.GaveUp = false;
+                Log.Write($"BVE 自身の景色の描画を Scenario.Draw の中に見つけられないので、ObjectDrawer.Draw のたびに影を描きます ({MainPassTracker.GiveUpAfter} 回続けて見つかりませんでした)。");
+            }
+            else if (!main && !LoggedOtherPass)
+            {
+                LoggedOtherPass = true;
+                Log.Write("ほかの拡張 (ITV のプラグインや MultiView など) が、別の画面へ景色を描いています。影はメインの画面にだけ付け、その描画では BveShadow の状態を変えません。");
+            }
+            return main;
+        }
+
+        /// <summary>ObjectDrawer.Draw の後処理で呼びます。BVE 自身の景色の描画を描き終えたときに真です。</summary>
+        private bool EndObjectDraw() => Passes.End();
 
         private System.Reflection.MethodInfo FindPutBetweenDraw(ClassMemberSet model, System.Reflection.MethodInfo draw)
         {
@@ -550,6 +610,9 @@ namespace BveShadow
 
         private PatchInvokationResult OnObjectDrawerDrawing(object sender, PatchInvokedEventArgs e)
         {
+            // ITV や MultiView が別の画面へ描く景色には、影を付けず、フレームの状態も進めません。
+            if (!BeginObjectDraw()) return PatchInvokationResult.DoNothing(e);
+
             // 一時停止中は Tick が呼ばれないので、TS HUD のメニューで選んだ値はフレームの描き始めにも当てます。
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
@@ -955,6 +1018,8 @@ namespace BveShadow
 
         private PatchInvokationResult OnObjectDrawerDrawn(object sender, PatchInvokedEventArgs e)
         {
+            if (!EndObjectDraw()) return PatchInvokationResult.DoNothing(e);
+
             // 他の列車まで描き終えたので、預かっていた半透明の面を描かせます。記録を閉じる前に行います。
             DrawDeferredStructures();
 
@@ -1429,6 +1494,8 @@ namespace BveShadow
             DeferredProvider = null;
             AutoRunSeconds = 0;
             ResetLightSession();
+            Passes.Reset();
+            LoggedOtherPass = false;
         }
 
         private void Fail(string message, Exception ex)
@@ -1714,6 +1781,7 @@ namespace BveShadow
             BveHacker.ScenarioClosed -= OnScenarioClosed;
             BveHacker.ScenarioCreated -= OnScenarioCreated;
             if (UsesFastDrawHooks) FastDrawHooks.Uninstall();
+            MainPassHooks.Uninstall();
             LightHooks.Uninstall();
             PanelHooks.Uninstall();
             if (VisualToolRegistered) VisualToolBridge.Unregister(HubPrefix);
