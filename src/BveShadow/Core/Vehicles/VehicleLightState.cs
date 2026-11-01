@@ -236,8 +236,10 @@ namespace BveShadow.Core.Vehicles
             Collect(stateHigh, panelIndices);
             Collect(stateKeyWhen, panelIndices);
 
-            // 灯。
+            // 灯。隠してよい絵の組には、BveShadow が描くことのある灯だけを数えます。後ろの端の灯は、編成が短いときしか描かないので
+            // (VehicleLightOutputBuilder.RearLampsDrawable)、長い編成の尾灯の光の絵は隠しません (代わりの光が無いのに絵だけ消さないため)。
             LampPlan[] lamps = plan.Lamps ?? new LampPlan[0];
+            bool rearDrawn = VehicleLightOutputBuilder.RearLampsDrawable(plan.Car);
             lampCount = Math.Min(lamps.Length, MaxLamps);
             lampTypes = new LampType[lampCount];
             lampBeams = new BeamSet[lampCount];
@@ -250,6 +252,7 @@ namespace BveShadow.Core.Vehicles
                 lampLit[i] = LampCondition.FromList(lamp.Lit);
                 Collect(lampLit[i], panelIndices);
                 if (lamp.Type == LampType.Headlight) hasHeadlights = true;
+                else if (lamp.End == LampEnd.Rear && !rearDrawn) continue;
                 else if (lamp.Type == LampType.Marker) hasMarkers = true;
                 else hasTails = true;
             }

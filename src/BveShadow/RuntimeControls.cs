@@ -188,7 +188,7 @@ namespace BveShadow
         {
             VehicleSession session = CurrentVehicle;
             bool vehicle = FileSettings.VehicleProfile != "off" && session != null && !VehicleFailed && session.Plan.HasAnyProfile;
-            bool lamps = vehicle && VehicleGlowsDrawn && Settings.VehicleProfile != "off" && session.Plan.GlowCount > 0;
+            bool lamps = vehicle && Settings.VehicleProfile != "off" && session.Output != null && session.Output.DrawableGlowCount > 0;
             UpdateSessionRow(RuntimeItemCatalog.VehicleId, vehicle, ref VehicleRowShown, RuntimeItemCatalog.VehicleUnreadReason);
             UpdateSessionRow(RuntimeItemCatalog.MarkerId, lamps, ref VehicleLampsRowShown, RuntimeItemCatalog.VehicleLampsUnreadReason);
         }

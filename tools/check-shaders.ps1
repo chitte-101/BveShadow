@@ -16,7 +16,9 @@ $scratchPath = Join-Path ([IO.Path]::GetTempPath()) ('BveShadow-shaders-' + [gui
 New-Item -ItemType Directory -Path $scratchPath | Out-Null
 $compiledCount = 0
 # 局所光のシェーダー (LocalLight) の PS の命令枠です。車両の灯火 (docs/vehicle-syntax.md) を足す前は 648 / 665 / 648 / 665 でした
-# (variant 0〜3、fxc 10.0.26100、/O3。variant 1 と 3 が法線ありです)。灯火の描画を足したあとも 760 枠以下にします。
+# (variant 0〜3、fxc 10.0.26100、/O3。variant 1 と 3 が法線ありです)。灯火の描画 (前照灯の分岐と重み、にじみの向きの項) を足したあとは
+# 703 / 720 / 703 / 720 です。760 枠を超えたら失敗にします (車両の仕様 10.5)。
+$localLightSlotLimit = 760
 $localLightSlots = @()
 try {
     foreach ($shaderName in @('ShadowCaster', 'GlassCaster', 'ShadowReceiver', 'AoDepth', 'LocalLight', 'SpotCaster', 'ShadowOverlay', 'ShadowComposite', 'LightComposite', 'AmbientOcclusion', 'AoBlur', 'SunProbe')) {
@@ -43,6 +45,9 @@ try {
                 if ($countSlots) {
                     $slots = Select-String -LiteralPath $listingPath -Pattern 'approximately (\d+) instruction slots' | Select-Object -First 1
                     $localLightSlots += if ($slots) { $slots.Matches[0].Groups[1].Value } else { '?' }
+                    if ($slots -and [int]$slots.Matches[0].Groups[1].Value -gt $localLightSlotLimit) {
+                        throw "$shaderName $entry variant=$variant uses $($slots.Matches[0].Groups[1].Value) instruction slots (limit $localLightSlotLimit)."
+                    }
                 }
                 $compiledCount++
             }

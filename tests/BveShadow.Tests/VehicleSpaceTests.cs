@@ -165,6 +165,115 @@ namespace BveShadow.Tests
             }
         }
 
+        /// <summary>描く側 (LocalLights) が使う 1 フレームの値 (HeadlightFrame) を、今の式の値と比べます。影マップの画角も今の式のままです。</summary>
+        private static void AssertFrameIsToday(TodayHeadlights today, HeadlightFrame frame, float angle)
+        {
+            Assert.Equal(today.TwoLamps ? 2 : 1, frame.Count);
+            Assert.Equal(today.First, frame.First);
+            if (today.TwoLamps) Assert.Equal(today.Second, frame.Second);
+            Assert.Equal(today.TwoLamps ? 0.5f : 0f, frame.SecondWeight);
+            Assert.Equal(today.Center, frame.Center);
+            Assert.True(frame.Shadow);
+            Assert.Equal(today.Center, frame.ShadowCenter);
+            Assert.Equal(today.Direction, frame.Direction);
+            Assert.Equal(today.Inner, frame.InnerCos);
+            Assert.Equal(today.Outer, frame.OuterCos);
+            Assert.Equal(today.Range, frame.Range);
+            Assert.Equal(today.HalfDistance, frame.HalfDistance);
+            Assert.Equal(today.Intensity, frame.Intensity);
+            Assert.Equal(today.Color, frame.Color);
+            // 今の RenderHeadlightShadow に渡していた画角 (angle * 2.4f) と、1 テクセルの大きさの画角 (2.0 * angle * 2.4) です。
+            Assert.Equal(angle * 2.4f, frame.SpotOuterAngle);
+            Assert.Equal(2.0 * angle * 2.4, frame.SpotTexelAngle);
+        }
+
+        [Fact]
+        public void IniFrameIsBitForBitTodays()
+        {
+            // 車両の指定を使わないフレーム (Renderer.Vehicle が None) は、VehicleLightOutput.FromSettings と ini の原点で描きます。
+            var settingsList = new List<ShadowSettings>
+            {
+                ShadowSettings.Default,
+                Settings("HeadlightSpacing = 1.6", "HeadlightHeight = 3.05", "OwnTrainNose = 1.3", "HeadlightAngle = 12", "HeadlightRange = 210", "HeadlightColor = led"),
+                Settings("HeadlightSpacing = 0", "HeadlightHeight = 0.4"),
+                Settings("HeadlightSpacing = 2.9", "OwnTrainNose = -0.7", "HeadlightColor = 4100", "HeadlightAngle = 40"),
+            };
+            foreach (ShadowSettings settings in settingsList)
+            {
+                VehicleOrigin origin = VehicleOrigin.FromSettings(settings);
+                foreach (bool high in new[] { true, false })
+                {
+                    VehicleLightOutput output = VehicleLightOutput.FromSettings(settings, high);
+                    Assert.False(output.Active);
+                    Assert.Equal(0, output.GlowCount);
+                    float angle = high ? settings.HeadlightAngle : settings.HeadlightAngle * 1.4f;
+                    foreach (Matrix4x4 m in Blocks)
+                    {
+                        foreach (float forward in new[] { 1f, -1f })
+                        {
+                            TodayHeadlights today = TodayHeadlights.Compute(settings, high, true, m, forward);
+                            AssertFrameIsToday(today, HeadlightFrame.From(in output, VehicleSpace.Create(true, in m, forward, in origin)), angle);
+                        }
+                    }
+                    TodayHeadlights loose = TodayHeadlights.Compute(settings, high, false, Matrix4x4.Identity, 1f);
+                    AssertFrameIsToday(loose, HeadlightFrame.From(in output, VehicleSpace.Create(false, Matrix4x4.Identity, 1f, in origin)), angle);
+                }
+            }
+        }
+
+        [Fact]
+        public void PresetFrameKeepsTodaysHeadlights()
+        {
+            // 前照灯の位置を書かない指定 (C-ATS のプリセットのように、状態と HidePanel だけのもの) では、ini から作った暗黙の前照灯を車両の値として描きます。
+            // それでも位置・ビーム・影マップの画角は今と同じです (ここでは、ファイルの無い計画を車両の値の道筋で描いて確かめます)。
+            ShadowSettings settings = Settings("HeadlightSpacing = 1.6", "HeadlightHeight = 3.05", "OwnTrainNose = 1.3");
+            VehicleLightPlan plan = VehicleLightPlan.Build(new VehicleProfileFile[0], IdentityWith(Kq1000), settings, new ProfileDiagnostics());
+            VehicleOrigin origin = VehicleOrigin.Resolve(plan, Kq1000, settings);
+            var state = new VehicleLightState(plan);
+            var builder = new VehicleLightOutputBuilder(plan);
+            foreach (bool high in new[] { true, false })
+            {
+                state.Update(new VehicleStateInput { BveShadowHigh = high }, null);
+                builder.Update(state, settings);
+                VehicleLightOutput output = builder.Output;
+                Assert.True(output.Active);
+                float angle = high ? settings.HeadlightAngle : settings.HeadlightAngle * 1.4f;
+                foreach (Matrix4x4 m in Blocks)
+                {
+                    TodayHeadlights today = TodayHeadlights.Compute(settings, high, true, m, 1f);
+                    AssertFrameIsToday(today, HeadlightFrame.From(in output, VehicleSpace.Create(true, in m, 1f, in origin)), angle);
+                }
+            }
+        }
+
+        [Fact]
+        public void WrittenOuterAngleWidensTheSpotMap()
+        {
+            // 光の縁 (OuterAngle) を Angle × 2.4 より広く書いたときだけ、影マップの画角を縁まで広げます。
+            VehicleLightPlan plan = Plan("Lamp \"前照灯\"{ Type = Headlight; Position = 1, 3, -0.5; Mirror = yes; }\nHighBeam{ Angle = 8; OuterAngle = 30; }",
+                out _, null, IdentityWith(Kq1000));
+            var state = new VehicleLightState(plan);
+            var builder = new VehicleLightOutputBuilder(plan);
+            state.Update(new VehicleStateInput { BveShadowHigh = true }, null);
+            builder.Update(state, ShadowSettings.Default);
+            VehicleOrigin origin = VehicleOrigin.Resolve(plan, Kq1000, ShadowSettings.Default);
+            HeadlightFrame frame = HeadlightFrame.From(builder.Output, VehicleSpace.Create(true, Blocks[0], 1f, in origin));
+            Assert.Equal(30f, frame.SpotOuterAngle);
+            Assert.Equal(60.0, frame.SpotTexelAngle);
+            Assert.Equal((float)Math.Cos(30 * Math.PI / 180), frame.OuterCos);
+
+            // 狭く書いたときは、今と同じ Angle × 2.4 です。
+            VehicleLightPlan narrow = Plan("Lamp \"前照灯\"{ Type = Headlight; Position = 1, 3, -0.5; Mirror = yes; }\nHighBeam{ Angle = 8; OuterAngle = 12; }",
+                out _, null, IdentityWith(Kq1000));
+            var narrowState = new VehicleLightState(narrow);
+            var narrowBuilder = new VehicleLightOutputBuilder(narrow);
+            narrowState.Update(new VehicleStateInput { BveShadowHigh = true }, null);
+            narrowBuilder.Update(narrowState, ShadowSettings.Default);
+            HeadlightFrame narrowFrame = HeadlightFrame.From(narrowBuilder.Output, VehicleSpace.Create(true, Blocks[0], 1f, in origin));
+            Assert.Equal(8f * 2.4f, narrowFrame.SpotOuterAngle);
+            Assert.Equal(2.0 * 8f * 2.4, narrowFrame.SpotTexelAngle);
+        }
+
         [Fact]
         public void IniOriginKeepsTodaysPlaceEvenWithAProfile()
         {

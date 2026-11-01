@@ -1947,6 +1947,8 @@ namespace BveShadow
             BveHacker.ScenarioClosed -= OnScenarioClosed;
             BveHacker.ScenarioCreated -= OnScenarioCreated;
             BveHacker.ScenarioCreated -= OnVehicleScenarioCreated;
+            // 車両の ATS キーとレバーサーの通知の購読を外します。
+            StopVehicleInputs();
             if (UsesFastDrawHooks) FastDrawHooks.Uninstall();
             MainPassHooks.Uninstall();
             LightHooks.Uninstall();

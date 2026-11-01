@@ -19,6 +19,8 @@
     <None Include="..\..\src\BveShadow\Core\ShadowSettings.cs" Link="ShadowSettings.cs" CopyToOutputDirectory="PreserveNewest" />
     <!-- 画面全体の絵作りのコントラストが、Core の ToneCurve と同じ式かを確かめるためです。 -->
     <None Include="..\..\src\BveShadow\Shaders\ColorGrade.hlsl" Link="ColorGrade.hlsl" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 局所光のシェーダーの定数の番号と、にじみの向きの項が Core の GlowCone と同じ式かを確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\Shaders\LocalLight.hlsl" Link="LocalLight.hlsl" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 試験で読むファイルです。Routes は RouteProfileCheck が出す駅の表、X は材質の並びだけを書いた自作の .x です。 -->

@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 
 using BveTypes.ClassWrappers;
 using FastMember;
@@ -23,8 +24,10 @@ namespace BveShadow
     /// - 拡張機能を読み込んだとき: Vehicle.Load の前処理と、運転台の部品の描画への割り込み (PanelElementHooks) を入れます。
     /// - 車両の読み込み中 (Vehicle.Load の前処理): 実際に読む車両ファイル・パネル・入口の ATS のパスと、読み込みの画面を控えます。
     /// - シナリオを開いたとき (ScenarioCreated): 車両を識別し、指定のファイルを探して読み、計画と状態を作ります。パネルを読んで部品と突き合わせ、隠す集合を作ります。
-    /// - 毎フレームの描き始め (BVE 自身の景色の描画だけ): 前照灯の状態を決め、Renderer.HighBeam と VehicleHeadlightOff を書き、隠す集合を差し替えます。確保しません。
-    /// - シナリオを閉じたとき・Fail: 隠す集合を外し、セッションを捨てます。
+    ///   キーで数える指定のある車両だけ BVE のキーの通知を、Reverser の条件のある車両だけレバーサーの通知を購読します。
+    /// - 毎フレームの描き始め (BVE 自身の景色の描画だけ): 前照灯の状態を決め、Renderer.HighBeam と VehicleHeadlightOff、描く灯の値 (Renderer.Vehicle) と
+    ///   車両の原点 (Renderer.TrainOrigin) を書き、隠す集合を差し替えます。確保しません。
+    /// - シナリオを閉じたとき・Fail: 隠す集合と通知の購読を外し、セッションを捨てます。
     /// 指定もプリセットも当たらない車両では、今までと同じです (ini の前照灯 2 灯、BveShadow の切り替え、パネルに触らない)。
     /// </summary>
     internal sealed partial class ShadowExtension
@@ -35,16 +38,37 @@ namespace BveShadow
             public VehicleIdentity Identity;
             public VehicleLightPlan Plan;
 
-            /// <summary>車両の原点です (描く側が使うのは手順 10 から。今はログに出すだけです)。</summary>
+            /// <summary>車両の原点 (前の端の面と車体の中心線、自車の影の箱の寸法) です。指定かプリセットが当たれば、灯と自車の影の箱をここから置きます。</summary>
             public VehicleOrigin Origin;
 
             public VehicleLightState State;
 
+            /// <summary>描く値 (前照灯の 2 灯とにじみ) を毎フレーム詰める部品です。</summary>
+            public VehicleLightOutputBuilder Output;
+
             /// <summary>
-            /// ATS キーの押し始めです。BVE のキーの通知を購読して数えるのは手順 11 (AtsKeyWatcher) からで、それまでは押し始めが来ないので、
-            /// キーで数える前照灯の状態とスイッチは Initial のままです (車両の仕様 7.5 の「購読できない」と同じ)。
+            /// ATS キーの押し始めです。キーで数える指定 (VehicleLightState.NeedsKeys) のある車両だけ、BVE のキーの通知を購読して数えます (KeyWatcher)。
+            /// 購読できなければ押し始めが来ないので、キーで数える前照灯の状態とスイッチは Initial のままです (車両の仕様 7.5)。
             /// </summary>
             public readonly KeyEdgeTracker Keys = new KeyEdgeTracker();
+
+            /// <summary>BVE のキーの通知の購読です。キーで数える指定が無いか、購読できなければ null です。シナリオを閉じたら外します。</summary>
+            public AtsKeyWatcher KeyWatcher;
+
+            /// <summary>レバーサーの位置の通知の購読です。Reverser の条件が無いか、購読できなければ null です (Reverser の条件は偽)。</summary>
+            public ReverserWatcher Reverser;
+
+            /// <summary>BVE のキーの割り当て (ATS キーごとの仮想キーコード) です。ログの「ATS L (0 キー)」に使います。読めなければ null です。</summary>
+            public int[] AtsKeyCodes;
+
+            /// <summary>キーとレバーサーの通知の購読を外します。何度呼んでも構いません。</summary>
+            public void StopInputs()
+            {
+                KeyWatcher?.Dispose();
+                KeyWatcher = null;
+                Reverser?.Dispose();
+                Reverser = null;
+            }
 
             /// <summary>ATS プラグインです。読み込まれていなければ null です (前照灯の状態をパネルの値で決める指定は「分からない」になります)。</summary>
             public AtsPlugin Ats;
@@ -77,11 +101,59 @@ namespace BveShadow
         }
 
         /// <summary>
-        /// 急行灯・標識灯・尾灯の光を BveShadow が描くかどうかです。描くのは手順 10 (描画) からなので、それまでは偽です。
-        /// 偽の間は、その光の絵 (HidePanel の Replaces = Marker・Tail) は隠さず (代わりの光が無いのに絵だけ消さないため)、
-        /// TS HUD の「急行灯・尾灯の光」も出しません。
+        /// BVE のレバーサーの位置を、変わったときの通知 (HandleSet.ReverserChanged) で控えます (車両の仕様 9.3 の KeyWhen と、5.7 の Reverser の条件)。
+        /// 毎フレームラッパーから位置を取り出すと確保しうるので、通知で値を持っておき、毎フレームは int を読むだけにします。
+        /// Reverser の条件がある車両だけ、シナリオを開いたときに作り、シナリオを閉じたら外します。
+        /// 見るのは ATS プラグインに渡る運転士のハンドル (AtsPlugin.Handles) です。設計 9.3 は ATS の指示を当てたハンドル (AtsHandles) としていますが、
+        /// ReverserChanged は「レバーサーが扱われたとき」の通知で、運転士のハンドルで確かに来るためです。プラグインが読み込まれていなくても、
+        /// 運転士がレバーサーを動かせば変わります。
         /// </summary>
-        private static readonly bool VehicleGlowsDrawn = false;
+        private sealed class ReverserWatcher : IDisposable
+        {
+            private HandleSet handles;
+            private readonly EventHandler<ValueEventArgs<int>> handler;
+            private volatile int position;
+
+            public ReverserWatcher(HandleSet handles)
+            {
+                this.handles = handles ?? throw new ArgumentNullException(nameof(handles));
+                handler = OnChanged;
+                position = (int)ToSet((int)handles.ReverserPosition);
+                handles.ReverserChanged += handler;
+            }
+
+            /// <summary>今のレバーサーの位置です。</summary>
+            public ReverserSet Position => (ReverserSet)position;
+
+            private void OnChanged(object sender, ValueEventArgs<int> e)
+            {
+                try
+                {
+                    // 通知の値 (B = −1、N = 0、F = 1) を使います。通知の値が無いときだけ、ハンドルの今の位置を読みます。
+                    HandleSet source = handles;
+                    if (e != null) position = (int)ToSet(e.Value);
+                    else if (source != null) position = (int)ToSet((int)source.ReverserPosition);
+                }
+                catch (Exception)
+                {
+                    // 読めなければ「分からない」にして、Reverser の条件を偽にします。
+                    position = (int)ReverserSet.None;
+                }
+            }
+
+            /// <summary>BVE のレバーサーの値 (ReverserPosition の B = −1、N = 0、F = 1) を、条件の位置にします。</summary>
+            private static ReverserSet ToSet(int value)
+                => value == (int)ReverserPosition.F ? ReverserSet.Forward : value == (int)ReverserPosition.B ? ReverserSet.Backward : ReverserSet.Neutral;
+
+            public void Dispose()
+            {
+                HandleSet source = handles;
+                handles = null;
+                if (source is null) return;
+                try { source.ReverserChanged -= handler; }
+                catch (Exception) { }
+            }
+        }
 
         private VehicleSession CurrentVehicle;
 
@@ -254,9 +326,13 @@ namespace BveShadow
                 Plan = plan,
                 Origin = VehicleOrigin.Resolve(plan, identity.Dimensions, Settings),
                 State = new VehicleLightState(plan),
-                HeadlightSource = DescribeHeadlightSource(plan.HeadlightState),
+                Output = new VehicleLightOutputBuilder(plan),
+                // 物理キーの名前は、ATS キーを書いた車両のログにだけ使います。
+                AtsKeyCodes = MentionsAtsKeys(plan) ? ReadAtsKeyCodes() : null,
             };
+            session.HeadlightSource = DescribeHeadlightSource(plan.HeadlightState, session.AtsKeyCodes);
             session.Ats = ReadAtsPlugin(scenario, notes);
+            StartVehicleInputs(scenario, session, notes);
             if (plan.HidePanels.Length > 0) BuildPanelHides(scenario, session, diag);
 
             foreach (string note in notes) Log.Write("車両の指定: " + note);
@@ -363,6 +439,78 @@ namespace BveShadow
                 notes.Add("ATS プラグインを読めませんでした (" + ex.Message + ")。パネルの値で決める指定は使えません。");
                 return null;
             }
+        }
+
+        // ---- キーとレバーサー (車両の仕様 9.3) ------------------------------------------------
+
+        /// <summary>
+        /// キーで数える指定 (キーだけの HeadlightState か、AtsKey のスイッチ) のある車両だけ、BVE のキーの通知を購読します。
+        /// Reverser の条件のある車両だけ、レバーサーの位置の通知を購読します。どちらも購読できなければ、その値は初めのまま (キー) か
+        /// 「分からない」(レバーサー。条件は偽) で、車両の灯火のほかの処理はそのまま動きます (7.5)。シナリオを閉じたら外します (StopInputs)。
+        /// </summary>
+        private void StartVehicleInputs(Scenario scenario, VehicleSession session, List<string> notes)
+        {
+            VehicleLightState state = session.State;
+            if (state.NeedsKeys)
+            {
+                session.KeyWatcher = AtsKeyWatcher.Start(ReadInputManager(), session.Keys, out string error);
+                if (session.KeyWatcher is null)
+                    notes.Add($"BVE のキーの通知を受けられません ({error})。キーで数える前照灯の状態とスイッチは、初めの値 (Initial) のままです。");
+            }
+
+            if (state.UsesReverser)
+            {
+                try
+                {
+                    session.Reverser = new ReverserWatcher(scenario.Vehicle.Instruments.AtsPlugin.Handles);
+                }
+                catch (Exception ex)
+                {
+                    session.Reverser = null;
+                    notes.Add("レバーサーの位置の通知を受けられません (" + ex.Message + ")。Reverser の条件はいつも偽です。");
+                }
+            }
+        }
+
+        /// <summary>
+        /// BVE のキーの受け口 (BveTypes の InputManager) です。IBveHacker.InputManager、取れなければ MainForm.InputManager を使います。
+        /// どちらの型も BVE 同梱の Mackoy.IInputDevice.dll の型を持つので、名前で参照せず反射で読みます。取れなければ null です。
+        /// </summary>
+        private object ReadInputManager()
+        {
+            object manager = ReadProperty(BveHacker, typeof(IBveHacker), "InputManager");
+            if (manager != null) return manager;
+            return ReadProperty(ReadProperty(BveHacker, typeof(IBveHacker), "MainForm"), null, "InputManager");
+        }
+
+        /// <summary>
+        /// BVE の設定 (IBveHacker.Preferences) から、ATS キーの割り当て (仮想キーコード) を読みます。ログの「ATS L (0 キー)」に使います。
+        /// Preferences の型は BVE 同梱の Mackoy.XmlInterfaces.dll にあるので、反射で読みます。読めなければ null です。
+        /// </summary>
+        private int[] ReadAtsKeyCodes() => AtsKeyWatcher.ReadAtsKeyCodes(ReadProperty(BveHacker, typeof(IBveHacker), "Preferences"));
+
+        /// <summary>target の公開のプロパティ name を読みます。declaringType を渡せば、その型 (インターフェース) のプロパティとして読みます。読めなければ null です。</summary>
+        private static object ReadProperty(object target, Type declaringType, string name)
+        {
+            if (target is null) return null;
+            try
+            {
+                PropertyInfo property = (declaringType ?? target.GetType()).GetProperty(name, BindingFlags.Instance | BindingFlags.Public);
+                return property != null && property.GetIndexParameters().Length == 0 ? property.GetValue(target, null) : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>計画に ATS キー (HeadlightState の PowerKey・BeamKey、DefineSwitch の AtsKey) を書いたものがあるかどうかです。</summary>
+        private static bool MentionsAtsKeys(VehicleLightPlan plan)
+        {
+            if (plan.HeadlightState != null && plan.HeadlightState.HasKeys) return true;
+            foreach (SwitchPlan sw in plan.Switches ?? new SwitchPlan[0])
+                if (sw.AtsKey >= 0) return true;
+            return false;
         }
 
         /// <summary>
@@ -496,8 +644,11 @@ namespace BveShadow
             return sets;
         }
 
-        /// <summary>前照灯の状態の出どころの短い名前です (Subject = ats45 なら ats45、条件なら番号を並べ、キーだけなら ATS キーの名前)。出どころが無ければ null です。</summary>
-        private static string DescribeHeadlightSource(HeadlightStatePlan state)
+        /// <summary>
+        /// 前照灯の状態の出どころの短い名前です (Subject = ats45 なら ats45、条件なら番号を並べ、キーだけなら「ATS L (0 キー)」のような ATS キーの名前)。
+        /// codes は BVE のキーの割り当て (読めなければ null で、物理キーの名前を添えません)。出どころが無ければ null です。
+        /// </summary>
+        private static string DescribeHeadlightSource(HeadlightStatePlan state, int[] codes)
         {
             if (state is null) return null;
             if (state.Subject >= 0) return "ats" + state.Subject.ToString(CultureInfo.InvariantCulture);
@@ -508,13 +659,25 @@ namespace BveShadow
             var parts = new List<string>();
             foreach (int index in indices) parts.Add("ats" + index.ToString(CultureInfo.InvariantCulture));
             if (parts.Count > 0) return string.Join("・", parts);
-            if (state.PowerKey >= 0) parts.Add("ATS " + AtsKeyName(state.PowerKey));
-            if (state.BeamKey >= 0 && state.BeamKey != state.PowerKey) parts.Add("ATS " + AtsKeyName(state.BeamKey));
+            if (state.PowerKey >= 0) parts.Add(AtsKeyWatcher.Describe(state.PowerKey, codes));
+            if (state.BeamKey >= 0 && state.BeamKey != state.PowerKey) parts.Add(AtsKeyWatcher.Describe(state.BeamKey, codes));
             return parts.Count > 0 ? string.Join("・", parts) : "車両の条件";
         }
 
-        private static string AtsKeyName(int key)
-            => key >= 0 && key < VehicleProfileCompiler.AtsKeyNames.Length ? VehicleProfileCompiler.AtsKeyNames[key] : key.ToString(CultureInfo.InvariantCulture);
+        /// <summary>キーで数える物 (前照灯の PowerKey・BeamKey と、スイッチの AtsKey) を「点灯と消灯 ATS L (0 キー)」のように並べます (ログに使います)。</summary>
+        private static string DescribeWatchedKeys(VehicleSession session)
+        {
+            var parts = new List<string>();
+            HeadlightStatePlan state = session.Plan.HeadlightState;
+            if (state != null && session.State.HasVehicleSource && !session.State.UsesPanelConditions)
+            {
+                if (state.PowerKey >= 0) parts.Add("点灯と消灯 " + AtsKeyWatcher.Describe(state.PowerKey, session.AtsKeyCodes));
+                if (state.BeamKey >= 0 && state.BeamKey != state.PowerKey) parts.Add("ハイとロー " + AtsKeyWatcher.Describe(state.BeamKey, session.AtsKeyCodes));
+            }
+            foreach (SwitchPlan sw in session.Plan.Switches ?? new SwitchPlan[0])
+                if (sw.Source == SwitchSource.Key && sw.AtsKey >= 0) parts.Add($"スイッチ「{sw.Name}」 " + AtsKeyWatcher.Describe(sw.AtsKey, session.AtsKeyCodes));
+            return parts.Count > 0 ? string.Join("、", parts) : "なし";
+        }
 
         // ---- ログ -------------------------------------------------------------------------
 
@@ -565,12 +728,29 @@ namespace BveShadow
             else if (Settings.HeadlightControlByBveShadow)
                 Log.Write($"車両の指定: 前照灯の状態は車両 ({session.HeadlightSource}) から分かりますが、HeadlightControl = bveshadow なので BveShadow の切り替えで決めます。");
             else
-                Log.Write($"車両の指定: 前照灯の状態は車両 ({session.HeadlightSource}) に従います。HeadlightKey ({Settings.HeadlightKey}) はこの車両では使いません。"
-                    + (state.UsesPanelConditions ? string.Empty : " (キーの通知を受けるのはまだなので、いまは初めの値のままです)"));
+                Log.Write($"車両の指定: 前照灯の状態は車両 ({session.HeadlightSource}) に従います。HeadlightKey ({Settings.HeadlightKey}) はこの車両では使いません。");
+            if (state.NeedsKeys && session.KeyWatcher != null)
+                Log.Write($"車両の指定: BVE のキーの通知で、ATS キーの押し始めを数えます ({DescribeWatchedKeys(session)})。"
+                    + "キーの割り当てと入力機器のボタンにもそのまま従います。シナリオを開いたときと駅ジャンプのあとは、初めの値 (Initial) から数えます。");
+            if (state.UsesReverser)
+                Log.Write(session.Reverser != null
+                    ? $"車両の指定: Reverser の条件のために、レバーサーの位置の通知を受けます (今は {ReverserName(session.Reverser.Position)})。"
+                    : "車両の指定: Reverser の条件がありますが、レバーサーの位置が分からないので、その条件はいつも偽です。");
             if (state.PanelIndices.Length > 0 && session.Ats != null) WarnPanelIndices(session);
 
-            Log.Write($"車両の指定: 前照灯 {plan.HeadlightCount} 灯{(plan.ImplicitHeadlight ? " (ini から作った暗黙の前照灯)" : string.Empty)}、"
-                + $"急行灯・標識灯・尾灯 {plan.GlowCount} 灯 (この版では、前照灯は ini の位置に描き、急行灯・標識灯・尾灯の光はまだ描きません)。");
+            if (!plan.HasAnyProfile)
+                Log.Write("車両の指定: 前照灯は今までどおり ini の 2 灯 (HeadlightHeight・HeadlightSpacing・OwnTrainNose) に描きます。");
+            else
+            {
+                VehicleLightOutputBuilder output = session.Output;
+                int rear = plan.GlowCount - output.DrawableGlowCount;
+                Log.Write($"車両の指定: 前照灯 {plan.HeadlightCount} 灯{(plan.ImplicitHeadlight ? " (ini から作った暗黙の前照灯)" : string.Empty)} を、2 灯にまとめたビームで描きます。"
+                    + $"急行灯・標識灯・尾灯 {plan.GlowCount} 灯は、灯の近くだけを照らすにじみで、見えるものを 1 フレームに 4 灯まで描きます"
+                    + (rear > 0
+                        ? $" (後ろの端の {rear} 灯は、編成が {VehicleLightOutputBuilder.MaxRearTrainLength.ToString("0", CultureInfo.InvariantCulture)} m より長いか、長さが分からないので描きません。"
+                            + "その灯の光の絵も隠しません)"
+                        : string.Empty) + "。");
+            }
 
             HidePanelTable table = session.Hides;
             foreach (HidePanelResult result in table.Results)
@@ -667,6 +847,9 @@ namespace BveShadow
 
         private static string Fmt(double value) => value.ToString("0.00", CultureInfo.InvariantCulture);
 
+        private static string ReverserName(ReverserSet position)
+            => position == ReverserSet.Forward ? "前 (F)" : position == ReverserSet.Backward ? "後 (B)" : position == ReverserSet.Neutral ? "中立 (N)" : "分かりません";
+
         // ---- 毎フレーム -----------------------------------------------------------------------
 
         /// <summary>
@@ -675,6 +858,8 @@ namespace BveShadow
         /// <list type="bullet">
         /// <item>前照灯の状態 (スイッチ → HeadlightState → 灯ごとの点灯) を決め、Renderer.HighBeam と Renderer.VehicleHeadlightOff を書きます。
         /// 状態の出どころが無い車両・分からない車両では、BveShadow の切り替えのビームです。</item>
+        /// <item>指定かプリセットが当たった車両では、描く灯の値 (前照灯の 2 灯とビーム・色、急行灯・標識灯・尾灯のにじみ) を Renderer.Vehicle に、
+        /// 車両の原点を Renderer.TrainOrigin に書きます。当たらない車両では書かず、局所光は今までどおり ini の 2 灯です。</item>
         /// <item>隠す集合は、BveShadow が効いていて VehiclePanelHide が off でなく、BveShadow がその灯を描く設定の間だけ差し替えます
         /// (その瞬間に光っているかでは決めません。決めたこと D3)。</item>
         /// </list>
@@ -688,6 +873,8 @@ namespace BveShadow
                 PanelElementHooks.SetHidden(null);
                 Renderer.HighBeam = BveShadowHighBeam;
                 Renderer.VehicleHeadlightOff = false;
+                Renderer.Vehicle = VehicleLightOutput.None;
+                Renderer.TrainOrigin = null;
                 return;
             }
 
@@ -696,12 +883,13 @@ namespace BveShadow
                 var input = new VehicleStateInput
                 {
                     Panel = session.Ats?.PanelArray,
-                    // レバーサーの通知を購読するのは手順 11 からです。それまでは「分からない」で、Reverser の条件は偽です。
-                    Reverser = ReverserSet.None,
+                    // レバーサーは通知で控えた値です (Reverser の条件が無いか、通知を受けられなければ「分からない」で、Reverser の条件は偽です)。
+                    Reverser = session.Reverser?.Position ?? ReverserSet.None,
                     BveShadowHigh = BveShadowHighBeam,
                     BveShadowControl = Settings.HeadlightControlByBveShadow,
                     HeadlightsEnabled = Settings.LocalLights && Settings.Headlight != "off" && Settings.HeadlightIntensity > 0,
-                    LampsEnabled = VehicleGlowsDrawn && Settings.LocalLights && Settings.VehicleLamps,
+                    // 急行灯・標識灯・尾灯は局所光の点光源として描くので、光源の数 (LocalLightCount) が 0 か明るさが 0 なら描きません。
+                    LampsEnabled = Settings.LocalLights && Settings.VehicleLamps && Settings.LocalLightCount > 0 && Settings.LocalLightIntensity > 0,
                     Lamps = Settings.VehicleLamps ? LampChoice : VehicleLampChoice.Off,
                 };
                 VehicleLightState state = session.State;
@@ -711,6 +899,20 @@ namespace BveShadow
                 // 消灯の間は、点け直したときのためにビームを前のままにします。
                 if (mode != HeadlightMode.Off) Renderer.HighBeam = mode == HeadlightMode.High;
                 Renderer.VehicleHeadlightOff = mode == HeadlightMode.Off;
+
+                // 描く値 (前照灯の 2 灯とビーム・色、にじみ) です。指定もプリセットも当たらない車両では、今までどおり ini の 2 灯で描きます
+                // (Renderer.Vehicle を使わず、原点も ini のまま)。
+                if (session.Plan.HasAnyProfile)
+                {
+                    session.Output.Update(state, Settings);
+                    Renderer.Vehicle = session.Output.Output;
+                    Renderer.TrainOrigin = session.Origin;
+                }
+                else
+                {
+                    Renderer.Vehicle = VehicleLightOutput.None;
+                    Renderer.TrainOrigin = null;
+                }
 
                 // BveShadow を切っている間 (Ctrl+S・Bypass・BveEx の入り切り・失敗) と VehiclePanelHide = off では、次のフレームで元の絵に戻します。
                 int mask = 0;
@@ -893,14 +1095,30 @@ namespace BveShadow
             }
         }
 
-        /// <summary>隠す集合を外してセッションを捨て、前照灯を BveShadow の切り替えに戻します。</summary>
+        /// <summary>隠す集合とキー・レバーサーの通知の購読を外してセッションを捨て、前照灯を BveShadow の切り替えと ini の 2 灯に戻します。</summary>
         private void DropVehicleSession()
         {
             PanelElementHooks.SetHidden(null);
             PanelElementHooks.SetPanel(null, null);
+            VehicleSession session = CurrentVehicle;
             CurrentVehicle = null;
+            session?.StopInputs();
             Renderer.HighBeam = BveShadowHighBeam;
             Renderer.VehicleHeadlightOff = false;
+            Renderer.Vehicle = VehicleLightOutput.None;
+            Renderer.TrainOrigin = null;
+        }
+
+        /// <summary>拡張機能を閉じるときに、キーとレバーサーの通知の購読を外します。</summary>
+        private void StopVehicleInputs()
+        {
+            try
+            {
+                CurrentVehicle?.StopInputs();
+            }
+            catch (Exception)
+            {
+            }
         }
 
         /// <summary>シナリオを閉じたときに、車両の灯火の状態を捨てます。次のシナリオへ持ち越しません。</summary>

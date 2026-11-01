@@ -103,6 +103,50 @@ namespace BveShadow.Core.Vehicles
 
         /// <summary>車両の灯火を使わない値です。描く側は今までの式のままにします。</summary>
         public static VehicleLightOutput None => new VehicleLightOutput { Glows = NoGlows };
+
+        /// <summary>
+        /// 今までの式 (ini の 2 灯) で詰めた前照灯の値です。車両の指定を使わないフレーム (<see cref="Active"/> が偽) に、描く側が
+        /// 車両の灯火と同じ道筋で描くために使います。位置は車両の座標 (原点は VehicleOrigin.FromSettings) で、
+        /// 1 灯目が (−HeadlightSpacing/2, HeadlightHeight, +0.3)、2 灯目が (+HeadlightSpacing/2, …)、間隔が 0.05 以下なら真ん中に 1 灯です。
+        /// ビームの値と色は、今の LocalLights.cs が直接書いていた式 (float の計算も同じ) で求めるので、VehicleSpace で直すと今と同じ値になります。
+        /// にじみはありません。確保しません。
+        /// </summary>
+        public static VehicleLightOutput FromSettings(ShadowSettings settings, bool highBeam)
+        {
+            settings = settings ?? ShadowSettings.Default;
+            bool twoLamps = settings.HeadlightSpacing > 0.05f;
+            float half = settings.HeadlightSpacing * 0.5f;
+            float height = settings.HeadlightHeight;
+            var center = new Vector3(0, height, 0.3f);
+
+            // ハイビームはほぼ水平に遠くまで、狭く照らします。ロービーム (減光) は下へ向けて、
+            // 前方 35 m ほどでレールに当たるようにし、手前を広めに照らします。
+            float angle = highBeam ? settings.HeadlightAngle : settings.HeadlightAngle * 1.4f;
+            return new VehicleLightOutput
+            {
+                Active = false,
+                Headlight = highBeam ? HeadlightMode.High : HeadlightMode.Low,
+                HeadlightLamps = twoLamps ? 2 : 1,
+                HeadCount = twoLamps ? 2 : 1,
+                HeadFirst = twoLamps ? new Vector3(-half, height, 0.3f) : center,
+                HeadSecond = new Vector3(half, height, 0.3f),
+                HeadSecondWeight = twoLamps ? 0.5f : 0f,
+                HeadCenter = center,
+                HeadShadow = true,
+                ShadowCenter = center,
+                BeamAngle = angle,
+                BeamOuterAngle = Math.Min(85, angle * 2.4),
+                BeamInnerCos = (float)Math.Cos(angle * Math.PI / 180),
+                BeamOuterCos = (float)Math.Cos(Math.Min(85, angle * 2.4) * Math.PI / 180),
+                BeamRange = highBeam ? settings.HeadlightRange : settings.HeadlightRange * 0.45f,
+                BeamHalfDistance = highBeam ? 26f : 16f,
+                BeamIntensity = highBeam ? 1f : 0.8f,
+                BeamDrop = highBeam ? 0.006f : Math.Max(0.02f, (settings.HeadlightHeight - 0.5f) / 35f),
+                // 前照灯の色です (HeadlightColor: ハロゲン・HID・LED、または色温度。auto はハロゲン)。
+                HeadColor = ColorTemperature.LampColor(settings.HeadlightKelvin),
+                Glows = NoGlows,
+            };
+        }
     }
 
     /// <summary>
@@ -150,13 +194,16 @@ namespace BveShadow.Core.Vehicles
             high = Values(plan.HighBeam);
             low = Values(plan.LowBeam);
 
-            CarPlan car = plan.Car;
-            DrawsRearLamps = car != null && car.LengthFromVehicle && car.Length > 0 && car.Length <= MaxRearTrainLength;
+            DrawsRearLamps = RearLampsDrawable(plan.Car);
 
             int glowCount = 0;
             foreach (LampPlan lamp in lamps)
             {
-                if (lamp != null && lamp.Type != LampType.Headlight) glowCount++;
+                if (lamp != null && lamp.Type != LampType.Headlight)
+                {
+                    glowCount++;
+                    if (lamp.End != LampEnd.Rear || DrawsRearLamps) DrawableGlowCount++;
+                }
                 if (lamp != null && lamp.Type == LampType.Headlight && lamp.ColorWritten) HasWrittenHeadlightColor = true;
             }
             templates = new VehicleGlow[glowCount];
@@ -197,6 +244,19 @@ namespace BveShadow.Core.Vehicles
 
         /// <summary>後ろの端の灯 (End = Rear) を描くかどうかです。編成の長さが分かり、<see cref="MaxRearTrainLength"/> 以下のときだけ真です。</summary>
         public bool DrawsRearLamps { get; }
+
+        /// <summary>
+        /// 描くことのあるにじみの数です (前の端の灯と、<see cref="DrawsRearLamps"/> なら後ろの端の灯)。0 なら、この車両では急行灯・尾灯の光を描きません
+        /// (TS HUD の「急行灯・尾灯の光」を出さないのに使います)。
+        /// </summary>
+        public int DrawableGlowCount { get; }
+
+        /// <summary>
+        /// 後ろの端の灯を描く編成かどうかです。編成の長さが車両から分かり (Car.LengthFromVehicle)、<see cref="MaxRearTrainLength"/> 以下のときだけ真です
+        /// (直線の近似が外れにくいため。車両の仕様 6.4、決めたこと D7)。VehicleLightState も、隠してよい絵の組 (Replaces) を決めるのに使います。
+        /// </summary>
+        public static bool RearLampsDrawable(CarPlan car)
+            => car != null && car.LengthFromVehicle && car.Length > 0 && car.Length <= MaxRearTrainLength;
 
         /// <summary>最後の Update の値です。</summary>
         public VehicleLightOutput Output => output;

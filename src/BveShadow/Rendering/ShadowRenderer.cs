@@ -1503,43 +1503,35 @@ namespace BveShadow.Rendering
             // 見当違いの場所に影を出すより、その間は描かないほうが目立ちません。
             if (!scene.HasStableSpace) return;
 
-            // 線路に沿った軸で組みます。カメラ空間の軸をそのまま使うと、車窓を見ようと
+            // 線路に沿った軸 (車両の灯火と同じ VehicleSpace) で組みます。カメラ空間の軸をそのまま使うと、車窓を見ようと
             // 視点を振ったときに箱まで一緒に回り、自車の影が線路から外れてしまいます。
-            // 行ベクトル規約なので、安定空間の軸はカメラ空間で見ると行列の列になります。
-            NMatrix m = scene.BlockFromCamera;
-            NVector3 right = NVector3.Normalize(new NVector3(m.M11, m.M21, m.M31));
-            NVector3 up = NVector3.Normalize(new NVector3(m.M12, m.M22, m.M32));
-            NVector3 forward = NVector3.Normalize(new NVector3(m.M13, m.M23, m.M33));
-
-            // 安定空間の Z がどちらを向いていても、進行方向へ伸ばします。
-            NVector3 cameraForward = new NVector3(0, 0, scene.Projection.Forward);
-            if (NVector3.Dot(forward, cameraForward) < 0) forward = -forward;
-
-            float rail = -m.Translation.Y;
-            float x1 = Settings.OwnTrainWidth * 0.5f;
+            // 前の端と車体の中心線は車両の原点 (車両の指定が無ければ ini の OwnTrainNose とカメラの中心)、幅と高さは Car (無ければ ini)、長さは ini の OwnTrainLength です。
+            Core.Vehicles.VehicleOrigin origin = CurrentTrainOrigin;
+            var space = Core.Vehicles.VehicleSpace.Create(true, scene.BlockFromCamera, scene.Projection.Forward, in origin);
+            float x1 = origin.BoxWidth * 0.5f;
             float x0 = -x1;
-            float y0 = rail + 0.45f;
-            float y1 = rail + Settings.OwnTrainHeight;
-            float z1 = Settings.OwnTrainNose;
-            float z0 = z1 - Settings.OwnTrainLength;
+            float y0 = 0.45f;
+            float y1 = origin.BoxHeight;
+            float z1 = 0f;
+            float z0 = -origin.BoxLength;
 
-            TrainCorners[0] = Corner(right, up, forward, x0, y0, z0);
-            TrainCorners[1] = Corner(right, up, forward, x1, y0, z0);
-            TrainCorners[2] = Corner(right, up, forward, x1, y1, z0);
-            TrainCorners[3] = Corner(right, up, forward, x0, y1, z0);
-            TrainCorners[4] = Corner(right, up, forward, x0, y0, z1);
-            TrainCorners[5] = Corner(right, up, forward, x1, y0, z1);
-            TrainCorners[6] = Corner(right, up, forward, x1, y1, z1);
-            TrainCorners[7] = Corner(right, up, forward, x0, y1, z1);
+            TrainCorners[0] = Corner(in space, x0, y0, z0);
+            TrainCorners[1] = Corner(in space, x1, y0, z0);
+            TrainCorners[2] = Corner(in space, x1, y1, z0);
+            TrainCorners[3] = Corner(in space, x0, y1, z0);
+            TrainCorners[4] = Corner(in space, x0, y0, z1);
+            TrainCorners[5] = Corner(in space, x1, y0, z1);
+            TrainCorners[6] = Corner(in space, x1, y1, z1);
+            TrainCorners[7] = Corner(in space, x0, y1, z1);
             for (int i = 0; i < TrainFaces.Length; i++) TrainVertices[i] = TrainCorners[TrainFaces[i]];
 
             HasOwnTrain = true;
         }
 
-        /// <summary>線路に沿った軸で測った位置を、カメラ空間の点に直します。</summary>
-        private static Vector3 Corner(NVector3 right, NVector3 up, NVector3 forward, float x, float y, float z)
+        /// <summary>線路に沿った軸で測った位置 (x は中心線から、y はレール面から、z は前の端の面から) を、カメラ空間の点に直します。</summary>
+        private static Vector3 Corner(in Core.Vehicles.VehicleSpace space, float x, float y, float z)
         {
-            NVector3 p = right * x + up * y + forward * z;
+            NVector3 p = space.BoxCorner(x, y, z);
             return new Vector3(p.X, p.Y, p.Z);
         }
 

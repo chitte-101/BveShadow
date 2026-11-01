@@ -123,8 +123,8 @@ namespace BveShadow.Rendering
                 NMatrix m = scene.BlockFromCamera;
                 var blockUp = new NVector3(m.M12, m.M22, m.M32);
                 if (blockUp.LengthSquared() > 1e-8f) up = NVector3.Normalize(blockUp);
-                // 箱の上面は、レール (目から −Translation.Y) から OwnTrainHeight 上です (UpdateOwnTrainGeometry と同じ)。
-                if (HasOwnTrain) height = Math.Max(height, Settings.OwnTrainHeight - m.Translation.Y + ProbeBias + CabProbeSpread);
+                // 箱の上面は、レール (目から −Translation.Y) から箱の高さ (車両の指定の Car、無ければ OwnTrainHeight) 上です (UpdateOwnTrainGeometry と同じ)。
+                if (HasOwnTrain) height = Math.Max(height, CurrentTrainOrigin.BoxHeight - m.Translation.Y + ProbeBias + CabProbeSpread);
             }
             NVector3 at = up * height;
 
