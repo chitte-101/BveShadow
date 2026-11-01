@@ -15,6 +15,7 @@
 1. `BveShadow.dll`、`BveShadow.ini`、`BveShadow.rules.txt` を、BveEX の `Extensions` フォルダーの中に作った `BveShadow` フォルダーへコピーします。更新する場合は、既存のフォルダーを先にバックアップしてください。
    - 例: `BVE のフォルダー\Input Devices\BveEx\2.0\Extensions\BveShadow\BveShadow.dll`
    - BveEX は `Extensions` 以下のフォルダーも読み込みます。BVE Coach を使っている場合は、Coach の `SETUP_BVE.cmd` で選んだものと同じ `Extensions` フォルダーです。
+   - 配布版の `BveShadow.Vehicles\Presets` フォルダー (車両の灯火の同梱のプリセット) も、同じ `BveShadow` フォルダーへコピーします。要らなければ消してもかまいません ([車両の灯火の指定](#車両の灯火の指定))。
 2. BVE を起動し、シナリオを開きます。
 3. 同じフォルダーにできる `BveShadow.log` に、読み込みと最初のフレームの記録が残ります。次回起動時には直前のログを`BveShadow.previous.log`へ保存します。
 
@@ -31,9 +32,9 @@ TS HUD を入れていれば TS HUD の一時停止メニューの「BVE Visual 
 
 | ページ | 項目 |
 | --- | --- |
-| 最初のページ | 影と光・天候 (路線のまま／晴れ／曇り)・季節・影の画質 (低／中／高／最高)・前照灯 (ハイビーム／ロービーム／消す) |
+| 最初のページ | 影と光・天候 (路線のまま／晴れ／曇り)・季節・影の画質 (低／中／高／最高)・前照灯 (車両に合わせる／ハイビーム／ロービーム／消す) |
 | 細かい調整 > 影と光 | 物陰を暗くする・後ろの建物の影も出す・駅では影を薄くする・床下の疑似影・時刻で光と影を変える・光のにじみ・太陽のまぶしさ・トンネルの中 (自動／路線のまま／暗くする)・運転台の明暗 (路線のまま／時刻に合わせる／日陰に合わせる／時刻と日陰に合わせる)・路線の指定 (路線の指定を読んだシナリオだけ)・路線の色補正と路線の明るさ補正 (使わない／半分／使う)・数値で調整・設定ファイルの値に戻す |
-| 細かい調整 > 前照灯と灯り | 灯りと前照灯の光・前照灯の色・数値で調整 |
+| 細かい調整 > 前照灯と灯り | 灯りと前照灯の光・前照灯の色 (車両に合わせる／ハロゲン／HID／LED)・急行灯・尾灯の光 (車両に合わせる／点ける／消す。BveShadow が描く急行灯か尾灯のある車両だけ)・車両の灯火の指定 (使う／光の絵を隠さずに使う／使わない。車両の指定かプリセットが当たった車両だけ)・数値で調整 |
 | 数値で調整 | 影と光は影の濃さ・色温度など 27 項目、前照灯と灯りは前照灯の強さなど 5 項目。決まった刻みで変えます |
 
 一時停止中でもすぐ反映されます。ここで変えた値は保存しません。BVE を閉じるまで有効で、`BveShadow.ini` は書き換えません。
@@ -79,14 +80,21 @@ BVE Visual Tool が無いときなど、一時停止の画面が使えないと�
 | `LocalLightDistance` | `80` | カメラからこの距離 [m] までの自己発光物を光源として拾います |
 | `Headlight` | `auto` | 自列車の前照灯。`auto` は夜とトンネルで点ける、`on` はいつも点ける、`off` は点けません |
 | `HeadlightIntensity` | `1.2` | 前照灯の明るさ (0〜4) |
-| `HeadlightRange` | `160` | 前照灯の光が届く距離 [m] |
-| `HeadlightAngle` | `9` | 前照灯の光の広がり [度] (半角)。外側 2.4 倍までなだらかに暗くなります |
-| `HeadlightHeight` | `3.3` | 前照灯のレールからの高さ [m]。京急の車両のように車体の上部なら 3.3 ほど |
+| `HeadlightRange` | `160` | 前照灯の光が届く距離 [m]。車両の灯火の指定に `HighBeam`・`LowBeam` がある車両では、その値を使います |
+| `HeadlightAngle` | `9` | 前照灯の光の広がり [度] (半角)。外側 2.4 倍までなだらかに暗くなります。車両の灯火の指定に `HighBeam`・`LowBeam` がある車両では、その値を使います |
+| `HeadlightHeight` | `3.3` | 前照灯のレールからの高さ [m]。京急の車両のように車体の上部なら 3.3 ほど。車両の灯火の指定に前照灯の `Lamp` がある車両では、その位置を使います |
 | `HeadlightShadow` | `true` | 前照灯の光で物の影を落とすかどうか。前照灯から見た影マップを 1 枚描きます |
-| `HeadlightSpacing` | `2` | 左右の前照灯の間隔 [m]。0 なら中央に 1 灯 |
-| `HeadlightBeam` | `high` | 前照灯の向き。`high` はほぼ水平に遠くまで狭く (ハイビーム)、`low` は下へ向けて手前を広めに (ロービーム、減光) |
+| `HeadlightSpacing` | `2` | 左右の前照灯の間隔 [m]。0 なら中央に 1 灯。車両の灯火の指定に前照灯の `Lamp` がある車両では、その位置を使います |
+| `HeadlightBeam` | `high` | 前照灯の向きの初めの値。`high` はほぼ水平に遠くまで狭く (ハイビーム)、`low` は下へ向けて手前を広めに (ロービーム、減光)。ハイ・ローが車両の ATS から分かる車両では、車両に合わせます (`HeadlightControl`) |
 | `HeadlightColor` | `auto` | 前照灯の光の色。`halogen` (3400 K)・`hid` (4300 K)・`led` (5700 K) か、色温度 [K] の数。`auto` は車両の灯火の指定の色、無ければ `halogen` |
-| `HeadlightKey` | `Ctrl+H` | 運転中に前照灯のハイビームとロービームを切り替えるキー。`none` で無効 |
+| `HeadlightKey` | `Ctrl+H` | 運転中に前照灯のハイビームとロービームを切り替えるキー。`none` で無効。ハイ・ローが車両の ATS から分かる車両では効きません (車両のキーで切り替えます) |
+| `HeadlightControl` | `auto` | 前照灯のハイ・ローの決め方。`auto` は、車両の灯火の指定かプリセットで ATS プラグインのハイ・ローが分かる車両ではプラグインに合わせ、分からない車両では今までどおり `HeadlightKey` と一時停止の画面で決めます。`bveshadow` は、いつも `HeadlightKey` と一時停止の画面で決めます |
+| `VehicleProfile` | `on` | 車両の灯火の指定 ([docs/vehicle-syntax.md](docs/vehicle-syntax.md)) の使い方。`on` は車両の指定と同梱のプリセットを使い、`user` は `BveShadow.user.txt` の `Vehicle` ブロックだけを使い、`off` は探しません (今までと同じ 2 灯と BveShadow の切り替え) |
+| `VehiclePanelHide` | `auto` | 運転台の光の絵 (作者がパネルに描いた前照灯などの光) を隠すかどうか。`auto` は車両の指定とプリセットのとおり、`profile` は車両の指定 (プリセットを除く) のとおりだけ、`off` は隠しません。BveShadow がその光を描く設定の間は昼も隠し、影を切ると元の絵に戻ります |
+| `VehicleLamps` | `true` | 車両の灯火の指定にある急行灯・標識灯・尾灯の光を描くかどうか |
+| `VehicleOrigin` | `auto` | 車両の灯の位置の基準 (前の端の面と車体の中心線) の決め方。`auto` は車両の指定 (プリセットを除く) があれば車両の `[ViewPoint]` から、無ければ今までどおり。`viewpoint` はいつも `[ViewPoint]` から、`ini` はいつも今までどおり (前の端は目の `OwnTrainNose` 前、左右はカメラの中心) |
+| `VehicleProfileKey` | `none` | 運転中に車両の灯火の指定を入り切りするキー (見比べ用。例: `Ctrl+Shift+V`)。`none` で無効 |
+| `VehicleDebug` | `false` | 車両の指定を書く人のための調査。運転台の部品の表と下書きを `diagnostics\vehicle` に書き、押した ATS キーと変わったパネルの番号をログに書き、灯の位置の目印を画面に描きます |
 | `Quality` | `medium` | 影の描画の重さの段階 (`low` / `medium` / `high` / `ultra`)。影を出す距離・間引く間隔・遠くの小物の省き方・AO の距離・取っておく影マップの広さをまとめて決めます。`low` は 120 m、`medium` は 200 m、`high` は 450 m、`ultra` は 600 m まで影を出します。個別の項目を書けばそちらが優先です |
 | `Resolution` | `2048` | カスケード 1 枚の解像度 [px] (512〜4096) |
 | `Cascades` | `20, 60, 200` | 各カスケードの距離の上限 [m]。1〜4 個 |
@@ -268,6 +276,8 @@ BVE Visual Tool が無いときなど、一時停止の画面が使えないと�
 - 地下区間は、路線の指定が無ければ日の差さない場所の判定 (影マップを引く判定と、上から見た覆いと、背景の暗さ) だけで見分けます。トンネルの中は全体が影になりますが、`MinBrightness` で暗くなりすぎないようにしています。地下の区間をはっきり決めるには[路線の指定](#路線の指定)の `Zone` を書きます。
 - ガラスなど半透明の物体も影を受けます。影の濃さはマテリアルとテクスチャのアルファに比例します。マテリアルのアルファが`AlphaThreshold`以上なら影を落とします。それより透明な面は`CastFromTranslucent`で調整できます。
 - 点光源 (夜間の照明) による影には対応していません。
+- 自列車の灯 (前照灯・急行灯・尾灯) は、灯そのものは描かず、周りに落ちた光だけを描きます。尾灯は、編成が 50 m 以下で後ろの端が画面に入るときだけ描きます。
+- 車両の灯火の指定で運転台の光の絵を隠す処理は、PanelView・PanelViewEX の別の窓に出した運転台には効きません。どちらもパネルファイルを自分で読んで描くためです。
 - 信号機の自動判別は、路線が `Signal[].Put` で信号を置いている場合だけ効きます。BVE がその信号を描いている間の描画に印を付けて見分けるので、同じモデルを `Structure[].Put` で置いた飾りの信号とは区別されます。`Signal[].Put` を使わない路線では `BveShadow.rules.txt` で名前を指定してください。
 - 画面の外にある物体も影を落とします。空の板やビルボードが影を落として困るときは、`BveShadow.rules.txt` で個別に外してください。
 - フォグは線形フォグとして扱います。
@@ -367,6 +377,33 @@ dotnet build tools/RouteProfileCheck -c Release
 tools\RouteProfileCheck\bin\Release\net48\BveShadow.RouteProfileCheck.exe --scenarios "G:\Documents\BveTs\Scenarios" --profile KTKH_浅草線.txt --filter "nanakuro\KTKH\*.txt" --out check.txt
 ```
 
+## 車両の灯火の指定
+
+自列車の前照灯・急行灯・尾灯を、車両ごとに書くファイルです。車両のファイル (車両ファイル・パネル・ATS プラグイン) は変えません。仕様は [docs/vehicle-syntax.md](docs/vehicle-syntax.md) です。
+
+- 灯の位置を、車両の前の端の面・車体の中心線・レール面からの値で書きます (x は運転士から見て右が +)。左右対称の灯は `Mirror = yes;` で 1 行です。
+- 前照灯は円すいの形の光で遠くまで照らし、ハイとローで光り方を変えます。急行灯・標識灯・尾灯は、灯の近くだけを照らすにじみです。
+- 前照灯のハイ・ロー・消灯を、ATS プラグインのパネルの値 (`ats45` など) で決めます。この車両では、車両のキー (例: C-ATS の 0 キー) を押すだけで BveShadow の前照灯も切り替わり、`HeadlightKey` (Ctrl+H) は効きません。一時停止の画面の「前照灯」でハイかローを選ぶと、そのシナリオの間だけ固定します。
+- 作者がパネルに描いた見せかけの光 (前照灯の光の半透明の絵など) を、BveShadow がその灯を描いている間だけ隠します。`Ctrl+S` で影を切るか、一時停止の画面の「車両の灯火の指定」で「光の絵を隠さずに使う」を選ぶと、元の絵に戻ります。
+- 書き方は路線の指定と同じ形で、RailSim II の `SourceCoord = (x, y, z);`、`DefineSwitch`、`TrainInfo` を貼れます。
+
+| 層 | 置き場所 | 書く人 |
+| --- | --- | --- |
+| V0 プリセット | `BveShadow` フォルダーの中の `BveShadow.Vehicles\Presets\*.txt` | 同梱。C-ATS と、番号の意味を確かめた keisei.dll のビルドだけです |
+| V1 作者 | 車両ファイルと同じフォルダー (か 1 つ上) の `BveShadow.Vehicle.txt` と `BveShadow.Vehicle.*.txt` | 車両の作者。1 つ上に置くときは `Target` が必須です |
+| V2 配布 | `BveShadow` フォルダーの中の `BveShadow.Vehicles\*.txt` (`Presets` を除き、下のフォルダーも探します) | 他人の車両に足す指定。`Target` が必須です |
+| V4 利用者 | `BveShadow\BveShadow.user.txt` の `Vehicle "パターン"{ … }` ブロック | 作者の指定を自分の好みに直す |
+
+指定もプリセットも当たらない車両では、今までと何も変わりません (`HeadlightHeight`・`HeadlightSpacing` の 2 灯、BveShadow の切り替え、パネルはそのまま)。同梱のプリセットに当たる車両 (C-ATS、確かめた keisei.dll) では、作者が何も書かなくても、ハイ・ローがプラグインに合い、運転台の大きな光の絵が隠れます。プリセットの光の絵を隠したくなければ `VehiclePanelHide = profile` にします。
+
+見本として、京急新1000形 ステンレス車 (redballoon 氏)、阪急1000系・1300系 (FWCH 氏)、京急600形 (KEIHIN 氏) の指定を `samples/BveShadow.Vehicles/` に置きました (配布版では `samples\BveShadow.Vehicles\`)。使うときは `BveShadow\BveShadow.Vehicles\` へコピーします。灯の位置は推定と例の値で、BVE の画面ではまだ確かめていません。
+
+`VehicleDebug = true` にすると、運転台の部品の表 (CSV)、指定の無い車両の下書き、押した ATS キーと変わったパネルの番号のログ、灯の位置の目印で、指定を書くための番号と位置を調べられます。BVE を起動せずに確かめるには、`tools/RouteProfileCheck` の `--vehicle` を使います。
+
+```
+tools\RouteProfileCheck\bin\Release\net48\BveShadow.RouteProfileCheck.exe --vehicle "G:\Documents\BveTs\Scenarios\redballoon\KEIKYU1000s_VehiclePac\Vehicle\1081_2012.txt" --extension "<BveShadow のフォルダー>"
+```
+
 ## ビルド
 
 .NET SDK 8 以降で、Windows・Linux のどちらでもビルドできます。参照する BveEX・SlimDX・Harmony の DLL は NuGet から取得し、出力フォルダーにはコピーしません。
@@ -398,12 +435,26 @@ GitHub Actionsでもプッシュ・プルリクエスト・定期実行時に検
 | `src/BveShadow/Core/` | カスケード・ライティング・設定の計算。D3D に依存しません |
 | `src/BveShadow/Shaders/` | 影マップ用と重ね描き用の HLSL |
 | `src/BveShadow/Core/Profile/` | 路線の指定の読み取り、範囲の解決、区間の表、ストラクチャーの表。D3D と BVE に依存しません |
+| `src/BveShadow/Core/Vehicles/` | 車両の灯火の指定の読み取り、パネルファイルの読み取りと隠す部品の決め方、前照灯の状態、灯の座標と描く値、診断の文。D3D と BVE に依存しません |
 | `tests/BveShadow.Tests/` | `Core` の自動試験 |
-| `tools/RouteProfileCheck/` | 路線の指定を、BVE を起動せずに路線のファイルで確かめる道具 |
+| `tools/RouteProfileCheck/` | 路線の指定と車両の灯火の指定を、BVE を起動せずに路線と車両のファイルで確かめる道具 |
 | `samples/BveShadow.Routes/` | 路線の指定の見本 (都営浅草線の地下区間) |
+| `samples/BveShadow.Vehicles/` | 車両の灯火の指定の見本と、同梱のプリセット (`Presets`) |
 | `docs/author-syntax.md` | 路線の指定の仕様 |
+| `docs/vehicle-syntax.md` | 車両の灯火の指定の仕様 |
 
 ## 更新の記録
+
+### 未公開 (車両の灯火)
+
+- 車両ごとの灯火の指定 ([docs/vehicle-syntax.md](docs/vehicle-syntax.md)) を読むようにしました。前照灯・急行灯・尾灯の位置と光り方を車両の前の端から書け、前照灯のハイ・ロー・消灯を ATS プラグインのパネルの値に合わせ、運転台に描かれた見せかけの光の絵を隠します。
+- 前照灯の灯は何灯でも 2 灯にまとめて描き、急行灯・標識灯・尾灯は灯の近くだけを照らすにじみで描きます。
+- 状態が車両から分かる車両では、`HeadlightKey` (Ctrl+H) の代わりに車両のキーで前照灯が切り替わります。一時停止の画面の「前照灯」に「車両に合わせる」を足しました。
+- 一時停止の画面に「急行灯・尾灯の光」と「車両の灯火の指定」を足し (当たる車両だけに出ます)、「前照灯の色」に「車両に合わせる」を足しました。`HeadlightColor` の既定を `auto` (車両の指定の色、無ければハロゲン) にしました。
+- `BveShadow.ini` に `HeadlightControl`・`VehicleProfile`・`VehiclePanelHide`・`VehicleLamps`・`VehicleOrigin`・`VehicleProfileKey`・`VehicleDebug` を足しました。
+- C-ATS と、番号の意味を確かめた keisei.dll のビルドのプリセットを同梱しました。京急新1000形・阪急1000系・京急600形の見本を `samples/BveShadow.Vehicles/` に置きました。
+- `tools/RouteProfileCheck` に、車両の指定を確かめる `--vehicle` を足しました。
+- BVE の画面ではまだ確かめていません。
 
 ### 未公開 (一時停止の画面)
 

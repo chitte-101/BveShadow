@@ -97,8 +97,8 @@ namespace BveShadow
             Recorder = new FrameRecorder(Cache);
             Capture = new DiagnosticsCapture(directory, Settings.AutoCapture);
             Renderer = new ShadowRenderer(Settings, Capture);
-            // 調査データ (scene.txt と保存のログ) に、路線の指定の様子を添えます (仕様 13.4)。
-            Renderer.ProfileReport = DescribeProfileForCapture;
+            // 調査データ (scene.txt と保存のログ) に、路線の指定と車両の灯火の様子を添えます (仕様 13.4、車両の仕様 12.2)。
+            Renderer.ProfileReport = DescribeCaptureReport;
             Renderer.ProfileSummary = DescribeProfileSummary;
             // BveShadow の切り替えのビームです。車両の状態に従う車両では、描き始めに車両の状態で描くビームを書きます (UpdateVehicleFrame)。
             BveShadowHighBeam = Settings.HeadlightBeam != "low";
@@ -1912,6 +1912,7 @@ namespace BveShadow
             UpdateWeatherKey();
             UpdateHeadlightKey();
             UpdateRouteProfileKey();
+            UpdateVehicleProfileKey();
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
             UpdateTrialSettingsDecision();

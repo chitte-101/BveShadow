@@ -548,9 +548,11 @@ namespace BveShadow.Core.Vehicles
                         Warn(file.Path, line, $"{display}は同じ層のほかのファイル ({FileNameOf(last.File)}) にもあります。後のファイル ({file.FileName}) の値を使います。");
                     return;
                 }
+                // 1 つずつのブロックの名前 (「HeadlightState 」など) は、「…は」と続けるために後ろに空白が付いているので、括弧の前では落とします。
+                string name = display.TrimEnd();
                 Info(file.Path, line, last.File is null
-                    ? $"{display} (ini から作った暗黙の前照灯) を書き換えました。"
-                    : $"{display} ({FileNameOf(last.File)}:{last.Line}) を書き換えました。");
+                    ? $"{name} (ini から作った暗黙の前照灯) を書き換えました。"
+                    : $"{name} ({FileNameOf(last.File)}:{last.Line}) を書き換えました。");
             }
 
             private bool ComposeCar(CarSpec car, VehicleProfileFile file)

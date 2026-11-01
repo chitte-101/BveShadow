@@ -842,6 +842,8 @@ namespace BveShadow.Rendering
                         if (measuring) Perf.Lap(PerfPhase.Post);
                     }
                     if (Settings.ShowShadowMap) RenderOverlay(device, originalViewport);
+                    // 車両の指定を書く人のための、灯の位置の目印です (VehicleDebug。車両の仕様 12.2)。
+                    if (Settings.VehicleDebug) RenderVehicleMarkers(device, scene, originalViewport);
                     LogStats(frame);
                     SaveSequenceFrame(device, originalTarget);
                     if (measuring)

@@ -87,6 +87,18 @@ namespace BveShadow
 
             /// <summary>前照灯の状態の変化を最後にログに書いた時刻 (Stopwatch の値) です。1 秒に 1 回までにします。</summary>
             public long LastStateLog;
+
+            /// <summary>運転台のパネルファイルと部品を読んだ結果です。HidePanel のある車両と VehicleDebug のときだけ作ります。無ければ null です。</summary>
+            public VehiclePanelView Panel;
+
+            /// <summary>最後のフレームで隠した組のマスクです (scene.txt に書くため)。</summary>
+            public int LastHideMask;
+
+            /// <summary>VehicleDebug の、押した ATS キーと変わったパネルの番号です。VehicleDebug でなければ null です。</summary>
+            public PanelChangeLog ChangeLog;
+
+            /// <summary>前のフレームの灯ごとの点灯のビット列です (VehicleDebug で、急行灯・標識灯・尾灯の点灯の変わり目を書くため)。</summary>
+            public int PreviousLitMask;
         }
 
         /// <summary>Vehicle.Load の前処理で控えた値です。次の ScenarioCreated で 1 回だけ使います。</summary>
@@ -292,6 +304,8 @@ namespace BveShadow
         /// </summary>
         private VehicleSession BuildVehicleSession(Scenario scenario, VehicleLoadCapture loaded)
         {
+            // VehicleDebug は、シナリオを開いたときの値で決めます (部品の表と下書きを書き、キーの通知を購読するため)。
+            bool debug = Settings.VehicleDebug;
             var notes = new List<string>();
             VehicleIdentity identity = IdentifyVehicle(loaded, notes);
             identity.Dimensions = ReadVehicleDimensions(scenario, notes);
@@ -327,17 +341,22 @@ namespace BveShadow
                 Origin = VehicleOrigin.Resolve(plan, identity.Dimensions, Settings),
                 State = new VehicleLightState(plan),
                 Output = new VehicleLightOutputBuilder(plan),
-                // 物理キーの名前は、ATS キーを書いた車両のログにだけ使います。
-                AtsKeyCodes = MentionsAtsKeys(plan) ? ReadAtsKeyCodes() : null,
+                // 物理キーの名前は、ATS キーを書いた車両と VehicleDebug のログにだけ使います。
+                AtsKeyCodes = MentionsAtsKeys(plan) || debug ? ReadAtsKeyCodes() : null,
             };
             session.HeadlightSource = DescribeHeadlightSource(plan.HeadlightState, session.AtsKeyCodes);
             session.Ats = ReadAtsPlugin(scenario, notes);
-            StartVehicleInputs(scenario, session, notes);
-            if (plan.HidePanels.Length > 0) BuildPanelHides(scenario, session, diag);
+            StartVehicleInputs(scenario, session, notes, debug);
+            // パネルファイルと部品は、HidePanel のある車両と VehicleDebug のときだけ読みます (ほかの車両では何も読みません)。
+            if (plan.HidePanels.Length > 0 || debug) session.Panel = ReadVehiclePanel(scenario, identity.PanelPath);
+            if (plan.HidePanels.Length > 0) BuildPanelHides(session, diag);
+            // Line・Element の HidePanel を、何枚ものパネルに当たりうるファイルに書いたときの情報です (車両の仕様 5.9)。
+            foreach (KeyValuePair<HidePanelPlan, string> note in VehicleReport.LineElementNotes(plan)) diag.Info(note.Key.File, note.Key.Line, 0, note.Value);
 
             foreach (string note in notes) Log.Write("車両の指定: " + note);
             ReportVehicleSession(session);
             ReportVehicleDiagnostics(diag, loaded?.Form);
+            if (debug) StartVehicleDebug(session);
             return session;
         }
 
@@ -448,14 +467,17 @@ namespace BveShadow
         /// Reverser の条件のある車両だけ、レバーサーの位置の通知を購読します。どちらも購読できなければ、その値は初めのまま (キー) か
         /// 「分からない」(レバーサー。条件は偽) で、車両の灯火のほかの処理はそのまま動きます (7.5)。シナリオを閉じたら外します (StopInputs)。
         /// </summary>
-        private void StartVehicleInputs(Scenario scenario, VehicleSession session, List<string> notes)
+        private void StartVehicleInputs(Scenario scenario, VehicleSession session, List<string> notes, bool debug)
         {
             VehicleLightState state = session.State;
-            if (state.NeedsKeys)
+            // VehicleDebug では、キーで数える指定が無くても購読します (押した ATS キーと変わったパネルの番号をログに書くため)。
+            if (state.NeedsKeys || debug)
             {
                 session.KeyWatcher = AtsKeyWatcher.Start(ReadInputManager(), session.Keys, out string error);
-                if (session.KeyWatcher is null)
+                if (session.KeyWatcher is null && state.NeedsKeys)
                     notes.Add($"BVE のキーの通知を受けられません ({error})。キーで数える前照灯の状態とスイッチは、初めの値 (Initial) のままです。");
+                else if (session.KeyWatcher is null)
+                    notes.Add($"BVE のキーの通知を受けられません ({error})。");
             }
 
             if (state.UsesReverser)
@@ -514,32 +536,25 @@ namespace BveShadow
         }
 
         /// <summary>
-        /// パネルファイルを読んで運転台の部品と突き合わせ、HidePanel を当てて、マスクごとの隠す部品を作ります (車両の仕様 8.3〜8.6)。
+        /// 読んだパネルファイルと運転台の部品に HidePanel を当てて、マスクごとの隠す部品を作ります (車両の仕様 8.3〜8.6)。
         /// パネルファイルを読めなければ Element・Line だけを使わず、部品の値を読めなければそのシナリオでは隠しません (8.2 の 3)。
         /// </summary>
-        private void BuildPanelHides(Scenario scenario, VehicleSession session, ProfileDiagnostics diag)
+        private void BuildPanelHides(VehicleSession session, ProfileDiagnostics diag)
         {
             string panelPath = session.Identity.PanelPath;
-            PanelFile file = PanelFile.Read(panelPath, out string reason);
-            if (file is null) Log.Write($"車両の指定: パネルファイル {panelPath ?? "(分かりません)"} を読めませんでした ({reason})。HidePanel の Element と Line は使いません。");
-
-            List<PanelElementInfo> elements;
-            object panelSource;
-            IList list;
-            try
+            VehiclePanelView view = session.Panel;
+            if (view.File is null) Log.Write($"車両の指定: パネルファイル {panelPath ?? "(分かりません)"} を読めませんでした ({view.Reason})。HidePanel の Element と Line は使いません。");
+            if (view.Elements is null)
             {
-                elements = ReadPanelElements(scenario, out panelSource, out list);
-            }
-            catch (Exception ex)
-            {
-                Log.Write("車両の指定: 運転台の部品を読めませんでした。このシナリオでは運転台の光の絵を隠しません。", ex);
+                Log.Write("車両の指定: 運転台の部品を読めませんでした。このシナリオでは運転台の光の絵を隠しません。"
+                    + (view.ElementsError != null ? Environment.NewLine + view.ElementsError : string.Empty));
                 return;
             }
 
-            HidePanelTable table = HidePanelResolver.Resolve(session.Plan.HidePanels, session.Plan.Lamps, panelPath, file, elements, null, null, diag);
+            HidePanelTable table = HidePanelResolver.Resolve(session.Plan.HidePanels, session.Plan.Lamps, panelPath, view.File, view.Elements, view.Match, view.Sizes, diag);
             session.Hides = table;
-            session.HideSets = BuildHideSets(table, elements);
-            PanelElementHooks.SetPanel(panelSource, list);
+            session.HideSets = BuildHideSets(table, view.Elements);
+            PanelElementHooks.SetPanel(view.Source, view.List);
         }
 
         /// <summary>
@@ -704,7 +719,10 @@ namespace BveShadow
             {
                 panelArray = "パネルの値の配列を読めません";
             }
-            Log.Write($"車両の指定: パネル {identity.PanelPath ?? "(分かりません)"}、{ats}。{panelArray}。");
+            // パネルファイルを読んだ車両 (HidePanel のある車両と VehicleDebug) では、見出し・文字コード・節の数と、部品と結び付いた数も書きます。
+            VehiclePanelView view = session.Panel;
+            string panel = view?.File != null ? VehicleReport.DescribePanel(view.File, view.Match) : identity.PanelPath ?? "(分かりません)";
+            Log.Write($"車両の指定: パネル {panel}、{ats}。{panelArray}。");
 
             VehicleDimensions d = identity.Dimensions;
             string train = d.CarCount > 0 && d.CarLength > 0
@@ -721,6 +739,8 @@ namespace BveShadow
                 Log.Write($"車両の指定: ファイル [{VehicleProfileCompiler.LayerName(match.File.Layer)}] {match.File.Path} ({match.Reason})");
             }
             if (used == 0) Log.Write("車両の指定: この車両に当たる指定もプリセットもありません。今までどおり、ini の前照灯 2 灯と BveShadow の切り替えを使います。");
+            // AtsModule は当たったのに、確かめていない版のプラグインだったプリセットです (keisei.dll の別のビルドなど)。
+            foreach (PresetNearMiss miss in VehicleReport.PresetNearMisses(plan, identity)) Log.Write("車両の指定: " + VehicleReport.DescribeNearMiss(miss));
 
             VehicleLightState state = session.State;
             if (!state.HasVehicleSource)
@@ -729,6 +749,7 @@ namespace BveShadow
                 Log.Write($"車両の指定: 前照灯の状態は車両 ({session.HeadlightSource}) から分かりますが、HeadlightControl = bveshadow なので BveShadow の切り替えで決めます。");
             else
                 Log.Write($"車両の指定: 前照灯の状態は車両 ({session.HeadlightSource}) に従います。HeadlightKey ({Settings.HeadlightKey}) はこの車両では使いません。");
+            if (state.HasVehicleSource) Log.Write("車両の指定: 前照灯の状態: " + VehicleReport.DescribeHeadlightState(plan.HeadlightState, session.AtsKeyCodes));
             if (state.NeedsKeys && session.KeyWatcher != null)
                 Log.Write($"車両の指定: BVE のキーの通知で、ATS キーの押し始めを数えます ({DescribeWatchedKeys(session)})。"
                     + "キーの割り当てと入力機器のボタンにもそのまま従います。シナリオを開いたときと駅ジャンプのあとは、初めの値 (Initial) から数えます。");
@@ -750,25 +771,27 @@ namespace BveShadow
                         ? $" (後ろの端の {rear} 灯は、編成が {VehicleLightOutputBuilder.MaxRearTrainLength.ToString("0", CultureInfo.InvariantCulture)} m より長いか、長さが分からないので描きません。"
                             + "その灯の光の絵も隠しません)"
                         : string.Empty) + "。");
+                // 灯ごとの位置・色・点く条件と、正面から見た並びです (左右の取り違えを見つけるため)。
+                foreach (string line in VehicleReport.DescribeLamps(plan, null)) Log.Write("車両の指定: " + line);
+                foreach (string line in VehicleReport.FrontView(plan)) Log.Write("車両の指定: " + line);
+                // 古い ini (HeadlightColor = halogen など) のままの利用者に、車両の色の使い方を 1 回だけ知らせます (車両の仕様 7.4)。
+                string colorHint = VehicleReport.HeadlightColorHint(plan, Settings);
+                if (colorHint != null && !LoggedHeadlightColorHint)
+                {
+                    LoggedHeadlightColorHint = true;
+                    Log.Write("車両の指定: " + colorHint);
+                }
             }
 
             HidePanelTable table = session.Hides;
-            foreach (HidePanelResult result in table.Results)
-            {
-                if (result?.Plan is null) continue;
-                string layer = VehicleProfileCompiler.LayerName(result.Plan.Layer);
-                Log.Write(result.Used
-                    ? $"車両の指定: HidePanel「{result.Plan.Name}」({layer}、{result.Follows}): 部品 {result.Hits.Count} 個を隠します。"
-                    : $"車両の指定: HidePanel「{result.Plan.Name}」({layer}): 使いません。{result.Reason}");
-            }
+            foreach (string line in VehicleReport.DescribeHidePanels(table, view?.File, view?.Match, view?.Sizes)) Log.Write("車両の指定: " + line);
             if (!table.IsEmpty)
             {
                 int all = table.IndicesFor(table.AllMask).Length;
-                string method = PanelElementHooks.Method == PanelHideMethod.ElementDraw ? "部品の描画を飛ばします"
-                    : PanelElementHooks.Method == PanelHideMethod.PanelList ? "運転台を描く間だけ一覧から抜きます"
-                    : "割り込めないので隠しません";
-                Log.Write($"車両の指定: 運転台の光の絵 {all} 個を、BveShadow がその灯を描いている間だけ隠します ({method}。VehiclePanelHide = {Settings.VehiclePanelHide})。");
+                Log.Write($"車両の指定: 運転台の光の絵 {all} 個を、BveShadow がその灯を描いている間だけ隠します ({PanelHideMethodName(PanelElementHooks.Method)}。VehiclePanelHide = {Settings.VehiclePanelHide})。");
             }
+            // BVE の部品が見つからない節です (画像が無いなど)。その節を指す HidePanel には、別に警告が出ています。
+            foreach (string line in VehicleReport.DescribeUnmatched(view?.Match)) Log.Write("車両の指定: " + line);
         }
 
         /// <summary>条件とスイッチが読むパネルの番号のうち、ATS プラグインの配列の外の番号を 1 回だけ警告します (その条件はいつも偽です)。</summary>
@@ -875,6 +898,7 @@ namespace BveShadow
                 Renderer.VehicleHeadlightOff = false;
                 Renderer.Vehicle = VehicleLightOutput.None;
                 Renderer.TrainOrigin = null;
+                Renderer.VehicleMarkerLamps = null;
                 return;
             }
 
@@ -919,6 +943,14 @@ namespace BveShadow
                 if (IsActive && Settings.VehiclePanelHide != "off" && !session.Hides.IsEmpty)
                     mask = state.HideMask(session.Hides, Settings.VehiclePanelHide == "auto");
                 PanelElementHooks.SetHidden(mask > 0 && mask < session.HideSets.Length ? session.HideSets[mask] : null);
+                session.LastHideMask = mask;
+
+                // VehicleDebug: 押した ATS キーと変わったパネルの番号、急行灯・尾灯の点灯の変わり目をログに書き、灯の目印を描かせます。
+                if (session.ChangeLog != null)
+                {
+                    Renderer.VehicleMarkerLamps = session.Plan.Lamps;
+                    NoteVehicleDebugFrame(session, input.Panel, state);
+                }
 
                 if (state.HeadlightChanged || state.UnknownChanged || PanelElementHooks.Faulted && !session.LoggedFault) NoteVehicleChanges(session, state);
             }
@@ -955,16 +987,7 @@ namespace BveShadow
                 long now = Stopwatch.GetTimestamp();
                 if (now - session.LastStateLog < Stopwatch.Frequency) return;
                 session.LastStateLog = now;
-                string location;
-                try
-                {
-                    location = BveHacker.IsScenarioCreated ? BveHacker.Scenario.VehicleLocation.Location.ToString("0", CultureInfo.InvariantCulture) + " m: " : string.Empty;
-                }
-                catch (Exception)
-                {
-                    location = string.Empty;
-                }
-                Log.Write($"{location}前照灯 {ModeName(state.PreviousHeadlight)} → {ModeName(state.Headlight)} ({DeciderName(state.Decider, session)})");
+                Log.Write($"{VehicleLocationText()}前照灯 {ModeName(state.PreviousHeadlight)} → {ModeName(state.Headlight)} ({DeciderName(state.Decider, session)})");
             }
         }
 
@@ -1086,6 +1109,7 @@ namespace BveShadow
             if (session is null) return;
             try
             {
+                session.ChangeLog?.Cancel();
                 if (session.State.NotifyJump(session.Keys))
                     Log.Write("車両の指定: 駅ジャンプしたので、キーで数える前照灯の状態とスイッチを初めの値 (Initial) に戻しました。");
             }
@@ -1107,6 +1131,7 @@ namespace BveShadow
             Renderer.VehicleHeadlightOff = false;
             Renderer.Vehicle = VehicleLightOutput.None;
             Renderer.TrainOrigin = null;
+            Renderer.VehicleMarkerLamps = null;
         }
 
         /// <summary>拡張機能を閉じるときに、キーとレバーサーの通知の購読を外します。</summary>

@@ -231,6 +231,34 @@ namespace BveShadow
             RouteProfileKeyWasDown = down;
         }
 
+        private bool VehicleProfileKeyWasDown;
+
+        /// <summary>
+        /// 設定したキー (VehicleProfileKey) で、車両の灯火の指定を入り切りします (車両の仕様 11.1。見比べ用)。BVE の画面が手前にあるときだけ効きます。
+        /// 一時停止の画面の「車両の灯火の指定」の「使う」と「使わない」を選ぶのと同じです。当てるのは同じ Tick の ApplyRuntimeChanges です。
+        /// 読むファイルは ini の VehicleProfile だけで決まるので、ini が off なら、入れても何も変わりません。
+        /// </summary>
+        private void UpdateVehicleProfileKey()
+        {
+            if (Settings.VehicleProfileKeyCode == 0) return;
+            if (!IsMainWindowForeground()) return;
+
+            bool down = IsKeyDown(Settings.VehicleProfileKeyCode)
+                && (!Settings.VehicleProfileKeyCtrl || IsKeyDown(0x11))
+                && (!Settings.VehicleProfileKeyShift || IsKeyDown(0x10))
+                && (!Settings.VehicleProfileKeyAlt || IsKeyDown(0x12));
+
+            if (down && !VehicleProfileKeyWasDown)
+            {
+                RuntimeItem vehicle = RuntimeItemCatalog.Find(RuntimeItemCatalog.VehicleId);
+                bool on = Settings.VehicleProfile == "off";
+                Request(RuntimeItemCatalog.ChoiceChanges(vehicle, on ? 0 : 2, FileReader));
+                Log.Write(on ? "車両の灯火の指定を入れます (VehicleProfileKey)。" : "車両の灯火の指定を切ります (VehicleProfileKey)。");
+            }
+
+            VehicleProfileKeyWasDown = down;
+        }
+
         /// <summary>
         /// 運転中に変えた値を、すべて設定ファイル (BveShadow.ini) の値に戻します。キーや TS HUD で変えた値も戻ります。
         /// 試験用画面の「起動時の値に戻す」と、BVE Visual Tool の「設定ファイルの値に戻す」から使います。

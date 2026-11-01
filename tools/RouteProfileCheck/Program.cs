@@ -10,7 +10,8 @@ namespace BveShadow.RouteProfileCheck
     /// <summary>
     /// 路線の指定 (docs/author-syntax.md) を、BVE を起動せずに路線のファイルで確かめる道具です (仕様 13.3、実装計画 12 番)。
     /// シナリオの「Route =」の全部のマップについて、Target の判定、Zone の範囲、範囲の端の手がかり (霧・CabIlluminance・コメント・壁)、
-    /// Structure の当たりを表にします。路線のファイルは読むだけで、何も書きません。
+    /// Structure の当たりを表にします。--vehicle を渡せば、車両の灯火の指定 (docs/vehicle-syntax.md) も車両ファイルで確かめます (車両の仕様 12.3)。
+    /// 路線と車両のファイルは読むだけで、何も書きません。
     /// </summary>
     internal static class Program
     {
@@ -34,7 +35,10 @@ namespace BveShadow.RouteProfileCheck
             {
                 try
                 {
-                    return new Checker(options, report).Run();
+                    int result = 0;
+                    if (options.Scenarios != null || options.Maps.Count > 0) result = new Checker(options, report).Run();
+                    if (options.Vehicles.Count > 0) result = Math.Max(result, new VehicleChecker(options, report).Run());
+                    return result;
                 }
                 catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
                 {
@@ -49,7 +53,7 @@ namespace BveShadow.RouteProfileCheck
     internal sealed class Options
     {
         public const string Usage =
-@"BveShadow.RouteProfileCheck.exe [--scenarios <フォルダー>] [--map <マップ>]... [--profile <路線の指定>]... [ほかの指定]
+@"BveShadow.RouteProfileCheck.exe [--scenarios <フォルダー>] [--map <マップ>]... [--profile <路線の指定>]... [--vehicle <車両ファイル>]... [ほかの指定]
 
   --scenarios <フォルダー>   シナリオのフォルダー。中のシナリオを全部読み、「Route =」のマップを確かめます。
   --recurse                  --scenarios の下のフォルダーのシナリオも読みます。
@@ -65,7 +69,15 @@ namespace BveShadow.RouteProfileCheck
   --structures               Structure が当たったモデルと材質を 1 つずつ書きます。
   --all-stations             範囲の端に使っていない駅も、停止位置のマップごとのずれを書きます。
   --emit-fixtures <フォルダー> マップごとの駅の表 (駅名, 距離程, 通過) を CSV で書きます (単体試験の Fixtures/Routes と同じ形)。
-  --fixture-prefix <フォルダー名>=<頭>  駅の表のファイル名の頭を、マップのフォルダー名から替えます (例 都営浅草線・京急本線=Toei)。";
+  --fixture-prefix <フォルダー名>=<頭>  駅の表のファイル名の頭を、マップのフォルダー名から替えます (例 都営浅草線・京急本線=Toei)。
+
+  車両の灯火の指定 (docs/vehicle-syntax.md) を確かめるとき:
+  --vehicle <車両ファイル>    車両ファイル (何度でも)。車両のフォルダーと 1 つ上の BveShadow.Vehicle.txt と、--extension の
+                             BveShadow.Vehicles (プリセットを含む) と BveShadow.user.txt を探し、BveShadow と同じ順で解きます。
+  --vehicle-profile <パス>    車両の灯火の指定のファイルを足します (何度でも)。BveShadow.user.txt は V4、BveShadow.Vehicle*.txt は V1、
+                             Presets フォルダーのファイルは V0、ほかは V2 (BveShadow.Vehicles) として読みます。
+  --vehicle-out <フォルダー>  パネルの部品の表 (CSV) と、指定の無い車両の下書きを書きます。
+  --x86                      入口の ATS を Ats32 (Ats) で選びます (既定は BVE 6 と同じ Ats64)。";
 
         public string Scenarios;
         public bool Recurse;
@@ -81,6 +93,10 @@ namespace BveShadow.RouteProfileCheck
         public bool AllStations;
         public string FixtureDirectory;
         public readonly Dictionary<string, string> FixturePrefixes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        public readonly List<string> Vehicles = new List<string>();
+        public readonly List<string> VehicleProfiles = new List<string>();
+        public string VehicleOutput;
+        public bool Vehicle32Bit;
         public bool Help;
 
         public static bool TryParse(string[] args, out Options options, out string error)
@@ -91,7 +107,7 @@ namespace BveShadow.RouteProfileCheck
             {
                 string name = args[i];
                 string value = null;
-                bool needsValue = name != "--recurse" && name != "--structures" && name != "--all-stations" && name != "--help" && name != "-h" && name != "/?";
+                bool needsValue = name != "--recurse" && name != "--structures" && name != "--all-stations" && name != "--x86" && name != "--help" && name != "-h" && name != "/?";
                 if (needsValue)
                 {
                     if (i + 1 >= args.Length)
@@ -115,6 +131,10 @@ namespace BveShadow.RouteProfileCheck
                     case "--structures": options.ShowStructures = true; break;
                     case "--all-stations": options.AllStations = true; break;
                     case "--emit-fixtures": options.FixtureDirectory = value; break;
+                    case "--vehicle": options.Vehicles.Add(value); break;
+                    case "--vehicle-profile": options.VehicleProfiles.Add(value); break;
+                    case "--vehicle-out": options.VehicleOutput = value; break;
+                    case "--x86": options.Vehicle32Bit = true; break;
                     case "--help":
                     case "-h":
                     case "/?":
@@ -141,9 +161,9 @@ namespace BveShadow.RouteProfileCheck
                         return false;
                 }
             }
-            if (!options.Help && options.Scenarios is null && options.Maps.Count == 0)
+            if (!options.Help && options.Scenarios is null && options.Maps.Count == 0 && options.Vehicles.Count == 0)
             {
-                error = "--scenarios か --map を書いてください。";
+                error = "--scenarios か --map か --vehicle を書いてください。";
                 return false;
             }
             return true;

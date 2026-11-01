@@ -7,6 +7,8 @@
 
 書き方は RailSim II のプラグイン定義 (`PluginHeader{…}`、`NoCastShadow = 0, 2;`、`ChangeMaterial{…}`) に合わせています。RailSim に無い考えは、BveShadow 独自の語で足しています。
 
+自列車の前照灯・急行灯・尾灯と、運転台の光の絵の扱いは、別の仕様の車両の灯火の指定 ([vehicle-syntax.md](vehicle-syntax.md)) に書きます。字句と文法の部品は、この仕様と同じものを使います。
+
 - 対象のコード: 開発リポジトリのmaster。仕様を書いたときの土台はコミット bea3d6f (80e4b72 の処理と前照灯の色を含む版) で、実装は cd6c286〜0ab8714 とそれに続くコミットです。
 - 状態: 実装しました。実装で決めた細かい決まりと、実装に合わせて直した所は、この文書に書き足してあります。BVE の画面ではまだ確かめていません (14.2.6)。
 - 確かめたもの: ★nanakuro_KTKH★ (`nanakuro\KTKH`) と `都営浅草線・京急本線` のすべての `*_Map*.txt` (79 個)、停車場リスト、ストラクチャーリスト、`structures\KEIKYU_mike\wall\ton\*.x`。14.2.4 の値は、RouteProfileCheck (13.3) で全マップを解いた結果です。坑口の位置は、霧の位置と、マップのコメント (`# ↓↓↓ここから地上↓↓↓`、`# 大鳥居トンネルはじめ` など) で確かめました。
@@ -33,7 +35,7 @@
 
 | 層 | 置き場所 | 書く人 | `PluginType` | `Target` |
 |---|---|---|---|---|
-| L1 作者 | 読み込んだマップと同じフォルダーの `BveShadow.txt`、続いて `BveShadow.*.txt` (名前の順) | 路線の作者 | `Route` | 省略できる。省略すると、このフォルダーのマップを読んだシナリオすべてに当たる |
+| L1 作者 | 読み込んだマップと同じフォルダーの `BveShadow.txt`、続いて `BveShadow.*.txt` (名前の順。`BveShadow.Vehicle.txt` と `BveShadow.Vehicle.*.txt` は除く) | 路線の作者 | `Route` | 省略できる。省略すると、このフォルダーのマップを読んだシナリオすべてに当たる |
 | L2 配布 | `<拡張>\BveShadow.Routes\` の下の `*.txt` (下のフォルダーも探す。相対パスの順) | 利用者が入れる (他人の路線に足す指定) | `Route` | 必須 |
 | L3 利用者 (今の形式) | `<拡張>\BveShadow.rules.txt` | 利用者 | — | — (全路線) |
 | L4 利用者 | `<拡張>\BveShadow.user.txt` | 利用者 | `User` | 省略できる (全シナリオ) |
@@ -44,6 +46,9 @@
 - 次の場所は探しません: シナリオのフォルダー、マップのフォルダーより上のフォルダー。
 - 「マップ」は、実際に読み込んだマップです。`Route = A | B` でランダムに選ぶシナリオでは、選ばれた方で決まります。
 - パス・更新日時・大きさが前と同じファイルは、読み直しません。
+- 車両の灯火の指定は別の仕様です ([vehicle-syntax.md](vehicle-syntax.md))。`BveShadow.Vehicle.txt` と `BveShadow.Vehicle.*.txt` は、マップのフォルダーにあっても路線の指定としては読みません。マップと車両が同じフォルダーにあるパックでも、路線の読み込みエラーになりません。`BveShadow.Vehicles.txt` (s の付いた名前) は路線の指定として読みます。
+- L1・L2 の場所に `PluginType = Vehicle` のファイルを置くと、致命的なエラーにせず、情報「車両の指定 (PluginType = Vehicle) なので、路線の指定としては読みません。」を出して使いません。
+- BveShadow.user.txt (L4) に書いた `Vehicle "パターン"{ … }` ブロックは、車両の灯火の指定です。路線の段は、このブロックを黙って飛ばします。
 
 ### 1.2 文字コード
 
@@ -157,6 +162,8 @@ RailSim II と同じ考え方で読みます。違う所には【差】と書き
 
 `;` と `#` を BveShadow.ini や rules.txt と同じつもりでコメントに使っても、ファイルは捨てません。それでも、コメントは `//` で書いてください。
 
+組の値 `( 数, 数, … )` は、車両の灯火の指定 (`Position = (0.95, 1.38, -0.35);` など) のための書き方です。路線の指定の欄には書けません。書くと警告「この欄に組 ( … ) は書けません (括弧を外して 1, 2, 3 のように書きます)。この文を飛ばします。」を出し、その文だけを飛ばします (ファイルは捨てません)。括弧の閉じ忘れなど、組の形そのものの誤りは、字句の誤りと同じく致命的なエラーです。
+
 細かい決まり (実装で決めたもの):
 
 - `;` のあとをコメントとみなす「文の頭になれないもの」には、色 (`#RRGGBB`) も入れます。
@@ -182,7 +189,7 @@ balanced    = { token | "{" balanced "}" } ;
 ```
 
 - `}` の後ろに `;` は要りません (書いても空の文として飛ばします)。
-- `If`、`Else`、`ApplySwitch`、`Case`、`Default`、`DefineSwitch`、`SetSwitch` は予約語です。名前付きのブロックより先に判定します。
+- `If`、`Else`、`ApplySwitch`、`Case`、`Default`、`DefineSwitch`、`SetSwitch` は予約語です。名前付きのブロックより先に判定します。この決まりは路線の指定の読み方です。車両の灯火の指定では、`DefineSwitch "名前"{ … }` をふつうのブロックとして読み、`HeadlightState` の中の `Default = …;` を代入として読みます ([vehicle-syntax.md](vehicle-syntax.md) の 3 章)。
 - 読むのは 2 段です。1 段目 (上の形で木を作る) で致命的なエラーにするのは、字句の誤り、`;` の抜け、`{` と `}` の対応、予期しない字句だけです。致命的なエラーがあれば、そのファイルを丸ごと使いません。
 - 2 段目 (意味を調べる) では、置き場所の誤り、知らない文、書けない項目、値の誤りを、その文だけ警告して飛ばします。残りは使います。
 
@@ -208,7 +215,7 @@ balanced    = { token | "{" balanced "}" } ;
 
 ### 4.3 v1 で使えない RailSim の書き方
 
-- `If` / `ApplySwitch` / `DefineSwitch` / `SetSwitch` は、括弧の対応だけを見て読み飛ばし、「v1 では条件は使えません。この If の中身は当てません」と警告します。`Else` の中身も当てません。
+- 路線の指定では、`If` / `ApplySwitch` / `DefineSwitch` / `SetSwitch` は、括弧の対応だけを見て読み飛ばし、「v1 では条件は使えません。この If の中身は当てません」と警告します。`Else` の中身も当てません。車両の灯火の指定では `DefineSwitch` を使えます (スイッチの値を ATS プラグインのパネルの値やキーで決めます)。
 - 対応する `If` の無い `Else`、外に書いた `Case`・`Default` も、予約語として読み飛ばして警告します。
 - 理由: 条件で材質を切り替えると、全部の置き場所が同時にぱっと変わり、そのたびに影マップを描き直します。トンネル灯は実物では一日中点いているので、条件は要りません。
 
@@ -776,6 +783,8 @@ ini のキーは、作者のファイルにはもともと書けません。書�
 
 メッセージの例: 「『Strength』は利用者が BveShadow.ini で決める好みの項目です。作者は Zone の StrengthScale (0〜1) で弱められます。」
 
+前照灯の位置 (`HeadlightHeight`・`HeadlightSpacing`)・光り方 (`HeadlightAngle`・`HeadlightRange`・`HeadlightBeam`)・色 (`HeadlightColor`) と自車の寸法 (`OwnTrainNose` など) は、路線の指定には書けませんが、車両の事実として車両の灯火の指定に書けます (`Lamp` の `Position`・`Color`、`HighBeam{}`・`LowBeam{}`、`Car`。[vehicle-syntax.md](vehicle-syntax.md))。
+
 `TunnelLighting` と `TunnelAmbient` だけは、Zone の中に同じ名前で書けます (6.5)。
 
 RailSim の語で BveShadow では効かないものも、文法どおりに読んで警告し、ファイルは捨てません。RailSim のプラグインから customizer をまとめて貼れるようにするためです。
@@ -785,7 +794,10 @@ RailSim の語で BveShadow では効かないものも、文法どおりに読�
 | `EnvMap`、`BumpMap`、`ChangeTexture`、`ChangeModel` | BveShadow では効きません |
 | `ModelFileName` | RailSim では読み込むモデルの指定です。既にあるストラクチャーを .x で選ぶには XFile と書きます (この Structure は使いません) |
 | `Object3D` | RailSim で新しい物を作る語です。既にあるストラクチャーを選ぶには Structure と書きます |
-| `Sun`、`Lighting`、`Whiteout`、`LensFlare`、`Headlight` のブロック | 環境プラグインの語です。BveShadow.ini で利用者が決めます |
+| `Sun`、`Lighting`、`Whiteout` のブロック | 環境プラグインの語です。BveShadow.ini で利用者が決めます |
+| `Headlight` のブロック | 路線の指定には書けません。自列車の灯は車両の指定 (BveShadow.Vehicle.txt) に Lamp で書きます。RailSim の `Headlight` は、環境ではなく車両などに付けるレンズフレアの語です。代入の形 (`Headlight = …;`) は、BveShadow.ini のキーとして知らせます |
+| `LensFlare` のブロック | RailSim では太陽 (`Sun`) と前照灯 (`Headlight`) の中に書くレンズフレアの語です。太陽のまぶしさは BveShadow.ini で利用者が決めます |
+| 車両の灯火の指定の語 (`Vehicle`、`Car`、`TrainInfo`、`Lamp`、`HighBeam`、`LowBeam`、`HeadlightState`、`HidePanel`) のブロック | 路線の指定には書けません。BveShadow.user.txt では `Vehicle "パターン"{ … }` の中に書きます |
 | `NightThreshold` (ファイルの頭のほか) | ファイルの頭に書きます (ChangeAlpha の DayAlpha と NightAlpha の境。RailSim と同じく sin(太陽の高さ) で −1〜1)。BveShadow.ini の同名キー (BVE の光の明るさ、0〜2) とは意味が違います |
 | `EnvInfo` | v1 では使えません (v1.1 で Latitude などを書けるようにします) |
 
@@ -820,6 +832,9 @@ PluginHeader、PluginName、PluginAuthor、Description、NoCastShadow、NoReceiv
 | 欄の順番 | 決まっている | 順不同 (RailSim の順でも通る) |
 | 構文エラー | 最初の 1 つでプラグイン全体を読まない | 字句と括弧だけが致命的。ほかは文ごとに警告 |
 | `If` / `ApplySwitch` / スイッチ | 描くたびに評価する | v1 では予約語。中身を当てない |
+| `DefineSwitch` | スイッチの選択肢を決める | 路線の指定では予約語 (読み飛ばす)。車両の灯火の指定では、値の出どころ (パネルの値・キー) を足して使える |
+| `Headlight` | 車両などに付けるレンズフレア (照らさない光) | 路線の指定には書けない。車両の灯火の指定では同じ意味で読み、知らせるだけ (照らす光は `Lamp`) |
+| 組の値 `(x, y, z)` | `SourceCoord` などの値 | 路線の指定には書けない (警告してその文を飛ばす)。車両の灯火の指定で使える |
 
 ### 11.3 BVE の語との関係
 
@@ -870,6 +885,8 @@ BveShadow: 「…\BveShadow.Routes\KTKH_浅草線.txt」 23 行 18 文字目: �
 | ファイルの頭 | PluginHeader がありません。/ 不正なバージョンです。/ RailSimVersion ではなく BveShadowVersion と書きます。/ 不正なプラグインタイプです (この場所には Route を置きます)。/ Target がありません (BveShadow.Routes のファイルには必須です)。 | 致命的 |
 | 字句の読み替え | コメントは // で書きます。/ 『;』のあとはコメントとして読みました。/ 全角の『；』を半角として読みました。/ 単位は書きません (3200K → 3200)。 | 警告 |
 | ファイルの頭 | 未対応バージョンです。知らない指定は飛ばします。 | 警告 |
+| ファイルの頭 | 車両の指定 (PluginType = Vehicle) なので、路線の指定としては読みません。 | 情報 |
+| 文 (組と車両の語) | この欄に組 ( … ) は書けません (括弧を外して 1, 2, 3 のように書きます)。この文を飛ばします。/ 『Lamp』は車両の指定 (BveShadow.Vehicle.txt) の語です。路線の指定には書けません。このブロックを飛ばします。/ 『Headlight』は路線の指定には書けません。自列車の灯は車両の指定 (BveShadow.Vehicle.txt) に Lamp で書きます。 | 警告 |
 | 文 | 不明な指定「WhiteBalanse」を飛ばしました (もしかして WhiteBalance)。/ 10 章の理由付きの文言 / 値の個数が違います (WhiteBalance は 1〜3 個)。/ 1.5 は範囲 (0〜1) の外なので 1 にしました。/ yes か no で書きます。/ 整数を書く欄です。/ v1 では条件は使えません。この If の中身は当てません。/ Stations と From は一緒に書けません。/ 方の駅を書いてください: "押上", "曳舟", 382。/ 式は書けません。/ From だけでは範囲になりません。/ CastShadow = yes は自動のままです。/ 選ぶ条件に誤りがあるので、この Structure を使いません。/ ChangeAlpha は 材質, 値 の形で書きます。/ ChangeAlpha の値は 0〜1 の数か DayAlpha、NightAlpha、DarkAlpha、TunnelAlpha で書きます。/ 『NightThreshold』はファイルの頭に書きます。 | 警告 |
 | 範囲 | Zone『浅草線 地下』の To が決まりません。このマップに『品川駅』がありません (もしかして『品川(KK01)』)。/ 駅『穴守稲荷』と『天空橋』の間が 1 m しかありません。仮の駅とみなします。/ 駅『品川』に 2 つの駅が当たりました。距離程の小さい方を使います。/ Underground の区間が 30 km を超えます。/ ほかのファイルにも同じ名前の Zone があります。 | 警告 |
 | 解決 | このマップには糀谷・大鳥居・穴守稲荷が無いので、Zone『大鳥居 地下』を使いません。/ Zone『浅草線 地下』の中に、Stations に書いていない駅『泉岳寺引上げ線』があります。/ Structure (40 行目) に当たるストラクチャーがありません。/ 材質番号 14 は範囲外です。/ Zone『X』を書き換えました。/ 画面がマルチサンプルなので、色の補正は効きません。/ 古いひな形の TunnelLighting = route を auto として読みました。/ 局所光が描けないので、路線の暗いトンネルの指定を弱めました。 | 情報 |
@@ -927,6 +944,7 @@ BveShadow.RouteProfileCheck.exe --scenarios "G:\Documents\BveTs\Scenarios" --pro
 - 最後に、14.2.4 と同じ形の表と、範囲の端に使った駅 (`--all-stations` なら全部の駅) の停止位置がマップごとにどれだけずれるかを書きます。
 - `--emit-fixtures <フォルダー>` で、マップごとの駅の表 (駅名, 距離程, 通過) を単体試験の `Fixtures/Routes` と同じ形で書きます。`--fixture-prefix 都営浅草線・京急本線=Toei` で、ファイル名の頭をマップのフォルダー名から替えます。
 - `--out` で結果をファイル (UTF-8) にも書きます。致命的なエラーがあれば終了コードは 1 です。
+- `--vehicle "<車両ファイル>"` を渡すと、車両の灯火の指定も同じ道具で確かめます ([vehicle-syntax.md](vehicle-syntax.md) の 15.3)。
 - 期待値 (14.2.4 と単体試験) は、この表を目で確かめてから決めました。KTKH と 都営浅草線・京急本線 の 79 個のマップで、14.2.4 の値と一つ残らず一致し、範囲の端はどれもマップのコメントか霧の位置と一致しました。単体試験の駅の表 17 個は、`--emit-fixtures` の出力とバイト単位で同じです。
 
 ### 13.4 調査データと見比べ
