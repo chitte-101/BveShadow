@@ -837,12 +837,14 @@ namespace BveShadow.Tests
             Assert.Single(file.Zones);
 
             // BveShadow.user.txt では、車両の語を Vehicle ブロックの中に書くことを知らせます。
-            LoadBody("Lamp \"a\"{ Type = Tail; }\nMap \"*.txt\"{ Vehicle \"*\"{ } }\n", out ProfileDiagnostics user);
+            LoadBody("Lamp \"a\"{ Type = Tail; }\nMap \"*.txt\"{ Vehicle \"*\"{ } }\nDefineSwitch \"通過標識灯\"{ Initial = \"点灯\"; }\n", out ProfileDiagnostics user);
             warnings = user.Messages.Where(m => m.Severity == ProfileSeverity.Warning).Select(m => m.Text).ToArray();
             Assert.Equal(new[]
             {
                 "『Lamp』は車両の指定の語です。BveShadow.user.txt では Vehicle \"パターン\"{ … } の中に書きます。このブロックを飛ばします。",
                 "『Vehicle』は Map ブロックの中には書けません (BveShadow.user.txt のファイルの頭に書きます)。このブロックを飛ばします。",
+                // 車両のスイッチを書き換えるつもりの DefineSwitch には、書く所を添えます。
+                "v1 ではスイッチは使えません。この DefineSwitch は当てません。車両のスイッチ (通過標識灯など) なら、Vehicle \"パターン\"{ … } の中に書きます。",
             }, warnings);
         }
 

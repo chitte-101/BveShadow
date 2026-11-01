@@ -42,7 +42,7 @@ namespace BveShadow.Rendering
 
             // 灯と同じ置き方 (LocalLights.RenderLocalLights) で、車両の座標をカメラの座標へ直します。
             VehicleLightOutput vehicle = Vehicle.Active ? Vehicle : VehicleLightOutput.FromSettings(Settings, HighBeam);
-            VehicleOrigin origin = Vehicle.Active ? CurrentTrainOrigin : VehicleOrigin.FromSettings(Settings);
+            VehicleOrigin origin = CurrentTrainOrigin;
             VehicleSpace space = VehicleSpace.Create(scene.HasStableSpace, scene.BlockFromCamera, scene.Projection.Forward, in origin);
             int count = VehicleMarkerGeometry.Build(lamps, vehicle.LitMask, Vehicle.Active, in space, vehicle.BeamDrop, origin.BoxWidth, origin.BoxHeight, MarkerSegments);
 

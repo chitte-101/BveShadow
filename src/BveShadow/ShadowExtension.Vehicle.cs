@@ -38,7 +38,10 @@ namespace BveShadow
             public VehicleIdentity Identity;
             public VehicleLightPlan Plan;
 
-            /// <summary>車両の原点 (前の端の面と車体の中心線、自車の影の箱の寸法) です。指定かプリセットが当たれば、灯と自車の影の箱をここから置きます。</summary>
+            /// <summary>
+            /// 車両の原点 (前の端の面と車体の中心線、自車の影の箱の寸法) です。指定かプリセットが当たれば、灯と自車の影の箱をここから置きます。
+            /// 当たらない車両でも、ini の VehicleOrigin = viewpoint なら ([ViewPoint] から決めたとき) ここから置きます。
+            /// </summary>
             public VehicleOrigin Origin;
 
             public VehicleLightState State;
@@ -776,7 +779,9 @@ namespace BveShadow
             if (state.PanelIndices.Length > 0 && session.Ats != null) WarnPanelIndices(session);
 
             if (!plan.HasAnyProfile)
-                Log.Write("車両の指定: 前照灯は今までどおり ini の 2 灯 (HeadlightHeight・HeadlightSpacing・OwnTrainNose) に描きます。");
+                Log.Write(session.Origin.Source == VehicleOriginSource.ViewPoint
+                    ? "車両の指定: 前照灯は今までどおり ini の 2 灯 (HeadlightHeight・HeadlightSpacing) に描きます。前の端と中心線は、VehicleOrigin = viewpoint なので [ViewPoint] から決めます (自車の影の箱も)。"
+                    : "車両の指定: 前照灯は今までどおり ini の 2 灯 (HeadlightHeight・HeadlightSpacing・OwnTrainNose) に描きます。");
             else
             {
                 VehicleLightOutputBuilder output = session.Output;
@@ -898,7 +903,8 @@ namespace BveShadow
         /// <item>前照灯の状態 (スイッチ → HeadlightState → 灯ごとの点灯) を決め、Renderer.HighBeam と Renderer.VehicleHeadlightOff を書きます。
         /// 状態の出どころが無い車両・分からない車両では、BveShadow の切り替えのビームです。</item>
         /// <item>指定かプリセットが当たった車両では、描く灯の値 (前照灯の 2 灯とビーム・色、急行灯・標識灯・尾灯のにじみ) を Renderer.Vehicle に、
-        /// 車両の原点を Renderer.TrainOrigin に書きます。当たらない車両では書かず、局所光は今までどおり ini の 2 灯です。</item>
+        /// 車両の原点を Renderer.TrainOrigin に書きます。当たらない車両では書かず、局所光は今までどおり ini の 2 灯です
+        /// (ini の VehicleOrigin = viewpoint のときだけ、原点は [ViewPoint] から決めたものを書きます)。</item>
         /// <item>隠す集合は、BveShadow が効いていて VehiclePanelHide が off でなく、BveShadow がその灯を描く設定の間だけ差し替えます
         /// (その瞬間に光っているかでは決めません。決めたこと D3)。</item>
         /// </list>
@@ -907,6 +913,13 @@ namespace BveShadow
         private void UpdateVehicleFrame()
         {
             VehicleSession session = CurrentVehicle;
+            if (session != null)
+            {
+                // 駅ジャンプと、BVE の画面が手前に無い間のキーは、BveShadow や車両の指定を切っているフレームでも見ます
+                // (キーで数える値は切っている間も数えるので、入れ直したときに食い違わないため)。戻すときの例外で止めたら、セッションは無くなります。
+                WatchVehicleInputs(session);
+                session = CurrentVehicle;
+            }
             if (session is null || Settings.VehicleProfile == "off")
             {
                 PanelElementHooks.SetHidden(null);
@@ -941,7 +954,8 @@ namespace BveShadow
                 Renderer.VehicleHeadlightOff = mode == HeadlightMode.Off;
 
                 // 描く値 (前照灯の 2 灯とビーム・色、にじみ) です。指定もプリセットも当たらない車両では、今までどおり ini の 2 灯で描きます
-                // (Renderer.Vehicle を使わず、原点も ini のまま)。
+                // (Renderer.Vehicle を使わず、原点も ini のまま)。ただし ini の VehicleOrigin = viewpoint は、どの車両でも [ViewPoint] から置く指定なので、
+                // その原点 (前の端と中心線。寸法は ini のまま) だけは渡します (車両の仕様 6.2)。
                 if (session.Plan.HasAnyProfile)
                 {
                     session.Output.Update(state, Settings);
@@ -951,7 +965,8 @@ namespace BveShadow
                 else
                 {
                     Renderer.Vehicle = VehicleLightOutput.None;
-                    Renderer.TrainOrigin = null;
+                    if (session.Origin.Source == VehicleOriginSource.ViewPoint) Renderer.TrainOrigin = session.Origin;
+                    else Renderer.TrainOrigin = null;
                 }
 
                 // BveShadow を切っている間 (Ctrl+S・Bypass・BveEx の入り切り・失敗) と VehiclePanelHide = off では、次のフレームで元の絵に戻します。
@@ -974,6 +989,25 @@ namespace BveShadow
             {
                 StopVehicle("車両の灯火の処理で例外が起きました。", ex);
             }
+        }
+
+        /// <summary>
+        /// キーで数える指定と VehicleDebug の記録のある車両で、毎フレーム (BveShadow を切ったフレームも) 次の 2 つを見ます。ほかの車両では何もしません。確保しません。
+        /// <list type="bullet">
+        /// <item>自列車の距離程を状態に渡し (VehicleLightState.NoteLocation)、駅ジャンプなら NotifyVehicleJump を呼びます。</item>
+        /// <item>BVE の画面が手前に無ければ、押しているキーの印を外します (KeyEdgeTracker.ReleaseAll)。離したことの通知は手前の窓へ行き、
+        /// BVE には届かないので、押したままの印が残ると、戻って次に押したときを数えず、プラグインと食い違うためです。</item>
+        /// </list>
+        /// </summary>
+        private void WatchVehicleInputs(VehicleSession session)
+        {
+            if (!session.State.NeedsKeys && session.ChangeLog is null) return;
+            if (session.KeyWatcher != null && !IsMainWindowForeground()) session.Keys.ReleaseAll();
+
+            double location;
+            try { location = BveHacker.IsScenarioCreated ? BveHacker.Scenario.VehicleLocation.Location : double.NaN; }
+            catch (Exception) { location = double.NaN; }
+            if (session.State.NoteLocation(location)) NotifyVehicleJump();
         }
 
         /// <summary>前照灯の状態の変わり目と、「分からない」の理由と、隠す処理の例外をログに書きます。変わったときだけ呼ぶので、毎フレームは確保しません。</summary>

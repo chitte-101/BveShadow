@@ -262,7 +262,11 @@ namespace BveShadow.Core.Profile
                 string name = node.Name;
                 if (node.Kind == NodeKind.Reserved)
                 {
-                    Warn(node, ReservedMessage(name));
+                    // BveShadow.user.txt の DefineSwitch は、車両のスイッチ (通過標識灯など) を書き換えるつもりのことが多いので、書く所も添えます。
+                    if (Layer == ProfileLayer.L4User && name == "DefineSwitch")
+                        Warn(node, ReservedMessage(name) + "車両のスイッチ (通過標識灯など) なら、Vehicle \"パターン\"{ … } の中に書きます。");
+                    else
+                        Warn(node, ReservedMessage(name));
                     return;
                 }
 

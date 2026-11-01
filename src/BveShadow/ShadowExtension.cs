@@ -724,6 +724,9 @@ namespace BveShadow
         /// <summary>
         /// 自列車が前のフレームから 100 m を超えて動いたら、ジャンプとして描画側へ知らせます。路線の指定が無い路線でも見分けます。
         /// 跳ぶ前の場所の「地上か地下か」を跳んだ先へ持ち越さないためです (地上から地下の駅へ跳んだときなど)。
+        /// BveShadow が効いているフレームだけで追うので、切っている間に 100 m を超えて走ると、入れ直したフレームもジャンプとして知らせます
+        /// (描画側の持っている判定は切っている間に古くなっているので、そのほうが合います)。
+        /// 車両の灯火のジャンプ (キーで数える値を戻す) は、切っているフレームでも追う別の見分け (UpdateVehicleFrame の WatchVehicleInputs) です。
         /// </summary>
         private void DetectJump()
         {
@@ -731,10 +734,7 @@ namespace BveShadow
             try { location = BveHacker.IsScenarioCreated ? BveHacker.Scenario.VehicleLocation.Location : double.NaN; }
             catch (Exception) { location = double.NaN; }
             if (!double.IsNaN(LastFrameLocation) && !double.IsNaN(location) && Math.Abs(location - LastFrameLocation) > ZoneOverlay.JumpDistance)
-            {
                 Renderer.NotifyJump();
-                NotifyVehicleJump();
-            }
             LastFrameLocation = location;
         }
 

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Threading;
 
 namespace BveShadow.Core.Vehicles
@@ -7,6 +8,10 @@ namespace BveShadow.Core.Vehicles
     /// <list type="bullet">
     /// <item>BVE のキーの通知 (KeyDown・KeyUp) を受ける側 (AtsKeyWatcher) は、KeyDown と KeyUp を呼ぶだけです。
     /// 押し始めだけを数え、KeyUp が来るまでの KeyDown (押しっぱなしの繰り返し) は数えません。</item>
+    /// <item>KeyUp が届かなかったとき (押したまま別の窓へ移ったときなど) のために、押している印は 2 つの場合に外します。
+    /// BVE の画面が手前に無いと分かったとき (<see cref="ReleaseAll"/>) と、前の KeyDown から <see cref="RepeatGap"/> 秒より長くあいて KeyDown が来たときです。
+    /// 押しっぱなしの繰り返しは、Windows の設定でいちばん遅くても 1 秒ほどの間隔で来るので、それより長くあいた KeyDown は押し直しです。
+    /// プラグインも同じ KeyDown を受けるので、数えないとプラグインの値と食い違います。</item>
     /// <item>描き始めに Consume を 1 回呼ぶと、前の Consume から押し始めた回数が Presses に移ります。</item>
     /// <item>KeyWhen は Accept で当てます。偽のときに押した分は、受け付けずに捨てます。</item>
     /// </list>
@@ -18,11 +23,22 @@ namespace BveShadow.Core.Vehicles
         /// <summary>ATS キーの数です。番号は VehicleProfileCompiler.AtsKeyNames と同じ並びです。</summary>
         public const int KeyCount = 16;
 
+        /// <summary>
+        /// 押している間の KeyDown の間隔の上限 [秒] です。これより長くあいて来た KeyDown は、KeyUp が届かなかったとみなして押し始めと数えます。
+        /// Windows のキーの繰り返しは、いちばん遅い設定でも初めの 1 回が 1 秒ほど、そのあとは 0.4 秒ほどの間隔です。
+        /// </summary>
+        public const double RepeatGap = 1.5;
+
+        private static readonly long RepeatGapTicks = (long)(Stopwatch.Frequency * RepeatGap);
+
         /// <summary>前の Consume から押し始めた回数です (通知の側が足します)。</summary>
         private readonly int[] pending = new int[KeyCount];
 
-        /// <summary>今押しているかどうかです (通知の側だけが書きます)。</summary>
+        /// <summary>今押しているかどうかです (通知の側と ReleaseAll が書きます)。</summary>
         private readonly bool[] down = new bool[KeyCount];
+
+        /// <summary>最後に KeyDown が来た時刻 (Stopwatch の値) です。</summary>
+        private readonly long[] lastDown = new long[KeyCount];
 
         /// <summary>今のフレームで押し始めた回数です (Consume で決まります)。</summary>
         private readonly int[] presses = new int[KeyCount];
@@ -31,10 +47,18 @@ namespace BveShadow.Core.Vehicles
         public int PressedMask { get; private set; }
 
         /// <summary>BVE のキーの通知で、ATS キー key が押されました。範囲の外の番号は無視します。</summary>
-        public void KeyDown(int key)
+        public void KeyDown(int key) => KeyDown(key, Stopwatch.GetTimestamp());
+
+        /// <summary>
+        /// ATS キー key が、時刻 timestamp (Stopwatch の値) に押されました。押している間の繰り返しは数えません。
+        /// ただし前の KeyDown から <see cref="RepeatGap"/> 秒より長くあいていれば、KeyUp が届かなかったとみなして押し始めと数えます。
+        /// </summary>
+        public void KeyDown(int key, long timestamp)
         {
             if (key < 0 || key >= KeyCount) return;
-            if (down[key]) return;
+            long last = lastDown[key];
+            lastDown[key] = timestamp;
+            if (down[key] && timestamp - last <= RepeatGapTicks) return;
             down[key] = true;
             Interlocked.Increment(ref pending[key]);
         }
@@ -44,6 +68,15 @@ namespace BveShadow.Core.Vehicles
         {
             if (key < 0 || key >= KeyCount) return;
             down[key] = false;
+        }
+
+        /// <summary>
+        /// 押している印をすべて外します。BVE の画面が手前に無いと分かったときに呼びます。離したことの通知 (KeyUp) は手前の窓へ行き、BVE には届かないので、
+        /// 印が残ると、戻って次に押したときを押し始めと数えないためです。まだ当てていない押し始めは残します。
+        /// </summary>
+        public void ReleaseAll()
+        {
+            for (int key = 0; key < KeyCount; key++) down[key] = false;
         }
 
         /// <summary>今押しているかどうかです (通知で分かった範囲で)。</summary>

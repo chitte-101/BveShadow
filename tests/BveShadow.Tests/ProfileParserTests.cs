@@ -219,7 +219,8 @@ namespace BveShadow.Tests
             Assert.Equal(4, Warnings(diag).Count());
             Assert.Contains(diag.Messages, m => m.Text == "v1 では条件は使えません。この If の中身は当てません。");
             Assert.Contains(diag.Messages, m => m.Text == "v1 では条件は使えません。この ApplySwitch の中身は当てません。");
-            Assert.Contains(diag.Messages, m => m.Text == "v1 ではスイッチは使えません。この DefineSwitch は当てません。");
+            // BveShadow.user.txt では、車両のスイッチを書く所も添えます。
+            Assert.Contains(diag.Messages, m => m.Text == "v1 ではスイッチは使えません。この DefineSwitch は当てません。車両のスイッチ (通過標識灯など) なら、Vehicle \"パターン\"{ … } の中に書きます。");
             Assert.Empty(file.Zones);
             MaterialOp op = Assert.Single(file.Structures[0].Ops);
             Assert.Equal(MaterialKeyword.NoCastShadow, op.Keyword);

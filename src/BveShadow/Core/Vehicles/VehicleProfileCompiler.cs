@@ -1794,12 +1794,46 @@ namespace BveShadow.Core.Vehicles
                     Reject(child, Context.RailSimHeadlight);
                 }
 
-                string lamp = flare.SourceCoord.HasValue
-                    ? $"Lamp \"前照灯\"{{ Type = Headlight; SourceCoord = ({Fmt(flare.SourceCoord.Value.X)}, {Fmt(flare.SourceCoord.Value.Y)}, {Fmt(flare.SourceCoord.Value.Z)}); }}"
-                    : "Lamp \"前照灯\"{ Type = Headlight; SourceCoord = (x, y, z); }";
-                Info(node, $"『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。周りを照らすには Lamp を書きます: {lamp}");
+                Info(node, "『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。" + RailSimLampHint(flare));
                 File.RailSimHeadlights.Add(flare);
             }
+
+            /// <summary>
+            /// RailSim の Headlight から写せる Lamp の 1 行の知らせです。RailSim は灯ごとに Headlight を書き、Mirror が無いので、
+            /// 前を向いた Headlight ごとに名前を変えます (「前照灯」「前照灯 2」…。同じ名前で写すと、後の灯の位置で書き換えて 1 灯になるため)。
+            /// 先に書いた Headlight と左右対称なら、その Lamp に Mirror = yes; を足せば済むことを添えます。
+            /// 後ろを向いた Headlight (Direction の z が負) は、前照灯にはしません (尾灯などを前の端の前照灯として写さないため)。
+            /// </summary>
+            private string RailSimLampHint(RailSimHeadlightSpec flare)
+            {
+                if (IsRearFacing(flare))
+                    return "この Headlight は後ろを向いている (Direction の z が負) ので、前照灯の Lamp にはしません。尾灯なら、Type = Tail の Lamp を、後ろの端から外を向いて見た Position で書きます。";
+
+                int count = 0;
+                string mirrorOf = null;
+                foreach (RailSimHeadlightSpec previous in File.RailSimHeadlights)
+                {
+                    if (IsRearFacing(previous)) continue;
+                    count++;
+                    if (mirrorOf is null && flare.SourceCoord.HasValue && previous.SourceCoord.HasValue && Mirrors(previous.SourceCoord.Value, flare.SourceCoord.Value))
+                        mirrorOf = RailSimLampName(count);
+                }
+                string name = RailSimLampName(count + 1);
+                string lamp = flare.SourceCoord.HasValue
+                    ? $"Lamp \"{name}\"{{ Type = Headlight; SourceCoord = ({Fmt(flare.SourceCoord.Value.X)}, {Fmt(flare.SourceCoord.Value.Y)}, {Fmt(flare.SourceCoord.Value.Z)}); }}"
+                    : $"Lamp \"{name}\"{{ Type = Headlight; SourceCoord = (x, y, z); }}";
+                string text = "周りを照らすには Lamp を書きます: " + lamp;
+                if (mirrorOf != null) text += $" (Lamp「{mirrorOf}」と左右対称なので、Lamp「{mirrorOf}」に Mirror = yes; を足すなら、この行は要りません)";
+                return text;
+            }
+
+            private static string RailSimLampName(int index) => index <= 1 ? "前照灯" : "前照灯 " + index.ToString(CultureInfo.InvariantCulture);
+
+            private static bool IsRearFacing(RailSimHeadlightSpec flare) => flare.Direction.HasValue && flare.Direction.Value.Z < 0;
+
+            /// <summary>a と b が中心線をはさんで左右対称 (x の符号だけが逆で、中心線の上ではない) かどうかです。</summary>
+            private static bool Mirrors(Vector3 a, Vector3 b)
+                => Math.Abs(a.X) > 0.025f && Math.Abs(a.X + b.X) < 0.01f && Math.Abs(a.Y - b.Y) < 0.01f && Math.Abs(a.Z - b.Z) < 0.01f;
         }
     }
 }

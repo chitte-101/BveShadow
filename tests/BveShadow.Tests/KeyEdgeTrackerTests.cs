@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Threading.Tasks;
 
 using BveShadow.Core.Vehicles;
@@ -76,6 +77,65 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void AKeyDownAfterALongGapIsANewPress()
+        {
+            // KeyUp が届かなかったとき (押したまま別の窓へ移ったときなど) も、押し直しを数えます。プラグインも同じ KeyDown を受けるためです。
+            var keys = new KeyEdgeTracker();
+            long second = Stopwatch.Frequency;
+            keys.KeyDown(KeyD, 10 * second);
+            // 押しっぱなしの繰り返し (初めは 1 秒、そのあとは 0.03 秒おき) は数えません。
+            keys.KeyDown(KeyD, 11 * second);
+            keys.KeyDown(KeyD, 11 * second + second / 30);
+            keys.Consume();
+            Assert.Equal(1, keys.Presses(KeyD));
+            // KeyUp が届かないまま、2 秒あとに来た KeyDown は押し直しです。
+            keys.KeyDown(KeyD, 13 * second + second / 30);
+            keys.Consume();
+            Assert.Equal(1, keys.Presses(KeyD));
+            Assert.True(keys.IsDown(KeyD));
+        }
+
+        [Fact]
+        public void ReleaseAllCountsTheNextPress()
+        {
+            // BVE の画面が手前に無いと分かったら、押している印を外します (KeyUp は手前の窓へ行くため)。
+            var keys = new KeyEdgeTracker();
+            keys.KeyDown(KeyD);
+            keys.Consume();
+            keys.KeyDown(KeyE);
+            keys.ReleaseAll();
+            Assert.False(keys.IsDown(KeyD));
+            // まだ当てていない押し始めは残します。
+            keys.Consume();
+            Assert.Equal(1, keys.Presses(KeyE));
+            keys.KeyDown(KeyD);
+            keys.Consume();
+            Assert.Equal(1, keys.Presses(KeyD));
+        }
+
+        [Fact]
+        public void DrivingWithBveShadowOffIsNotAJump()
+        {
+            // キーで数える前照灯を点けたあと、BveShadow を切って走っても (距離程は毎フレーム渡します)、入れ直したときに Initial に戻しません。
+            VehicleLightState state = State("HeadlightState{ PowerKey = D; BeamKey = E; Initial = Off; }");
+            var keys = new KeyEdgeTracker();
+            Press(keys, KeyD);
+            Assert.False(state.NoteLocation(1000));
+            Assert.Equal(HeadlightMode.Low, Step(state, null, keys));
+            for (int frame = 1; frame <= 300; frame++) Assert.False(state.NoteLocation(1000 + frame));
+            Assert.Equal(HeadlightMode.Low, Step(state, null, keys));
+
+            // 100 m を超えて跳んだらジャンプです (戻すのは NotifyJump)。ちょうど 100 m はジャンプではありません。
+            Assert.False(state.NoteLocation(1400));
+            Assert.True(state.NoteLocation(1500.5));
+            Assert.True(state.NotifyJump(keys));
+            Assert.Equal(HeadlightMode.Off, Step(state, null, keys));
+            // 距離程が分からないフレームの次は、ジャンプとみなしません。
+            Assert.False(state.NoteLocation(double.NaN));
+            Assert.False(state.NoteLocation(5000));
+        }
+
+        [Fact]
         public async Task KeysFromAnotherThreadAreCounted()
         {
             var keys = new KeyEdgeTracker();
@@ -113,6 +173,7 @@ namespace BveShadow.Tests
             {
                 keys.KeyDown(i % KeyEdgeTracker.KeyCount);
                 if ((i & 1) == 0) keys.KeyUp(i % KeyEdgeTracker.KeyCount);
+                if ((i & 7) == 0) keys.ReleaseAll();
                 keys.Consume();
                 total += keys.Accept(i % KeyEdgeTracker.KeyCount, LampCondition.None, new ConditionContext());
             }

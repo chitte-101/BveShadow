@@ -426,6 +426,12 @@ namespace BveShadow.Tests
             VehicleOrigin viewPoint = VehicleOrigin.Resolve(none, Kq1000, Settings("VehicleOrigin = viewpoint"));
             Assert.Equal(VehicleOriginSource.ViewPoint, viewPoint.Source);
             Assert.Equal(1.2f, viewPoint.EyeToFront, 6);
+            Assert.Equal(-0.8f, viewPoint.EyeOffset, 6);
+            // 指定の無い車両では、変わるのは前の端と中心線だけで、自車の影の箱の寸法は ini のままです (描き始めにこの原点を TrainOrigin に渡します)。
+            VehicleOrigin iniBox = VehicleOrigin.FromSettings(Settings("VehicleOrigin = viewpoint"));
+            Assert.Equal(iniBox.BoxWidth, viewPoint.BoxWidth);
+            Assert.Equal(iniBox.BoxHeight, viewPoint.BoxHeight);
+            Assert.Equal(iniBox.BoxLength, viewPoint.BoxLength);
             // ini: 指定があっても ini です。
             VehicleOrigin ini = VehicleOrigin.Resolve(profile, Kq1000, Settings("VehicleOrigin = ini", "OwnTrainNose = 1.8"));
             Assert.Equal(VehicleOriginSource.Ini, ini.Source);

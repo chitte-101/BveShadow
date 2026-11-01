@@ -1,3 +1,4 @@
+using System;
 using System.Linq;
 using System.Numerics;
 using System.Text;
@@ -306,6 +307,33 @@ namespace BveShadow.Tests
             Assert.Contains("『GroupCommon』は受け付けるだけです (自列車は 1 編成なので使いません)。", infos);
             Assert.Contains("『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。周りを照らすには Lamp を書きます: "
                 + "Lamp \"前照灯\"{ Type = Headlight; SourceCoord = (-0.8, 1.65, 9.97); }", infos);
+        }
+
+        [Fact]
+        public void RailSimHeadlightHintsGetTheirOwnNamesAndSkipRearFacingFlares()
+        {
+            // RailSim は灯ごとに Headlight を書き、Mirror が無いので、写す行の名前を変えます (同じ名前で写すと 1 灯に重なるため)。
+            LoadBody(
+                "TrainInfo{ FrontLimit = 10.3; }\n"
+                + "Headlight{ SourceCoord = (0.8, 1.65, 9.97); Direction = (0, 0, 1); }\n"
+                + "Headlight{ SourceCoord = (-0.8, 1.65, 9.97); Direction = (0, 0, 1); }\n"
+                + "Headlight{ SourceCoord = (0.75, 1.2, -10); Direction = (0, 0, -1); }\n"
+                + "Headlight{ SourceCoord = (1.04, 3.1, 9.9); }\n",
+                out ProfileDiagnostics diag);
+
+            NoWarnings(diag);
+            string[] hints = Texts(diag, ProfileSeverity.Info).Where(t => t.StartsWith("『Headlight』", StringComparison.Ordinal)).ToArray();
+            Assert.Equal(new[]
+            {
+                "『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。周りを照らすには Lamp を書きます: "
+                    + "Lamp \"前照灯\"{ Type = Headlight; SourceCoord = (0.8, 1.65, 9.97); }",
+                "『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。周りを照らすには Lamp を書きます: "
+                    + "Lamp \"前照灯 2\"{ Type = Headlight; SourceCoord = (-0.8, 1.65, 9.97); } (Lamp「前照灯」と左右対称なので、Lamp「前照灯」に Mirror = yes; を足すなら、この行は要りません)",
+                "『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。この Headlight は後ろを向いている (Direction の z が負) ので、前照灯の Lamp にはしません。"
+                    + "尾灯なら、Type = Tail の Lamp を、後ろの端から外を向いて見た Position で書きます。",
+                "『Headlight』は RailSim のレンズフレアの語です (v1 では描きません)。周りを照らすには Lamp を書きます: "
+                    + "Lamp \"前照灯 3\"{ Type = Headlight; SourceCoord = (1.04, 3.1, 9.9); }",
+            }, hints);
         }
 
         [Fact]

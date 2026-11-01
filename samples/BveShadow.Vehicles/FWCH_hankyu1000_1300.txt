@@ -47,5 +47,7 @@ HidePanel "ハイとローの光の絵"{
     Subject = ats103, ats106;
     Image = "HighBeam.png", "LowBeam.png";
 }
-// パネルが 1 枚だけなら、次のように番号で書いても同じです。
-// HidePanel "光の絵"{ Panel = "Panel\1000\1000F.txt"; Element = 31, 32; }
+// パネル 1 枚だけに当てるなら、番号でも書けます。ただし HankyuTrainPack にも同じ名前のパネル
+// (Panel\1000\1000F.txt) があり、そこでは 31・32 番は別の部品 (運転台の絵と ats107 の表示灯) です。
+// Panel はパックの名前から書き、Image も添えます (番号の指す部品の画像が違えば、隠さずに警告します)。
+// HidePanel "光の絵"{ Panel = "FWCH\hankyu1000_1300\Panel\1000\1000F.txt"; Element = 31, 32; Image = "HighBeam.png", "LowBeam.png"; }

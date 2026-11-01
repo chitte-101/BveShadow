@@ -153,6 +153,60 @@ namespace BveShadow.Tests
             Assert.False(state.IsLit(marker));
         }
 
+        /// <summary>docs/vehicle-syntax.md 11 章の BveShadow.user.txt の例 (京急新1000 を絞る Vehicle ブロックのあるもの) です。</summary>
+        private static VehicleProfileFile DocUserExample()
+        {
+            string[] lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "vehicle-syntax.md"));
+            var block = new List<string>();
+            bool inside = false, found = false;
+            foreach (string line in lines)
+            {
+                if (line.TrimStart().StartsWith("```", StringComparison.Ordinal))
+                {
+                    found = inside && block.Any(l => l.Contains("PluginType = User;")) && block.Any(l => l.Contains("KEIKYU1000s_VehiclePac"));
+                    if (found) break;
+                    inside = !inside;
+                    block.Clear();
+                    continue;
+                }
+                if (inside) block.Add(line);
+            }
+            Assert.True(found, "文書に BveShadow.user.txt の例が見つかりません。");
+            var diag = new ProfileDiagnostics();
+            VehicleProfileFile file = VehicleProfileCompiler.Load(System.Text.Encoding.UTF8.GetBytes(string.Join("\n", block)), "BveShadow.user.txt", VehicleLayer.V4User, diag);
+            Assert.True(diag.Messages.All(m => m.Severity == ProfileSeverity.Info), string.Join(Environment.NewLine, diag.Messages.Select(m => m.ToString())));
+            Assert.NotNull(file);
+            return file;
+        }
+
+        [Fact]
+        public void RedballoonUserExampleKeepsTheCabPictureAndLightsTheMarker()
+        {
+            // 文書の BveShadow.user.txt の例は、見本の HidePanel と同梱のプリセットの HidePanel の両方を止めるので、光の絵 hdlight2.png が残ります。
+            VehicleIdentity identity = Vehicle(@"redballoon\KEIKYU1000s_VehiclePac\Vehicle_M\1325_2016.txt", Kq1000Panel,
+                @"redballoon\KEIKYU1000s_VehiclePac\C-ATS\C_ATS.dll", "e1d0a625973f0000aaaabbbbccccdddd");
+            VehicleLightPlan plan = Build(identity, CatsPreset, Redballoon, DocUserExample());
+            Assert.Empty(plan.HidePanels);
+            Assert.Empty(Hidden(plan, Kq1000Text, Kq1000Panel));
+
+            // 見本の HidePanel だけを止めても、プリセットの HidePanel が同じ絵を隠します (文書の例で両方を止める理由)。
+            var diag = new ProfileDiagnostics();
+            VehicleProfileFile onlySample = VehicleProfileCompiler.Load(System.Text.Encoding.UTF8.GetBytes(UserHeader
+                + "Vehicle \"redballoon\\KEIKYU1000s_VehiclePac\\*\\*.txt\"{ HidePanel \"前照灯の光の絵\"{ Active = no; } }"), "BveShadow.user.txt", VehicleLayer.V4User, diag);
+            Assert.Equal(new[] { "hdlight2.png" }, Hidden(Build(identity, CatsPreset, Redballoon, onlySample), Kq1000Text, Kq1000Panel));
+
+            // 前照灯の明るさはビームの Intensity で変わり、灯の Intensity (重み) は 1 のままです。色は灯の Color です。
+            Assert.Equal(0.8f, plan.HighBeam.Intensity);
+            Assert.Equal(0.64f, plan.LowBeam.Intensity);
+            Assert.All(plan.Lamps.Where(l => l.Type == LampType.Headlight), l => Assert.Equal(5000f, l.Kelvin));
+
+            // Vehicle ブロックの中の DefineSwitch で、通過標識灯は初めから点いています。
+            var state = new VehicleLightState(plan);
+            Step(state, PanelValues(45, 0));
+            Assert.True(state.IsLit(LampIndex(state, "通過標識灯")));
+            Assert.True(state.IsLit(LampIndex(state, "通過標識灯", mirrored: true)));
+        }
+
         // ---- 阪急1000・1300 (FWCH) ---------------------------------------------------
 
         [Fact]
@@ -182,6 +236,21 @@ namespace BveShadow.Tests
             Assert.Equal(HeadlightMode.Low, Step(state, PanelValues(103, 1), high: true));
             Assert.Equal(HeadlightMode.High, Step(state, PanelValues(106, 1)));
             Assert.Equal(HeadlightMode.Off, Step(state, PanelValues(), high: true));
+        }
+
+        [Fact]
+        public void FwchNumberedAlternativeOnlyMatchesTheFwchPanel()
+        {
+            // 見本の終わりのコメントにある、番号で書く HidePanel の例です。警告なしに読めて、Panel はパックの名前から比べるので、
+            // HankyuTrainPack の同じ名前のパネル (Panel\1000\1000F.txt) には当たりません。
+            string line = File.ReadAllLines(VehicleSamplePath("FWCH_hankyu1000_1300.txt")).Single(l => l.StartsWith("// HidePanel", StringComparison.Ordinal)).Substring(3);
+            var diag = new ProfileDiagnostics();
+            VehicleProfileFile file = VehicleProfileCompiler.Load(System.Text.Encoding.UTF8.GetBytes(VehicleHeader + line), "BveShadow.Vehicle.txt", VehicleLayer.V1Author, diag);
+            Assert.True(diag.Messages.All(m => m.Severity == ProfileSeverity.Info), string.Join(Environment.NewLine, diag.Messages.Select(m => m.ToString())));
+            HidePanelSpec hide = Assert.Single(file.HidePanels);
+            Assert.True(PathPattern.MatchSuffix(hide.Panels[0], Root + @"FWCH\hankyu1000_1300\Panel\1000\1000F.txt"));
+            Assert.False(PathPattern.MatchSuffix(hide.Panels[0], Root + @"HankyuTrainPack\J9\HK1000_1300\Panel\1000\1000F.txt"));
+            Assert.Equal(new[] { "HighBeam.png", "LowBeam.png" }, hide.Images);
         }
 
         // ---- 京急600 (KEIHIN) --------------------------------------------------------

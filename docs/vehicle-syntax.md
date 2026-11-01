@@ -303,7 +303,7 @@ Car{
 | `VehicleOrigin` | 決め方 |
 |---|---|
 | `auto` (既定) | 車両の指定 (V1・V2・V4。プリセットだけのときは含めません) が当たり、`[ViewPoint]` が読めれば、`EyeToFront = −ViewPoint.Z`、`EyeOffset = ViewPoint.X`。それ以外は今までどおり (`EyeToFront` = ini の `OwnTrainNose`、`EyeOffset` = 0) |
-| `viewpoint` | `[ViewPoint]` が読めれば、いつもそこから |
+| `viewpoint` | `[ViewPoint]` が読めれば、いつもそこから (指定もプリセットも当たらない車両でも、ini の 2 灯と自車の影の箱をそこから置きます) |
 | `ini` | いつも今までどおり |
 
 - `Car` に数を書いた欄は、`VehicleOrigin` によらず、いつもその値を使います。
@@ -441,8 +441,9 @@ HeadlightState{
 **キーで追う (予備)**: プラグインが状態をパネルに出していない車両では、ATS キーを数えて状態を追えます。
 
 - BVE のキーの通知 (キーボードの割り当てと、入力機器の ATS ボタンの両方が通ります) を受け、押し始めだけを数えます。押しっぱなしは 1 回です。BveShadow はキーを送りも横取りもしません。
+- キーを押したまま別の窓へ移ると、離したことの通知が BVE に届きません。そのため、BVE の画面が手前に無いと分かったら押している印を外し、戻って次に押したときを数えます。前の通知から 1.5 秒より長くあいて同じキーの通知が来たときも、押し直しと数えます (プラグインも同じ通知を受けるので、数えないと食い違うためです)。
 - `PowerKey` は押すたびに消灯と点灯を入れ替え、点けるときは前のビームに戻します。`BeamKey` は、点いている間だけローとハイを入れ替えます。
-- シナリオを開いたときと駅ジャンプのあとは、`Initial` から数えます。
+- シナリオを開いたときと駅ジャンプのあとは、`Initial` から数えます。Ctrl+S などで BveShadow を切っている間もキーを数え、駅ジャンプも見分けるので、切っている間に走っても、入れ直したときに `Initial` へ戻すことはありません。
 - パネルの条件 (`On`・`Off`・`Low`・`High`) とキーを両方書いたら、状態はパネルの値で決めます。キーは、ログに「ATS L (0 キー)」と出すことと、VehicleDebug の知らせ (15.2) にだけ使います。
 
 キーで追えないもの (パネルの値で書いてください):
@@ -581,14 +582,14 @@ HidePanel "前照灯の光の絵"{
 
 - **その瞬間に光っているか (夜・トンネル・プラグインの状態) では決めません。** 昼の屋外では BveShadow も前照灯を描かないので、光の絵も光もありません。これは実物に近い見え方です。C-ATS の光の絵は消灯のコマが無く、昼もうっすら出ていたので、むしろ直ります。
 - `Replaces` が指す種類の灯がこの車両に無ければ (前照灯をすべて `Active = no` で止めた、急行灯を書いていないなど)、警告してその HidePanel を使いません。BveShadow が代わりの光を描かないのに、光の絵だけが消えてしまうためです。
-- プリセット (V0) の HidePanel は、`VehiclePanelHide = auto` のときだけ使います (`profile` なら V1・V2・V4 だけです)。
+- プリセット (V0) の HidePanel は、`VehiclePanelHide = auto` のときだけ使います (`profile` なら V1・V2・V4 だけです)。プリセットの HidePanel を同じ名前で書き換えて、部品の選び方 (`Element`・`Line`・`Subject`・`Image`・`Panel`・`Kind`・`Coverage`) を書いたものは、書いたファイルの層の HidePanel として扱います (`profile` でも使います)。`Active` や `Replaces` だけを書き換えたものは、プリセットのままです。
 
 | 操作 | パネル |
 |---|---|
 | Ctrl+S・`Bypass`・BveEx の入り切り | 次のフレームで元の絵に戻ります |
 | 一時停止の画面の「車両の灯火の指定」で「光の絵を隠さずに使う」か「使わない」/ ini の `VehiclePanelHide = off` | 同上 |
 | 一時停止の画面の「前照灯」で「消す」 | `Replaces = Headlight` の部品は元の絵に戻ります (BveShadow が描かないなら、車両の表現に戻します) |
-| BveShadow.user.txt の `HidePanel "…"{ Active = no; }` | シナリオを開き直すと元の絵になります |
+| BveShadow.user.txt の `HidePanel "…"{ Active = no; }` | シナリオを開き直すと元の絵になります。同じ部品をほかの名前の HidePanel (同梱のプリセットの分など) も隠していれば、それも止めます (11 章の例) |
 | シナリオを閉じる・BveShadow が止まる | 隠す集合を捨てます |
 
 ### 10.5 パネルを壊さない守り
@@ -621,7 +622,7 @@ mikangogo 氏の PanelView と、PanelViewEX の別の窓に出した運転台�
 
 - `Lamp`・`HidePanel`・`DefineSwitch`: 同じ名前があれば、書いた欄だけを置き換えます。`Active = no;` で止め、`Active = yes;` で戻します。相手が無ければ新しく足します (`Lamp` は `Type` と位置が無ければ足さず、情報を出します)。
 - `Car`・`HighBeam`・`LowBeam`・`HeadlightState`: 車両に 1 つずつです。欄ごとに上の層が勝ちます。
-- 同じ層の別のファイルに、同じ名前のブロックか、同じ 1 つずつのブロックがあれば、後のファイルを使って警告します。ただし `HidePanel` は両方を使います (隠す部品を合わせるだけで、害が無いためです)。
+- 同じ層の別のファイルに、同じ名前のブロックか、同じ 1 つずつのブロックがあれば、後のファイルを使って警告します。ただし `HidePanel` は両方を使います (隠す部品を合わせるだけで、害が無いためです)。下の層に同じ名前の `HidePanel` があるときも同じで、同じ層の 2 つのファイルの書き換えは、それぞれ下の層の `HidePanel` に重ねた別の `HidePanel` になり、両方を使います。
 - 下の層のブロックを書き換えたときは、情報「… (ファイル:行) を書き換えました。」を出します。
 - 暗黙の前照灯 (`Lamp "Headlight"`) は、BveShadow.user.txt の `Lamp "Headlight"{ … }` だけで書き換えられます。作者のファイルで `Lamp "Headlight"` と書くと、新しい前照灯になります。どの層にも `Type = Headlight` の灯が無いときだけ、暗黙の前照灯を使います (`Active = no` の灯も、あるものとして数えます)。
 - 重ねるのは、シナリオを開いたときに 1 回だけです。
@@ -635,15 +636,22 @@ PluginHeader{
 }
 
 Vehicle "redballoon\KEIKYU1000s_VehiclePac\*\*.txt"{
-    Lamp "前照灯"{ Intensity = 0.8; Color = 5000; }      // 名前で書き換え (書いた欄だけ)
+    Lamp "前照灯"{ Color = 5000; }                       // 名前で書き換え (書いた欄だけ。ここでは色だけ)
+    HighBeam{ Intensity = 0.8; }                         // 前照灯を少し暗くする (明るさはビームの Intensity で決まる)
+    LowBeam{ Intensity = 0.64; }
     DefineSwitch "通過標識灯"{ Initial = "点灯"; }       // 快特として走るので点けておく
     HidePanel "前照灯の光の絵"{ Active = no; }            // 見比べのため、パネルの絵を残す
+    HidePanel "C-ATS の前照灯の光の絵"{ Active = no; }    // 同じ部品を隠す、同梱のプリセットの分も止める
 }
-Vehicle{                                                  // すべての車両
+Vehicle{                                                  // すべての車両 (下の注意)
     Lamp "Headlight"{ Color = led; }                      // 指定の無い車両の暗黙の前照灯
 }
 ```
 
+- 車両の文は、`Vehicle "パターン"{ … }` (パターンを書かなければすべての車両) の中にだけ書けます。その外に書いた `DefineSwitch` や `Lamp` は、車両には当てません (路線の段が警告を出します)。
+- 前照灯 (`Type = Headlight`) の `Lamp` の `Intensity` は、灯どうしの重みです。左右対称の 2 灯で書き換えても、明るさは変わりません。前照灯を暗くするには、この例のように `HighBeam`・`LowBeam` の `Intensity` (既定はハイ 1、ロー 0.8) を書くか、すべての車両なら BveShadow.ini の `HeadlightIntensity` を使います。
+- 光の絵を残すには、その部品を隠している HidePanel をすべて止めます。京急新1000 は同梱のプリセット (`Presets\C-ATS.txt`) にも当たり、プリセットの HidePanel「C-ATS の前照灯の光の絵」も同じ部品 (`hdlight*.png`) を隠すので、例では両方を止めています。どの HidePanel がどの部品を隠すかは、BveShadow.log の「HidePanel「…」(層、…) → 部品 … 個」の行で分かります。プリセットの分だけをまとめて止めるなら ini の `VehiclePanelHide = profile`、この車両の光の絵をすべて残すなら一時停止の画面の「車両の灯火の指定」で「光の絵を隠さずに使う」です。
+- `Vehicle{ … }` (すべての車両) に書くと、指定もプリセットも無かった車両も、車両の指定を使う車両になります。`VehicleOrigin = auto` (既定) では、灯と自車の影の箱の前の端と中心線を `[ViewPoint]` から決めるので (6 章)、前照灯の位置が今までと変わり、一時停止の画面に「車両の灯火の指定」が出ます。前照灯の色を変えたいだけなら、ini の `HeadlightColor` か、一時停止の画面の「前照灯の色」を使います。置き方を今までどおりにしたまま書くなら、ini を `VehicleOrigin = ini` にします (指定のある車両の置き方も今までどおりになります)。
 - 路線の指定の文 (`Zone`・`Structure`) も、同じ BveShadow.user.txt に書けます。路線の段はそちらだけを、車両の段は `Vehicle` ブロックだけを読みます。
 
 ---
@@ -903,7 +911,7 @@ HidePanel "前照灯の光の絵"{
 }
 ```
 
-通過標識灯は、一時停止の画面の「急行灯・尾灯の光」で「点ける」を選ぶか、BveShadow.user.txt に `DefineSwitch "通過標識灯"{ Initial = "点灯"; }` と書くと点きます (種別で決まる灯は、v1 では `Initial` か一時停止の画面で選びます)。
+通過標識灯は、一時停止の画面の「急行灯・尾灯の光」で「点ける」を選ぶか、BveShadow.user.txt に `Vehicle "redballoon\KEIKYU1000s_VehiclePac\*\*.txt"{ DefineSwitch "通過標識灯"{ Initial = "点灯"; } }` と書くと点きます (種別で決まる灯は、v1 では `Initial` か一時停止の画面で選びます)。BveShadow.user.txt の車両の文は、`Vehicle` ブロックの中にだけ書けます (11 章)。
 
 ### 16.2 阪急1000系・1300系 (FWCH 氏) — パネルで光を描いている車両
 
@@ -929,7 +937,9 @@ HidePanel "ハイとローの光の絵"{
     Subject = ats103, ats106;
     Image = "HighBeam.png", "LowBeam.png";
 }
-// パネル 1 枚だけなら: HidePanel "光の絵"{ Panel = "Panel\1000\1000F.txt"; Element = 31, 32; }
+// パネル 1 枚だけなら番号でも書けます。HankyuTrainPack にも同じ名前の Panel\1000\1000F.txt があり、31・32 番は別の部品なので、
+// Panel はパックの名前から書き、Image も添えます (番号の指す部品の画像が違えば、隠さずに警告します):
+// HidePanel "光の絵"{ Panel = "FWCH\hankyu1000_1300\Panel\1000\1000F.txt"; Element = 31, 32; Image = "HighBeam.png", "LowBeam.png"; }
 ```
 
 プラグインのキーは文書が見つからず分かりませんが、パネルの値に合わせるので、利用者は車両のキーをそのまま押せば BveShadow の前照灯も切り替わります。
@@ -994,6 +1004,8 @@ Headlight{ SourceCoord = (0.85, 1.2, 9.97); Direction = (0, 0, 1); }
 ```
 
 `SourceCoord` の z は `FrontLimit` (10.3) を引いて −0.33 m (前の端の面の 0.33 m 奥) になります。
+
+RailSim は灯ごとに `Headlight` を書き、`Mirror` がありません。何個も貼ると、前を向いたものは `Lamp "前照灯"`、`Lamp "前照灯 2"` … と名前を変えた行が出ます (同じ名前で写すと、後の灯の位置で書き換えて 1 灯になるためです)。先に書いた `Headlight` と左右対称なら、その `Lamp` に `Mirror = yes;` を足せば済むことも添えます。後ろを向いたもの (`Direction` の z が負) は、前照灯の行を出しません。尾灯なら `Type = Tail` の `Lamp` を、後ろの端から外を向いて見た `Position` で書きます。
 
 ---
 

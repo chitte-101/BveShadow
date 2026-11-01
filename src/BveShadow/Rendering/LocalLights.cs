@@ -143,20 +143,23 @@ namespace BveShadow.Rendering
             LastTunnelFactor = tunnel;
             bool headlightForced = Settings.Headlight == "on";
             bool headlightOn = Settings.Headlight != "off" && Settings.HeadlightIntensity > 0 && !VehicleHeadlightOff;
-            // 昼の屋外では描きません (前照灯をいつも点ける指定のときを除きます)。
-            if (night < 0.002f && tunnel < 0.002f && !headlightForced) return;
-
-            if (LocalLightShader is null) LocalLightShader = ShaderSet.Compile(device, "LocalLight.hlsl");
 
             // 灯は、線路に沿った軸 (VehicleSpace) で、自列車の前の端から置きます。車両の灯火の指定が無ければ、今までどおり ini の 2 灯
             // (前の端は OwnTrainNose、左右はカメラの中心、レールから HeadlightHeight の高さ) で、値は今と float のビットまで同じです。
+            // 原点は、指定が無くても ini の VehicleOrigin = viewpoint なら [ViewPoint] からです (TrainOrigin。無ければ ini)。
             VehicleLightOutput vehicle = Vehicle.Active ? Vehicle : VehicleLightOutput.FromSettings(Settings, HighBeam);
-            VehicleOrigin origin = Vehicle.Active ? CurrentTrainOrigin : VehicleOrigin.FromSettings(Settings);
+            VehicleOrigin origin = CurrentTrainOrigin;
             VehicleSpace space = VehicleSpace.Create(scene.HasStableSpace, scene.BlockFromCamera, scene.Projection.Forward, in origin);
             // 前照灯の群は、点いている灯を 2 灯にまとめたものです (BeamPacker)。ハイ・ローの円すいと届く距離は車両の HighBeam・LowBeam
             // (書いていなければ今の式) です。ハイビームはほぼ水平に遠くまで、狭く照らし、ロービームは下へ向けて手前を広めに照らします。
             HeadlightFrame head = HeadlightFrame.From(in vehicle, in space);
             headlightOn = headlightOn && head.Count > 0;
+
+            // 昼の屋外では描きません。前照灯をいつも点ける指定 (Headlight = on) でも、車両の前照灯が消灯か、点いている灯が無ければ足す光が無いので描きません
+            // (シェーダーでは路線の光源とにじみは夜とトンネルの度合い、前照灯は g_HeadPos.w が 0 なら何も足しません)。
+            if (night < 0.002f && tunnel < 0.002f && !(headlightForced && headlightOn && scale > 0)) return;
+
+            if (LocalLightShader is null) LocalLightShader = ShaderSet.Compile(device, "LocalLight.hlsl");
             float headRange = head.Range;
 
             GatherLights(device, draws, scene, in vehicle, in space);

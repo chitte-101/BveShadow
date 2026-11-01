@@ -229,6 +229,59 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void SameLayerHidePanelsOverALowerLayerAreBothUsed()
+        {
+            // 下の層 (プリセット) に同じ名前があっても、同じ層の 2 つのファイルの書き換えは両方を使います。
+            // 後のファイルが前のファイルの選び方を上書きすると、前のファイルが隠したかった部品 (b.png) が残ってしまいます。
+            var diag = new ProfileDiagnostics();
+            VehicleProfileFile preset = File("Target{ AtsModule = \"C_ATS.dll\"; AtsModuleHash = \"e1d0a625973f\"; }\n"
+                + "HidePanel \"X\"{ Subject = ats45; Image = \"a.png\"; }", VehicleLayer.V0Preset, "p.txt", diag);
+            VehicleProfileFile a = File("Target{ Vehicle = \"*.txt\"; }\nHidePanel \"X\"{ Image = \"b.png\"; }", VehicleLayer.V2Distribution, "a.txt", diag);
+            VehicleProfileFile b = File("Target{ Vehicle = \"*.txt\"; }\nHidePanel \"X\"{ Image = \"c.png\"; }", VehicleLayer.V2Distribution, "b.txt", diag);
+
+            VehicleLightPlan plan = Build(diag, preset, a, b);
+
+            Assert.Equal(new[] { "b.png", "c.png" }, plan.HidePanels.Select(h => Assert.Single(h.Images)));
+            // どちらもプリセットの Subject を受け継ぎ、選び方を書いた V2 の HidePanel です (VehiclePanelHide = profile でも使います)。
+            Assert.All(plan.HidePanels, h => Assert.Equal(new[] { "ats45" }, h.Subjects));
+            Assert.All(plan.HidePanels, h => Assert.Equal(VehicleLayer.V2Distribution, h.Layer));
+            Assert.Equal(new[] { "a.txt", "b.txt" }, plan.HidePanels.Select(h => h.File));
+            Assert.Contains("HidePanel「X」は同じ層のほかのファイルでも書き換えています。どちらも使います (隠す部品を合わせます)。", Texts(diag, ProfileSeverity.Info));
+            Assert.Empty(Texts(diag, ProfileSeverity.Warning));
+
+            // 同じ層の 3 つ目のファイルも、写しの方ではなく下の層の HidePanel から作ります。
+            VehicleProfileFile c = File("Target{ Vehicle = \"*.txt\"; }\nHidePanel \"X\"{ Coverage = 30; }", VehicleLayer.V2Distribution, "c.txt", diag);
+            VehicleLightPlan three = Build(diag, preset, a, b, c);
+            Assert.Equal(new[] { "b.png", "c.png", "a.png" }, three.HidePanels.Select(h => Assert.Single(h.Images)));
+            Assert.Equal(new double?[] { null, null, 30 }, three.HidePanels.Select(h => h.Coverage));
+
+            // 上の層 (V4) の書き換えは、全部に当たります。
+            VehicleProfileFile user = File("Vehicle{ HidePanel \"X\"{ Active = no; } }", VehicleLayer.V4User, "BveShadow.user.txt", diag);
+            Assert.Empty(Build(diag, preset, a, b, user).HidePanels);
+        }
+
+        [Fact]
+        public void HidePanelLayerFollowsTheLayerThatWroteTheSelectors()
+        {
+            var diag = new ProfileDiagnostics();
+            VehicleProfileFile preset = File("Target{ AtsModule = \"C_ATS.dll\"; AtsModuleHash = \"e1d0a625973f\"; }\n"
+                + "HidePanel \"X\"{ Subject = ats45; Coverage = 25; Replaces = Headlight; }", VehicleLayer.V0Preset, "p.txt", diag);
+
+            // Active や Replaces だけの書き換えは、プリセットのままです。
+            VehicleProfileFile replaces = File("Vehicle{ HidePanel \"X\"{ Replaces = Always; Active = yes; } }", VehicleLayer.V4User, "BveShadow.user.txt", diag);
+            HidePanelPlan kept = Assert.Single(Build(diag, preset, replaces).HidePanels);
+            Assert.Equal(VehicleLayer.V0Preset, kept.Layer);
+            Assert.Equal(ReplacesKind.Always, kept.Replaces);
+
+            // 選び方を書いたら、書いた層の HidePanel です。
+            VehicleProfileFile image = File("Vehicle{ HidePanel \"X\"{ Image = \"hd*.png\"; } }", VehicleLayer.V4User, "BveShadow.user.txt", diag);
+            HidePanelPlan moved = Assert.Single(Build(diag, preset, image).HidePanels);
+            Assert.Equal(VehicleLayer.V4User, moved.Layer);
+            Assert.Equal(new[] { "ats45" }, moved.Subjects);
+            Assert.Equal(new[] { "hd*.png" }, moved.Images);
+        }
+
+        [Fact]
         public void LampsWithoutTypeOrPlaceAreNotAdded()
         {
             VehicleLightPlan plan = Plan("Lamp \"急行灯\"{ Position = 0.95, 1.55, -0.3; }\nLamp \"x\"{ Type = Marker; }", out ProfileDiagnostics diag);

@@ -51,8 +51,9 @@ Lamp "前照灯"{
 }
 
 // C-ATS は通過標識灯を扱わないので、BveShadow のスイッチにします。
-// 点けるには、一時停止の画面の「急行灯・尾灯の光」で「点ける」を選ぶか、
-// BveShadow.user.txt に DefineSwitch "通過標識灯"{ Initial = "点灯"; } と書きます。
+// 点けるには、一時停止の画面の「急行灯・尾灯の光」で「点ける」を選ぶか、BveShadow.user.txt に
+// 次のように Vehicle ブロックで車両を絞って書きます (Vehicle ブロックの外に書いた文は、車両には当てません)。
+//   Vehicle "redballoon\KEIKYU1000s_VehiclePac\*\*.txt"{ DefineSwitch "通過標識灯"{ Initial = "点灯"; } }
 DefineSwitch "通過標識灯"{
     Entry = "消灯";
     Entry = "点灯";

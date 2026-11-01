@@ -170,6 +170,9 @@ namespace BveShadow.Core.Vehicles
         private HeadlightMode? pinned;
         private bool updated;
 
+        /// <summary>前のフレームの自列車の距離程 [m] です (NoteLocation)。分からなければ NaN です。</summary>
+        private double lastLocation = double.NaN;
+
         /// <summary>計画から状態を作ります。キーで数える値と、出どころの無いスイッチは Initial から始めます。</summary>
         public VehicleLightState(VehicleLightPlan plan)
         {
@@ -363,6 +366,23 @@ namespace BveShadow.Core.Vehicles
 
         /// <summary>TS HUD の「車両に合わせる」です。固定をやめ、車両の状態 (分からなければ BveShadow の切り替え) に戻します。</summary>
         public void FollowVehicle() => pinned = null;
+
+        /// <summary>前のフレームからこれを超えて動いたら駅ジャンプとみなす距離 [m] です (路線の指定と描画の側の見分けと同じ 100 m)。</summary>
+        public const double JumpDistance = Profile.ZoneOverlay.JumpDistance;
+
+        /// <summary>
+        /// 描き始めに、BveShadow を切っているフレームも含めて毎フレーム、自列車の距離程 [m] を渡します。
+        /// 前のフレームから <see cref="JumpDistance"/> を超えて動いていたら、駅ジャンプとみなして真を返します (戻すのは呼ぶ側が <see cref="NotifyJump"/> で行います)。
+        /// キーで数える値は BveShadow を切っている間も数えるので、距離程も同じフレームで追います。描画の側のジャンプの見分け (BveShadow が効いているフレームだけで追う) を使うと、
+        /// 切っている間に走った距離を入れ直したときにジャンプと取り違え、プラグインと合っていた値を Initial に戻してしまうためです。
+        /// location が NaN (シナリオが無いなど) のフレームの次は、ジャンプとみなしません。確保しません。
+        /// </summary>
+        public bool NoteLocation(double location)
+        {
+            double last = lastLocation;
+            lastLocation = location;
+            return !double.IsNaN(last) && !double.IsNaN(location) && Math.Abs(location - last) > JumpDistance;
+        }
 
         /// <summary>
         /// 駅ジャンプのときに呼びます。キーで数える前照灯の値と AtsKey のスイッチを Initial に戻し、まだ当てていないキーの押し始めを捨てます。

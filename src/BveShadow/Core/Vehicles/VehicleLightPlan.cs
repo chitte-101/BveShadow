@@ -264,7 +264,10 @@ namespace BveShadow.Core.Vehicles
         /// <summary>Replaces = "Lamp の名前" のときの名前です。</summary>
         public string ReplacesLamp;
 
-        /// <summary>このブロックを最初に作った層です。プリセット (V0) の HidePanel は VehiclePanelHide = auto のときだけ使います。</summary>
+        /// <summary>
+        /// 隠す部品の選び方 (Element・Line・Subject・Image・Panel・Kind・Coverage) を最後に書いた層です。ふつうはこのブロックを作った層で、
+        /// Active や Replaces だけを書き換えても変わりません。プリセット (V0) の HidePanel は VehiclePanelHide = auto のときだけ使います。
+        /// </summary>
         public VehicleLayer Layer;
 
         public string File;
@@ -401,7 +404,32 @@ namespace BveShadow.Core.Vehicles
             public Source First;
             public Source Last;
 
+            /// <summary>
+            /// 隠す部品の選び方 (Element・Line・Subject・Image・Panel・Kind・Coverage) を最後に書いた層です。HidePanelPlan.Layer になります。
+            /// Active や Replaces だけの書き換えでは変わりません (プリセットを Active = yes で戻しても、プリセットのままです)。
+            /// </summary>
+            public VehicleLayer SelectorLayer;
+
+            /// <summary>
+            /// 上の層のファイルがこの HidePanel をその場で書き換えたときの、その層と、書き換える前の写しです。
+            /// 同じ層のほかのファイルも同じ名前で書き換えたら、この写しから別の HidePanel を作って両方を使います (車両の仕様 3.4)。
+            /// </summary>
+            public VehicleLayer? ClaimedLayer;
+            public HideState Before;
+
+            /// <summary>同じ層のほかのファイルのために写して作った HidePanel なら、その層です。その層のファイルからは、下の層の HidePanel として扱いません。</summary>
+            public VehicleLayer? SplitLayer;
+
             public bool HasSelector => Elements != null || Lines != null || Subjects != null || Images != null || Coverage.HasValue;
+
+            /// <summary>欄をそのまま写します。一覧は書き換えずに差し替えるだけなので、同じものを指したままでかまいません。</summary>
+            public HideState Copy()
+            {
+                var copy = (HideState)MemberwiseClone();
+                copy.ClaimedLayer = null;
+                copy.Before = null;
+                return copy;
+            }
         }
 
         private sealed class Builder
@@ -744,7 +772,8 @@ namespace BveShadow.Core.Vehicles
                 foreach (HideState candidate in Hides)
                 {
                     if (!string.Equals(candidate.Name, name, StringComparison.OrdinalIgnoreCase)) continue;
-                    if (candidate.First.Layer < file.Layer) lower.Add(candidate);
+                    // 同じ層のほかのファイルのために写したものは、この層から見ると同じ層の HidePanel です。
+                    if (candidate.First.Layer < file.Layer && candidate.SplitLayer != file.Layer) lower.Add(candidate);
                     else sameLayer = true;
                 }
                 if (lower.Count > 0)
@@ -752,8 +781,32 @@ namespace BveShadow.Core.Vehicles
                     Info(file.Path, spec.Line, lower.Count == 1
                         ? $"{display} ({FileNameOf(lower[0].First.File)}:{lower[0].First.Line}) を書き換えました。"
                         : $"{display} (下の層の {lower.Count} 個) を書き換えました。");
-                    foreach (HideState target in lower) ApplyHide(target, spec, file);
-                    HideTargets[fileKey] = lower;
+                    var targets = new List<HideState>(lower.Count);
+                    bool split = false;
+                    foreach (HideState target in lower)
+                    {
+                        if (target.ClaimedLayer == file.Layer)
+                        {
+                            // 同じ層のほかのファイルが先に書き換えています。その書き換えは残し、書き換える前の写しから別の HidePanel を作ります
+                            // (後のファイルで前のファイルの選び方を上書きすると、前のファイルが隠したかった部品が消えずに残るため)。
+                            HideState copy = target.Before.Copy();
+                            copy.SplitLayer = file.Layer;
+                            ApplyHide(copy, spec, file);
+                            Hides.Add(copy);
+                            targets.Add(copy);
+                            split = true;
+                        }
+                        else
+                        {
+                            target.Before = target.Copy();
+                            target.ClaimedLayer = file.Layer;
+                            ApplyHide(target, spec, file);
+                            targets.Add(target);
+                        }
+                    }
+                    if (split)
+                        Info(file.Path, spec.Line, $"{display}は同じ層のほかのファイルでも書き換えています。どちらも使います (隠す部品を合わせます)。");
+                    HideTargets[fileKey] = targets;
                     return true;
                 }
 
@@ -764,7 +817,7 @@ namespace BveShadow.Core.Vehicles
                 }
                 if (sameLayer)
                     Info(file.Path, spec.Line, $"{display}は同じ層のほかのファイルにもあります。どちらも使います (隠す部品を合わせます)。");
-                var created = new HideState { Name = name, First = SourceOf(file.Path, spec.Line, file.Layer) };
+                var created = new HideState { Name = name, First = SourceOf(file.Path, spec.Line, file.Layer), SelectorLayer = file.Layer };
                 ApplyHide(created, spec, file);
                 Hides.Add(created);
                 HideTargets[fileKey] = new List<HideState> { created };
@@ -773,6 +826,9 @@ namespace BveShadow.Core.Vehicles
 
             private static void ApplyHide(HideState target, HidePanelSpec spec, VehicleProfileFile file)
             {
+                // 隠す部品の選び方を書いたら、その層の HidePanel として扱います (プリセットの選び方を書き換えたものは、VehiclePanelHide = profile でも使います)。
+                if (spec.Elements != null || spec.Lines != null || spec.Subjects != null || spec.Images != null || spec.Panels != null || spec.Kinds != null || spec.Coverage.HasValue)
+                    target.SelectorLayer = file.Layer;
                 if (spec.Elements != null) target.Elements = spec.Elements;
                 if (spec.Lines != null) target.Lines = spec.Lines;
                 if (spec.Subjects != null) target.Subjects = spec.Subjects;
@@ -1335,7 +1391,7 @@ namespace BveShadow.Core.Vehicles
                         Coverage = state.Coverage,
                         Replaces = replaces,
                         ReplacesLamp = replaces == ReplacesKind.Lamp ? state.ReplacesLamp : null,
-                        Layer = state.First.Layer,
+                        Layer = state.SelectorLayer,
                         File = state.Last.File,
                         Line = state.Last.Line,
                     });
