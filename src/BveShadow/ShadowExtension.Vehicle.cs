@@ -276,24 +276,31 @@ namespace BveShadow
             // 控えた値は、このシナリオで 1 回だけ使います (F5 の読み直しで Vehicle.Load が来なかったとき、前の車両を使わないため)。
             VehicleLoadCapture loaded = LoadedVehicle;
             LoadedVehicle = null;
-            DropVehicleSession();
-            VehicleFailed = false;
-            PanelElementHooks.ResetFault();
-
-            // ファイルを読むかどうかは、ini に書いた VehicleProfile だけで決めます (運転中に切っても、次のシナリオでは読みます)。
-            if (FileSettings.VehicleProfile == "off")
-            {
-                Log.Write("BveShadow.ini の VehicleProfile = off なので、車両の灯火の指定を探しません (前照灯は今までどおり、ini の 2 灯と BveShadow の切り替えです)。");
-                return;
-            }
-
+            // BVE のシナリオを開く処理へ例外を出さないよう、全体を囲みます。
             try
             {
+                DropVehicleSession();
+                VehicleFailed = false;
+                PanelElementHooks.ResetFault();
+
+                // ファイルを読むかどうかは、ini に書いた VehicleProfile だけで決めます (運転中に切っても、次のシナリオでは読みます)。
+                if (FileSettings.VehicleProfile == "off")
+                {
+                    Log.Write("BveShadow.ini の VehicleProfile = off なので、車両の灯火の指定を探しません (前照灯は今までどおり、ini の 2 灯と BveShadow の切り替えです)。");
+                    return;
+                }
+
                 CurrentVehicle = BuildVehicleSession(e.Scenario, loaded);
             }
             catch (Exception ex)
             {
-                DropVehicleSession();
+                try
+                {
+                    DropVehicleSession();
+                }
+                catch (Exception)
+                {
+                }
                 Log.Write("車両の灯火の指定を読めませんでした。この車両では指定を使いません (前照灯は BveShadow の切り替えです)。", ex);
             }
         }
@@ -347,16 +354,25 @@ namespace BveShadow
             session.HeadlightSource = DescribeHeadlightSource(plan.HeadlightState, session.AtsKeyCodes);
             session.Ats = ReadAtsPlugin(scenario, notes);
             StartVehicleInputs(scenario, session, notes, debug);
-            // パネルファイルと部品は、HidePanel のある車両と VehicleDebug のときだけ読みます (ほかの車両では何も読みません)。
-            if (plan.HidePanels.Length > 0 || debug) session.Panel = ReadVehiclePanel(scenario, identity.PanelPath);
-            if (plan.HidePanels.Length > 0) BuildPanelHides(session, diag);
-            // Line・Element の HidePanel を、何枚ものパネルに当たりうるファイルに書いたときの情報です (車両の仕様 5.9)。
-            foreach (KeyValuePair<HidePanelPlan, string> note in VehicleReport.LineElementNotes(plan)) diag.Info(note.Key.File, note.Key.Line, 0, note.Value);
+            try
+            {
+                // パネルファイルと部品は、HidePanel のある車両と VehicleDebug のときだけ読みます (ほかの車両では何も読みません)。
+                if (plan.HidePanels.Length > 0 || debug) session.Panel = ReadVehiclePanel(scenario, identity.PanelPath);
+                if (plan.HidePanels.Length > 0) BuildPanelHides(session, diag);
+                // Line・Element の HidePanel を、何枚ものパネルに当たりうるファイルに書いたときの情報です (車両の仕様 5.9)。
+                foreach (KeyValuePair<HidePanelPlan, string> note in VehicleReport.LineElementNotes(plan)) diag.Info(note.Key.File, note.Key.Line, 0, note.Value);
 
-            foreach (string note in notes) Log.Write("車両の指定: " + note);
-            ReportVehicleSession(session);
-            ReportVehicleDiagnostics(diag, loaded?.Form);
-            if (debug) StartVehicleDebug(session);
+                foreach (string note in notes) Log.Write("車両の指定: " + note);
+                ReportVehicleSession(session);
+                ReportVehicleDiagnostics(diag, loaded?.Form);
+                if (debug) StartVehicleDebug(session);
+            }
+            catch (Exception)
+            {
+                // セッションはまだ CurrentVehicle に入っていないので、ここで購読を外します (外さないと BVE を閉じるまで通知を受け続けます)。
+                session.StopInputs();
+                throw;
+            }
             return session;
         }
 
@@ -982,7 +998,9 @@ namespace BveShadow
                 }
             }
 
-            if (state.HeadlightChanged)
+            // 前照灯の状態の出どころが無い車両では、ハイとローは HeadlightKey と一時停止の画面でしか変わらないので、ここでは書きません
+            // (今までどおり、HeadlightKey で変えたときだけ OnHeadlightKeyPressed が書きます)。
+            if (state.HeadlightChanged && state.HasVehicleSource)
             {
                 long now = Stopwatch.GetTimestamp();
                 if (now - session.LastStateLog < Stopwatch.Frequency) return;

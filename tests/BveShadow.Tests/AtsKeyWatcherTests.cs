@@ -184,6 +184,39 @@ namespace BveShadow.Tests
             Assert.Throws<ArgumentNullException>(() => AtsKeyWatcher.Start(new FakeInputManager(), null, out _));
         }
 
+        /// <summary>Axis を読むと例外になる通知です (受け口が BVE のキーの処理へ例外を出さないことを確かめます)。</summary>
+        public sealed class BrokenArgs : EventArgs
+        {
+            public int Axis => throw new InvalidOperationException("壊れた通知");
+            public int Value => 0;
+        }
+
+        public delegate void BrokenHandler(object sender, BrokenArgs e);
+
+        public sealed class BrokenManager
+        {
+            public event BrokenHandler KeyDown;
+            public event BrokenHandler KeyUp;
+
+            public void Down() => KeyDown?.Invoke(this, new BrokenArgs());
+            public void Up() => KeyUp?.Invoke(this, new BrokenArgs());
+        }
+
+        [Fact]
+        public void BrokenNotificationsDoNotThrowIntoBve()
+        {
+            var manager = new BrokenManager();
+            var keys = new KeyEdgeTracker();
+            AtsKeyWatcher watcher = AtsKeyWatcher.Start(manager, keys, out string error);
+            Assert.NotNull(watcher);
+            Assert.Null(error);
+            manager.Down();
+            manager.Up();
+            keys.Consume();
+            Assert.Equal(0, keys.PressedMask);
+            watcher.Dispose();
+        }
+
         [Fact]
         public void NotificationsDoNotAllocate()
         {

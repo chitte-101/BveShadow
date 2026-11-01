@@ -235,7 +235,8 @@ namespace BveShadow
 
         /// <summary>
         /// 設定したキー (VehicleProfileKey) で、車両の灯火の指定を入り切りします (車両の仕様 11.1。見比べ用)。BVE の画面が手前にあるときだけ効きます。
-        /// 一時停止の画面の「車両の灯火の指定」の「使う」と「使わない」を選ぶのと同じです。当てるのは同じ Tick の ApplyRuntimeChanges です。
+        /// 一時停止の画面の「車両の灯火の指定」の「使う」(ini の VehiclePanelHide が off なら「光の絵を隠さずに使う」) と「使わない」を選ぶのと同じです。
+        /// 当てるのは同じ Tick の ApplyRuntimeChanges です。
         /// 読むファイルは ini の VehicleProfile だけで決まるので、ini が off なら、入れても何も変わりません。
         /// </summary>
         private void UpdateVehicleProfileKey()
@@ -252,7 +253,9 @@ namespace BveShadow
             {
                 RuntimeItem vehicle = RuntimeItemCatalog.Find(RuntimeItemCatalog.VehicleId);
                 bool on = Settings.VehicleProfile == "off";
-                Request(RuntimeItemCatalog.ChoiceChanges(vehicle, on ? 0 : 2, FileReader));
+                // 入れるときは、ini の VehiclePanelHide = off なら「光の絵を隠さずに使う」にします (キーで入り切りするのは指定だけで、隠すかどうかは ini のままにするため)。
+                int step = !on ? 2 : FileSettings.VehiclePanelHide == "off" ? 1 : 0;
+                Request(RuntimeItemCatalog.ChoiceChanges(vehicle, step, FileReader));
                 Log.Write(on ? "車両の灯火の指定を入れます (VehicleProfileKey)。" : "車両の灯火の指定を切ります (VehicleProfileKey)。");
             }
 

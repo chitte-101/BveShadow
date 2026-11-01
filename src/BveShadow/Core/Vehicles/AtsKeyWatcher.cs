@@ -116,8 +116,9 @@ namespace BveShadow.Core.Vehicles
         }
 
         /// <summary>
-        /// 通知の型 (sender, e) の受け口を作ります: (sender, e) => { if (e != null) watcher.method(e.Axis, e.Value); }。
+        /// 通知の型 (sender, e) の受け口を作ります: (sender, e) => { try { if (e != null) watcher.method(e.Axis, e.Value); } catch (Exception) { } }。
         /// Axis と Value は、プロパティでもフィールドでも、int に直せる型なら読みます。
+        /// 受け口は BVE のキーの処理の中で呼ばれるので、例外は外へ出しません (読めなかった押し始めは数えません)。
         /// </summary>
         private static Delegate CreateHandler(EventInfo info, AtsKeyWatcher watcher, string methodName)
         {
@@ -132,7 +133,8 @@ namespace BveShadow.Core.Vehicles
             MethodInfo target = typeof(AtsKeyWatcher).GetMethod(methodName, BindingFlags.Instance | BindingFlags.NonPublic);
             Expression call = Expression.Call(Expression.Constant(watcher), target, ReadInt(args, "Axis"), ReadInt(args, "Value"));
             Expression body = args.Type.IsValueType ? call : Expression.IfThen(Expression.NotEqual(args, Expression.Constant(null, args.Type)), call);
-            return Expression.Lambda(handlerType, body, sender, args).Compile();
+            Expression guarded = Expression.TryCatch(Expression.Block(typeof(void), body), Expression.Catch(typeof(Exception), Expression.Empty()));
+            return Expression.Lambda(handlerType, guarded, sender, args).Compile();
         }
 
         private static Expression ReadInt(Expression args, string name)

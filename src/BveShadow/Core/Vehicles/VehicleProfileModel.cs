@@ -145,7 +145,7 @@ namespace BveShadow.Core.Vehicles
     }
 
     /// <summary>
-    /// 条件の 1 つです (Lit、HeadlightState の欄、Entry、KeyWhen)。読み込み時の形で、毎フレームの評価は手順 4 の LampCondition が受け持ちます。
+    /// 条件の 1 つです (Lit、HeadlightState の欄、Entry、KeyWhen)。読み込み時の形で、毎フレームの評価は LampCondition が受け持ちます。
     /// コンパイルしたファイルの物はキャッシュで使い回すので、書き換えません。VehicleLightPlan は名前を番号に直した写し (Clone) を作ります。
     /// </summary>
     public sealed class ConditionSpec
@@ -626,7 +626,7 @@ namespace BveShadow.Core.Vehicles
         public int Line;
     }
 
-    /// <summary>HidePanel "名前"{ … } です (車両の仕様 5.9)。欄はすべて、書かなければ null です。部品の選び方は手順 3 の HidePanelResolver が受け持ちます。</summary>
+    /// <summary>HidePanel "名前"{ … } です (車両の仕様 5.9)。欄はすべて、書かなければ null です。部品の選び方は HidePanelResolver が受け持ちます。</summary>
     public sealed class HidePanelSpec
     {
         public string Name;

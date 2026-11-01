@@ -477,7 +477,7 @@ namespace BveShadow.Tests
         [Fact]
         public void DefaultIsAnAssignmentInVehicleFiles()
         {
-            // 予約語の Default も、「=」が続けば HeadlightState の欄として読みます (手順 1 の構文の段)。
+            // 予約語の Default も、「=」が続けば HeadlightState の欄として読みます (ProfileParser の車両の読み方)。
             VehicleProfileFile file = LoadBody("HeadlightState{ Low = ats213; High = ats214; Default = Off; }", out ProfileDiagnostics diag);
 
             NoWarnings(diag);

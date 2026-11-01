@@ -50,7 +50,7 @@ namespace BveShadow.Core.Vehicles
 
     /// <summary>
     /// 重ねて既定を決めたあとの灯の 1 つです。Mirror はほどいて 2 つにします (同じ名前、2 つ目は Mirrored)。
-    /// 位置は書いたとおりの車両の座標 (SourceCoord は前の端の座標に直したもの) で、カメラの座標へは VehicleSpace (手順 5) が直します。
+    /// 位置は書いたとおりの車両の座標 (SourceCoord は前の端の座標に直したもの) で、カメラの座標へは VehicleSpace が直します。
     /// </summary>
     public sealed class LampPlan
     {
@@ -245,7 +245,7 @@ namespace BveShadow.Core.Vehicles
         }
     }
 
-    /// <summary>重ねて既定を決めたあとの HidePanel です。どの部品に当たるかは手順 3 の HidePanelResolver が決めます。</summary>
+    /// <summary>重ねて既定を決めたあとの HidePanel です。どの部品に当たるかは HidePanelResolver が決めます。</summary>
     public sealed class HidePanelPlan
     {
         public string Name;
@@ -256,7 +256,7 @@ namespace BveShadow.Core.Vehicles
         public string[] Panels = new string[0];
         public PanelElementKind[] Kinds = new PanelElementKind[0];
 
-        /// <summary>1 コマが [This] の範囲に占める割合の下限 [%] です。書いていなければ null です (Subject だけの指定の自動の 25 は手順 3 で足します)。</summary>
+        /// <summary>1 コマが [This] の範囲に占める割合の下限 [%] です。書いていなければ null です (Subject だけの指定の自動の 25 は HidePanelResolver が足します)。</summary>
         public double? Coverage;
 
         public ReplacesKind Replaces = ReplacesKind.Headlight;
