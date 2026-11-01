@@ -23,9 +23,8 @@ namespace BveShadow.Rendering
             LastFakeShadowDraws = 0;
             if (Settings.FakeShadows != "merge") return;
 
-            bool any = false;
-            for (int i = 0; i < draws.Count && !any; i++) any = draws[i].Model.FakeShadows.Length > 0;
-            if (!any) return;
+            // 疑似影の板を持つ物は、フレームの初めに集めてあります (FakeShadowDraws)。
+            if (FakeShadowDrawCount == 0) return;
 
             if (FakeShadowShader is null) FakeShadowShader = ShaderSet.Compile(device, "FakeShadow.hlsl");
 
@@ -33,10 +32,10 @@ namespace BveShadow.Rendering
             device.SetRenderState(RenderState.ZWriteEnable, false);
             device.SetRenderState(RenderState.AlphaBlendEnable, true);
             device.SetRenderState(RenderState.SeparateAlphaBlendEnable, false);
-            device.SetRenderState(RenderState.SourceBlend, Blend.Zero);
-            device.SetRenderState(RenderState.DestinationBlend, Blend.SourceColor);
-            device.SetRenderState(RenderState.BlendOperation, BlendOperation.Add);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.SourceBlend, (int)Blend.Zero);
+            device.SetRenderState(RenderState.DestinationBlend, (int)Blend.SourceColor);
+            device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
             SetModelTextureSampler(device);
@@ -51,10 +50,12 @@ namespace BveShadow.Rendering
             int currentVariant = -1;
             ModelInfo bound = null;
             int drawCount = 0;
-            foreach (DrawRecord draw in draws)
+            // IReadOnlyList を foreach で回すと数え上げの箱を作るので、番号で回します。
+            for (int index = 0; index < FakeShadowDrawCount; index++)
             {
+                DrawRecord draw = draws[FakeShadowDraws[index]];
                 ModelInfo model = draw.Model;
-                if (model.FakeShadows.Length == 0 || draw.IsSignalGlare || model.Mesh.Disposed) continue;
+                if (draw.IsSignalGlare || model.MeshDisposed) continue;
 
                 bool prepared = false;
                 foreach (SubsetInfo subset in model.FakeShadows)
@@ -65,7 +66,7 @@ namespace BveShadow.Rendering
                     {
                         if (draw.CullMode != currentCull)
                         {
-                            device.SetRenderState(RenderState.CullMode, draw.CullMode);
+                            device.SetRenderState(RenderState.CullMode, (int)draw.CullMode);
                             currentCull = draw.CullMode;
                         }
                         if (model.Variant != currentVariant)
@@ -78,7 +79,7 @@ namespace BveShadow.Rendering
                         prepared = true;
                     }
 
-                    Texture texture = subset.Texture is null || subset.Texture.Disposed ? null : subset.Texture;
+                    Texture texture = subset.UsableTexture;
                     device.SetTexture(0, texture);
                     k[0] = subset.Alpha;
                     k[1] = texture is null ? 0 : 1;

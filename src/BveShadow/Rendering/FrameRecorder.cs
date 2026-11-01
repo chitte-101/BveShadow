@@ -88,6 +88,22 @@ namespace BveShadow.Rendering
         private int SavedAlphaFunc;
 
         /// <summary>
+        /// ApplyClip で実際に変えた状態です。BVE の値と同じだった状態は設定し直さず、戻すときも触りません
+        /// (描くモデルごとに D3D を呼ぶので、要らない呼び出しを省きます)。
+        /// </summary>
+        private ClipStates Changed;
+
+        [Flags]
+        private enum ClipStates
+        {
+            None = 0,
+            AlphaBlend = 1,
+            AlphaTest = 2,
+            AlphaFunc = 4,
+            AlphaRef = 8,
+        }
+
+        /// <summary>
         /// 抜けのあるテクスチャを使った面を、BVE にアルファテストで硬く抜かせるかどうかです。
         /// BVE はすべての面をアルファ合成で描き、アルファテストの基準値も 1/255 しかないため、
         /// 柵や木の縁が必ずぼけます。ぼけた画素は背景と混ざるので、その裏に影があると縁が白く浮きます。
@@ -271,10 +287,15 @@ namespace BveShadow.Rendering
             SavedAlphaRef = device.GetRenderState(RenderState.AlphaRef);
             SavedAlphaFunc = device.GetRenderState(RenderState.AlphaFunc);
             Overridden = true;
+            Changed = ClipStates.None;
 
             if (dropBlend)
             {
-                device.SetRenderState(RenderState.AlphaBlendEnable, false);
+                if (SavedAlphaBlend != 0)
+                {
+                    device.SetRenderState(RenderState.AlphaBlendEnable, false);
+                    Changed |= ClipStates.AlphaBlend;
+                }
                 ClippedModels++;
             }
             else
@@ -282,9 +303,23 @@ namespace BveShadow.Rendering
                 TestedModels++;
             }
 
-            device.SetRenderState(RenderState.AlphaTestEnable, true);
-            device.SetRenderState(RenderState.AlphaFunc, Compare.GreaterEqual);
-            device.SetRenderState(RenderState.AlphaRef, ClipAlphaRef);
+            // BVE がもう同じ値にしている状態は設定し直しません (D3D の TRUE は 1 です)。列挙の値は int で渡します (箱を作らないため)。
+            if (SavedAlphaTest != 1)
+            {
+                device.SetRenderState(RenderState.AlphaTestEnable, true);
+                Changed |= ClipStates.AlphaTest;
+            }
+            if (SavedAlphaFunc != (int)Compare.GreaterEqual)
+            {
+                device.SetRenderState(RenderState.AlphaFunc, (int)Compare.GreaterEqual);
+                Changed |= ClipStates.AlphaFunc;
+            }
+            int alphaRef = ClipAlphaRef;
+            if (SavedAlphaRef != alphaRef)
+            {
+                device.SetRenderState(RenderState.AlphaRef, alphaRef);
+                Changed |= ClipStates.AlphaRef;
+            }
         }
 
         /// <summary>合成を切って描かせたモデルの数です。調査データに出します。</summary>
@@ -305,10 +340,12 @@ namespace BveShadow.Rendering
             if (!Overridden || device is null) return;
             Overridden = false;
 
-            device.SetRenderState(RenderState.AlphaBlendEnable, SavedAlphaBlend);
-            device.SetRenderState(RenderState.AlphaTestEnable, SavedAlphaTest);
-            device.SetRenderState(RenderState.AlphaFunc, SavedAlphaFunc);
-            device.SetRenderState(RenderState.AlphaRef, SavedAlphaRef);
+            // 変えた状態だけを戻します。変えなかった状態は、もとから BVE の値のままです。
+            if ((Changed & ClipStates.AlphaBlend) != 0) device.SetRenderState(RenderState.AlphaBlendEnable, SavedAlphaBlend);
+            if ((Changed & ClipStates.AlphaTest) != 0) device.SetRenderState(RenderState.AlphaTestEnable, SavedAlphaTest);
+            if ((Changed & ClipStates.AlphaFunc) != 0) device.SetRenderState(RenderState.AlphaFunc, SavedAlphaFunc);
+            if ((Changed & ClipStates.AlphaRef) != 0) device.SetRenderState(RenderState.AlphaRef, SavedAlphaRef);
+            Changed = ClipStates.None;
         }
 
         public void SetStructureView(Matrix view)

@@ -157,6 +157,10 @@ namespace ShadowBench
         /// <summary>借りた画面と深度の面を返します。装置を作り直す (Reset) 前に呼びます。持ったままだと Reset が失敗します。</summary>
         public void ReleaseSurfaces()
         {
+            LoadSource?.Dispose();
+            LoadTarget?.Dispose();
+            LoadSource = null;
+            LoadTarget = null;
             FinishQuery?.Dispose();
             FinishQuery = null;
             BackBuffer?.Dispose();
@@ -261,6 +265,9 @@ namespace ShadowBench
             // BVE は ObjectDrawer.Draw のあと、装置の光と状態を自列車のブロックのものにして BveShadow を呼びます。
             Device.SetTransform(TransformState.View, Matrix.Identity);
             capture?.CopyPlain(this);
+
+            // --gpu-load: BveShadow の描画の前に GPU の仕事を積み、BveShadow の描画をすべて積み終えるまで GPU を先へ進ませません。
+            if (Options.GpuLoad > 0 && capture is null) IssueGpuLoad();
 
             renderer.MeasurePerformance = true;
             renderer.LocationJumped = jumped;
@@ -460,8 +467,40 @@ namespace ShadowBench
             }
         }
 
+        /// <summary>--gpu-load の写しに使う面です (4096×2048 の R32F、32 MB ずつ)。装置を作り直す前に手放します。</summary>
+        private Surface LoadSource, LoadTarget;
+
+        /// <summary>
+        /// BveShadow の描画の直前に、GPU の仕事 (大きな面どうしの写し) を積みます (Options.GpuLoad)。
+        /// GPU がこの写しをしているあいだに CPU が BveShadow の描画をすべて積み終えるので、BveShadow の工程の GPU の時間は、
+        /// CPU が描画を積むのを GPU が待つ時間を含まない、GPU の仕事の量そのものになります。GPU を休ませないので、クロックも上がったままです。
+        /// 写しの時間は景色 (bveScene) の時間に入ります。BveShadow の工程の時間には入りません。作れなければ、それ以後は積みません。
+        /// </summary>
+        private void IssueGpuLoad()
+        {
+            try
+            {
+                if (LoadSource is null)
+                {
+                    LoadSource = Surface.CreateRenderTarget(Device, 4096, 2048, Format.R32F, MultisampleType.None, 0, false);
+                    LoadTarget = Surface.CreateRenderTarget(Device, 4096, 2048, Format.R32F, MultisampleType.None, 0, false);
+                }
+                for (int i = 0; i < Options.GpuLoad; i++)
+                {
+                    if ((i & 1) == 0) Device.StretchRectangle(LoadSource, LoadTarget, TextureFilter.None);
+                    else Device.StretchRectangle(LoadTarget, LoadSource, TextureFilter.None);
+                }
+            }
+            catch (Exception)
+            {
+                Options.GpuLoad = 0;
+            }
+        }
+
         public void Dispose()
         {
+            LoadSource?.Dispose();
+            LoadTarget?.Dispose();
             FinishQuery?.Dispose();
             BackBuffer?.Dispose();
             DepthBuffer?.Dispose();

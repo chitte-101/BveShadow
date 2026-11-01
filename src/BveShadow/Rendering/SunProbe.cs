@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Runtime.InteropServices;
 
 using SlimDX;
 using SlimDX.Direct3D9;
@@ -66,19 +67,41 @@ namespace BveShadow.Rendering
         /// <summary>判定結果を読み戻せた回数です。新しい値が来たかを見分けるのに使います。</summary>
         public int ReadCount { get; private set; }
 
-        // GPU を待たずに読むため、書き出しのあとに印 (イベントのクエリ) を置き、終わっていたときだけ写し取ります。
+        // GPU を待たずに読むため、書き出した直後に、結果を読み戻し用の面 (システムメモリ) へ写す処理 (GetRenderTargetData) を積み、
+        // そのすぐあとに印 (イベントのクエリ) を置きます。印が終わっていれば写しも終わっているので、そのときだけ面を開いて読みます。
+        // 前は印を先に置いて、写しは次のフレームの初めに積んでいました。それだと写しが、そのフレームまでに積んだ GPU の処理を
+        // すべて待つので、6 フレームに 1 回 1 ms ほど CPU が止まっていました。
+        // 写しを書き出しの直後に積むのは、写しの中で CPU を待たせる装置があっても、待つのがこのフレームの判定までで済むようにするためです。
         private Query PollQuery;
         private bool PollIssued;
 
         /// <summary>
-        /// 読み出しの印を置いてからのフレーム数です。読み出し (GetRenderTargetData) は、それまでに積んだ GPU の処理が
-        /// 終わるまで CPU を待たせることがあるので、印は数フレームに 1 回だけ置きます。判定はゆっくり変われば足ります。
+        /// 読み出しの印を置いてからのフレーム数です。読み戻しは数フレームに 1 回だけにします。判定はゆっくり変われば足ります。
         /// </summary>
         private int FramesSincePoll;
         private const int PollInterval = 6;
-        private int PollSlot;
         private Surface PollSurface;
         private bool PollUnsupported;
+
+        // 読み戻し用の面を、SlimDX の LockRectangle を使わずに開きます。LockRectangle は開くたびに DataRectangle と DataStream を作るためです。
+        // IDirect3DSurface9 の公開 COM インターフェースのスロット (13: LockRect、14: UnlockRect) を直接呼びます。
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int LockRectDelegate(IntPtr surface, out LockedRect locked, IntPtr rect, int flags);
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate int UnlockRectDelegate(IntPtr surface);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LockedRect
+        {
+            public int Pitch;
+            public IntPtr Bits;
+        }
+
+        private const int LockReadOnly = 0x10;
+        private LockRectDelegate PollLock;
+        private UnlockRectDelegate PollUnlock;
+        private IntPtr PollSurfacePointer;
 
         /// <summary>
         /// デバイスが作り直されたときに、前のデバイスで作った面を破棄せずに手放します。
@@ -111,6 +134,10 @@ namespace BveShadow.Rendering
             }
             PollQuery = null;
             PollSurface = null;
+            PollSurfacePointer = IntPtr.Zero;
+            PollLock = null;
+            PollUnlock = null;
+            // 積んだ写しは、前の装置の物なので捨てます。
             PollIssued = false;
             PollUnsupported = false;
             if (dispose) Shader?.Dispose();
@@ -120,8 +147,8 @@ namespace BveShadow.Rendering
         public void Dispose() => ReleaseDeviceResources();
 
         /// <summary>
-        /// 前に置いた印のところまで GPU が描き終えていれば、そのときの判定結果を写し取って <see cref="AboveGround"/> にします。
-        /// 描き終えていなければ何もしません (待ちません)。毎フレーム、書き出しの前に呼びます。
+        /// 前に積んだ写しを GPU が終えていれば、そのときの判定結果を読んで <see cref="AboveGround"/> にします。
+        /// 終えていなければ何もしません (待ちません)。毎フレーム、書き出しの前に呼びます。
         /// </summary>
         public void Poll(Device device)
         {
@@ -130,15 +157,13 @@ namespace BveShadow.Rendering
             {
                 if (!PollQuery.CheckStatus(false)) return;
                 PollIssued = false;
-                Surface source = ProbeSurfaces[PollSlot];
-                if (source is null) return;
-                if (PollSurface is null) PollSurface = Surface.CreateOffscreenPlain(device, 1, 1, Format.A8R8G8B8, Pool.SystemMemory);
-                device.GetRenderTargetData(source, PollSurface);
-                DataRectangle locked = PollSurface.LockRectangle(LockFlags.ReadOnly);
+                if (PollSurfacePointer == IntPtr.Zero || PollLock is null) return;
+                int result = PollLock(PollSurfacePointer, out LockedRect locked, IntPtr.Zero, LockReadOnly);
+                if (result < 0) Marshal.ThrowExceptionForHR(result);
                 try
                 {
                     // A8R8G8B8 は、メモリの上では B、G、R、A の順です。配列を作らないよう、4 バイトを 1 つの整数で読みます。
-                    int packed = locked.Data.Read<int>();
+                    int packed = Marshal.ReadInt32(locked.Bits);
                     CabSun = (packed & 0xFF) / 255f;
                     Open = ((packed >> 8) & 0xFF) / 255f;
                     AboveGround = ((packed >> 16) & 0xFF) / 255f;
@@ -147,7 +172,7 @@ namespace BveShadow.Rendering
                 }
                 finally
                 {
-                    PollSurface.UnlockRectangle();
+                    PollUnlock(PollSurfacePointer);
                 }
             }
             catch (Exception)
@@ -163,6 +188,11 @@ namespace BveShadow.Rendering
             }
         }
 
+        /// <summary>
+        /// 読み戻しの番なら、いま書き出した判定結果 (ProbeSurfaces[Current]) を読み戻し用の面へ写す処理を積み、そのあとに印を置きます。
+        /// 書き出しの直後 (描画先を戻したあと) に呼びます。写しは GPU がそこまでの描画を終えてから行われ、CPU は待ちません。
+        /// 読むのは印が終わってから (Poll) です。
+        /// </summary>
         private void IssuePoll(Device device)
         {
             if (PollIssued || PollUnsupported) return;
@@ -170,14 +200,40 @@ namespace BveShadow.Rendering
             FramesSincePoll = 0;
             try
             {
+                Surface source = ProbeSurfaces[Current];
+                if (source is null) return;
+                if (PollSurface is null) CreatePollSurface(device);
+                device.GetRenderTargetData(source, PollSurface);
                 if (PollQuery is null) PollQuery = new Query(device, QueryType.Event);
                 PollQuery.Issue(Issue.End);
-                PollSlot = Current;
                 PollIssued = true;
             }
             catch (Exception)
             {
                 PollUnsupported = true;
+            }
+        }
+
+        /// <summary>読み戻し用の 1 画素の面 (システムメモリ) と、それを開く口を用意します。最初の読み戻しの前に 1 回だけ作ります。</summary>
+        private void CreatePollSurface(Device device)
+        {
+            Surface surface = Surface.CreateOffscreenPlain(device, 1, 1, Format.A8R8G8B8, Pool.SystemMemory);
+            try
+            {
+                IntPtr pointer = surface.ComPointer;
+                IntPtr vtable = Marshal.ReadIntPtr(pointer);
+                PollLock = Marshal.GetDelegateForFunctionPointer<LockRectDelegate>(Marshal.ReadIntPtr(vtable, 13 * IntPtr.Size));
+                PollUnlock = Marshal.GetDelegateForFunctionPointer<UnlockRectDelegate>(Marshal.ReadIntPtr(vtable, 14 * IntPtr.Size));
+                PollSurfacePointer = pointer;
+                PollSurface = surface;
+            }
+            catch
+            {
+                surface.Dispose();
+                PollLock = null;
+                PollUnlock = null;
+                PollSurfacePointer = IntPtr.Zero;
+                throw;
             }
         }
 
@@ -223,7 +279,7 @@ namespace BveShadow.Rendering
         public const int PointCount = 8;
 
         /// <summary>
-        /// 置いてある読み出しの印を捨て、次の判定ですぐに読み出しの印を置き直します。ジャンプの直後に、跳ぶ前の場所の値を読まないためです。
+        /// 積んである写しと読み出しの印を捨て、次の判定ですぐに積み直します。ジャンプの直後に、跳ぶ前の場所の値を読まないためです。
         /// </summary>
         public void ForgetPoll()
         {
@@ -271,7 +327,7 @@ namespace BveShadow.Rendering
                 Open = value;
                 CabSun = value;
                 CoveredAbove = 0;
-                // 前に置いた読み出しの印は、初期化する前の値を読むことがあるので捨てます。
+                // 積んだ写しと読み出しの印は、初期化する前の値を読むことがあるので捨てます。
                 PollIssued = false;
                 FramesSincePoll = 0;
             }
@@ -343,6 +399,7 @@ namespace BveShadow.Rendering
 
                 Current = next;
                 Texture = Probes[next];
+                // 描画先を戻したので、読み戻しの番なら、いま書いた結果の写しと印をここで積みます。
                 IssuePoll(device);
             }
             catch (Exception exception)
@@ -358,18 +415,18 @@ namespace BveShadow.Rendering
         {
             device.SetRenderState(RenderState.ZEnable, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.FogEnable, false);
             device.SetRenderState(RenderState.Lighting, false);
             device.SetRenderState(RenderState.StencilEnable, false);
             device.SetRenderState(RenderState.ScissorTestEnable, false);
             device.SetRenderState(RenderState.ClipPlaneEnable, 0);
             device.SetRenderState(RenderState.SrgbWriteEnable, false);
-            device.SetRenderState(RenderState.FillMode, FillMode.Solid);
+            device.SetRenderState(RenderState.FillMode, (int)FillMode.Solid);
             device.SetRenderState(RenderState.AlphaTestEnable, false);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
             // a に上から見た覆いの割合を書くので、アルファも書きます。
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.All);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)ColorWriteEnable.All);
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
 

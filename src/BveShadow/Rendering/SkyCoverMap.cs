@@ -40,6 +40,18 @@ namespace BveShadow.Rendering
         private int CoverAge;
         private int CoverOrientationEpoch = -1;
 
+        /// <summary>
+        /// 運転台がこれより動いていなければ (止まっているか、ごくゆっくり)、8 フレームおきの描き直しをしません [m]。
+        /// 地図には動かない物しか描かないので、同じ場所で描き直しても同じ地図になるためです (毎回 400 回ほどの描画を省けます)。
+        /// </summary>
+        private const float CoverStillDistance = 0.5f;
+
+        /// <summary>止まっていても、このフレーム数ごとには描き直します。ChangeAlpha で面が出入りしたときなどを拾うためです。</summary>
+        private const int CoverSafetyFrames = 120;
+
+        /// <summary>地図を描いたときの、遅れて読み込まれたテクスチャの数 (ModelInfo.TexturesResolved) です。増えたら描き直します。</summary>
+        private int CoverTexturesResolved = -1;
+
         /// <summary>直前に上から見た地図を描いたときの描画回数です。</summary>
         public int LastCoverDraws { get; private set; }
 
@@ -199,22 +211,29 @@ namespace BveShadow.Rendering
 
             NVector3 cab = scene.StableFromCamera.Translation;
             CoverAge++;
-            bool due = !CoverValid || CoverAge >= SkyCover.RefreshInterval
+            // 8 フレームおきの描き直しは、運転台が 0.5 m より動いたときだけです。6 m と高さ 4 m の決まりはそのままで、
+            // 止まっていても 120 フレームに 1 回と、遅れてテクスチャが読み込まれたときには描き直します。
+            bool moved = NVector3.DistanceSquared(cab, CoverCenter) > CoverStillDistance * CoverStillDistance;
+            bool due = !CoverValid
+                || CoverAge >= SkyCover.RefreshInterval && moved
+                || CoverAge >= CoverSafetyFrames
                 || SkyCover.HorizontalDistance(cab, CoverCenter) > SkyCover.RefreshDistance
-                || Math.Abs(cab.Y - CoverCenter.Y) > 4f;
+                || Math.Abs(cab.Y - CoverCenter.Y) > 4f
+                || ModelInfo.TexturesResolved != CoverTexturesResolved;
             if (!due || !EnsureCoverResources(device)) return;
 
             CoverFit = SkyCover.FitMap(cab, scene.StableFromCamera);
             CoverCenter = cab;
             CoverAge = 0;
+            CoverTexturesResolved = ModelInfo.TexturesResolved;
 
             device.SetTexture(0, null);
             device.SetTexture(1, null);
             SetCommonStates(device, 1);
             device.SetRenderState(RenderState.ZWriteEnable, true);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)ColorWriteEnable.Red);
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
             SetModelTextureSampler(device);

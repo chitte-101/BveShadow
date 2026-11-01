@@ -37,6 +37,13 @@ namespace BveShadow
         private readonly FrameMetrics Metrics;
 
         private long FrameProcessingTicks;
+
+        /// <summary>
+        /// FrameProcessingTicks (記録) の内訳です。読み戻しは描き始めの SunProbe の読み戻し (PollProbe)、フックは Model.Draw への割り込みで記録した時間です。
+        /// 残り (記録 − 読み戻し − フック) が、描き始めのそのほかの処理 (前処理) です。
+        /// </summary>
+        private long FramePollTicks;
+        private long FrameHookTicks;
         private bool Jumped;
 
         /// <summary>
@@ -123,6 +130,7 @@ namespace BveShadow
 
                 AddPatch(structureDrawer.GetSourceMethodOf(nameof(StructureDrawer.Draw)), PatchType.Prefix, OnStructureDrawing);
                 PatchModelDraw(model);
+                InstallFastGetters(model);
                 AddPatch(objectDrawer.GetSourceMethodOf(nameof(ObjectDrawer.OnDeviceLost)), PatchType.Prefix, OnDeviceLost);
                 PatchSignalDraw();
                 PatchTrainDraw();
@@ -196,6 +204,58 @@ namespace BveShadow
 
         /// <summary>Harmony の静的メソッドで直接割り込んでいるかどうかです。</summary>
         private bool UsesFastDrawHooks;
+
+        /// <summary>ストラクチャーのブロックを、BveTypes の包みを作らずに読む口です。作れなければ null で、BveTypes の口を使います。</summary>
+        private StructureBlockAccess BlockAccess;
+
+        /// <summary>ブロックを描くメソッド (BlockDraw) を、引数の配列を作らずに呼ぶ口です。作れなければ null で、MethodInfo.Invoke で呼びます。</summary>
+        private Action<object, object, Matrix, bool> BlockDrawCall;
+
+        /// <summary>
+        /// 記録の経路で、BVE のモデルの形 (Model.Mesh)、材質のテクスチャ (MaterialInfo.Texture)、ストラクチャーのブロックを、
+        /// BveTypes の包みを作らずに読む口を作ります。Model.Draw は 1 フレームに数千回呼ばれ、そのたびに包みを作っていたためです。
+        /// 作れなかった物は BveTypes の口のままにし、ログに 1 行だけ書きます。
+        /// </summary>
+        private void InstallFastGetters(ClassMemberSet model)
+        {
+            var missing = new List<string>();
+            try
+            {
+                Cache.MeshGetter = LightHooks.CreateGetter<Mesh>(model.GetSourcePropertyGetterOf(nameof(Model.Mesh)).Source);
+            }
+            catch (Exception)
+            {
+                Cache.MeshGetter = null;
+            }
+            if (Cache.MeshGetter is null) missing.Add("モデルの形 (Model.Mesh)");
+
+            try
+            {
+                ModelInfo.TextureGetter = LightHooks.CreateGetter<Texture>(BveHacker.BveTypes.GetClassInfoOf<MaterialInfo>()
+                    .GetSourcePropertyGetterOf(nameof(MaterialInfo.Texture)).Source);
+            }
+            catch (Exception)
+            {
+                ModelInfo.TextureGetter = null;
+            }
+            if (ModelInfo.TextureGetter is null) missing.Add("材質のテクスチャ (MaterialInfo.Texture)");
+
+            string blockError = null;
+            try
+            {
+                BlockAccess = StructureBlockAccess.TryCreate(BveHacker.BveTypes.GetClassInfoOf<StructureDrawer>(),
+                    BveHacker.BveTypes.GetClassInfoOf<StructureBlock>(), out blockError);
+            }
+            catch (Exception ex)
+            {
+                BlockAccess = null;
+                blockError = ex.Message;
+            }
+            if (BlockAccess is null) missing.Add("ストラクチャーのブロック (" + blockError + ")");
+
+            if (missing.Count > 0)
+                Log.Write("記録の経路で次の物を直に読む口を作れなかったので、BveTypes の口で読みます (読むたびに少しメモリを確保します): " + string.Join("、", missing));
+        }
 
         /// <summary>
         /// ObjectDrawer.Draw のうち、BVE 自身の景色の描画 (メインの画面) を見分けます。ITV や MultiView が別の画面へ描く分は、影を付けず、BveShadow の状態も進めません。
@@ -681,7 +741,14 @@ namespace BveShadow
 
                 CurrentDevice = device;
                 DetectJump();
-                if (!(device is null)) Renderer.PollProbe(device);
+                FramePollTicks = 0;
+                FrameHookTicks = 0;
+                if (!(device is null))
+                {
+                    long pollStart = Metrics.Enabled ? Stopwatch.GetTimestamp() : 0;
+                    Renderer.PollProbe(device);
+                    if (Metrics.Enabled) FramePollTicks = Stopwatch.GetTimestamp() - pollStart;
+                }
                 if (!NamesReady)
                 {
                     ReadStructureNames(e.Instance);
@@ -1100,11 +1167,21 @@ namespace BveShadow
                 Log.Write("GPU の時間: " + Renderer.Perf.GpuNote);
             }
 
+            // 配列は使い回します (FrameMetrics.AddFrame はその場で足し込むだけで、配列を持ち続けません)。
+            int[] refresh = MetricsRefresh;
+            int[] state = Renderer.CascadeRefreshState;
+            for (int i = 0; i < refresh.Length; i++) refresh[i] = i < state.Length ? state[i] : 0;
+            double recordMs = Metrics.TicksToMilliseconds(FrameProcessingTicks);
+            double pollMs = Metrics.TicksToMilliseconds(FramePollTicks);
+            double hookMs = Metrics.TicksToMilliseconds(FrameHookTicks);
             var sample = new FrameSample
             {
                 IntervalMs = PendingIntervalMs,
                 Shadowed = Renderer.LastFrameMeasured,
-                RecordMs = Metrics.TicksToMilliseconds(FrameProcessingTicks),
+                RecordMs = recordMs,
+                RecordPreludeMs = Math.Max(0, recordMs - pollMs - hookMs),
+                RecordPollMs = pollMs,
+                RecordHookMs = hookMs,
                 BveDrawMs = PendingBveDrawMs,
                 OutsideMs = PendingOutsideMs,
                 Records = Recorder.Draws.Count,
@@ -1112,19 +1189,29 @@ namespace BveShadow
                 ReceiverDraws = Renderer.LastReceiverDraws,
                 AoDraws = Renderer.LastAoDraws,
                 GlassDraws = Renderer.LastGlassDraws,
-                CascadeRefresh = (int[])Renderer.CascadeRefreshState.Clone(),
+                CascadeRefresh = refresh,
             };
             if (sample.Shadowed)
             {
                 PerfTimer perf = Renderer.Perf;
-                sample.PhaseCpuMs = new double[PerfTimer.PhaseCount];
-                for (int i = 0; i < PerfTimer.PhaseCount; i++) sample.PhaseCpuMs[i] = Metrics.TicksToMilliseconds(perf.CpuTicks[i]);
-                if (perf.GpuFresh) sample.PhaseGpuMs = (double[])perf.GpuMs.Clone();
+                double[] cpu = MetricsPhaseCpu;
+                for (int i = 0; i < cpu.Length; i++) cpu[i] = Metrics.TicksToMilliseconds(perf.CpuTicks[i]);
+                sample.PhaseCpuMs = cpu;
+                if (perf.GpuFresh)
+                {
+                    Array.Copy(perf.GpuMs, MetricsPhaseGpu, Math.Min(perf.GpuMs.Length, MetricsPhaseGpu.Length));
+                    sample.PhaseGpuMs = MetricsPhaseGpu;
+                }
                 sample.GpuBveMs = perf.GpuFresh ? perf.GpuBveMs : double.NaN;
             }
             string text = Metrics.AddFrame(Stopwatch.GetTimestamp(), sample);
             if (text != null) Log.Write(text);
         }
+
+        /// <summary>AddMetricsFrame で FrameSample に渡す配列です。毎フレーム作らないよう使い回します。</summary>
+        private readonly int[] MetricsRefresh = new int[4];
+        private readonly double[] MetricsPhaseCpu = new double[PerfTimer.PhaseCount];
+        private readonly double[] MetricsPhaseGpu = new double[PerfTimer.PhaseCount];
 
         private PatchInvokationResult OnBackgroundDrawing(object sender, PatchInvokedEventArgs e)
         {
@@ -1185,14 +1272,28 @@ namespace BveShadow
         {
             try
             {
-                StructureDrawer drawer = StructureDrawer.FromSource(drawerSource);
-                int min = drawer.MinDrawBlockIndex;
-                int max = drawer.MaxDrawBlockIndexPlus1;
-                var blocks = drawer.Blocks;
+                // 直に読む口があれば、ブロックの実体の配列をそのまま読みます (BveTypes の包みを作りません)。
+                StructureBlockAccess access = BlockAccess;
+                object[] rawBlocks = null;
+                BveTypes.ClassWrappers.Extensions.WrappedArray<StructureBlock> blocks = null;
+                int min, max;
+                if (access != null)
+                {
+                    rawBlocks = access.Blocks(drawerSource);
+                    min = access.MinDrawBlockIndex(drawerSource);
+                    max = access.MaxDrawBlockIndexPlus1(drawerSource);
+                }
+                else
+                {
+                    StructureDrawer drawer = StructureDrawer.FromSource(drawerSource);
+                    min = drawer.MinDrawBlockIndex;
+                    max = drawer.MaxDrawBlockIndexPlus1;
+                    blocks = drawer.Blocks;
+                }
 
                 if (AnchorBlock >= min && AnchorBlock < max)
                 {
-                    Matrix now = blocks[AnchorBlock].WorldMatrix;
+                    Matrix now = BlockWorld(access, rawBlocks, blocks, AnchorBlock);
                     if (!SameMatrix(now, AnchorBlockWorld))
                     {
                         // 行ベクトルの規約で、古い基準 → 新しい基準 = 古い行列の逆 × 新しい行列 です。
@@ -1235,7 +1336,7 @@ namespace BveShadow
                 // 範囲が縮んだときに外れ、ジャンプと取り違えて取っておいた影を捨てていました。
                 int trainBlock = ReadTrainBlockIndex();
                 AnchorBlock = trainBlock >= min && trainBlock < max ? trainBlock : max > min ? (min + max) / 2 : -1;
-                if (AnchorBlock >= 0) AnchorBlockWorld = blocks[AnchorBlock].WorldMatrix;
+                if (AnchorBlock >= 0) AnchorBlockWorld = BlockWorld(access, rawBlocks, blocks, AnchorBlock);
 
                 // 各ブロックの起点 (レールの高さ) から 2 m 上の点を集めます。
                 // 高くすると、天井の低い地下駅で点が天井より上に出て、地面の作られていない空から
@@ -1245,9 +1346,8 @@ namespace BveShadow
                 BeginFrameBlocks(min, Math.Max(0, max - min));
                 for (int i = min; i < max; i++)
                 {
-                    StructureBlock block = blocks[i];
-                    AddFrameBlock(block.Src);
-                    Matrix world = block.WorldMatrix;
+                    AddFrameBlock(rawBlocks != null ? rawBlocks[i] : blocks[i].Src);
+                    Matrix world = BlockWorld(access, rawBlocks, blocks, i);
                     Recorder.TrackPoints.Add(new System.Numerics.Vector3(
                         world.M41 + world.M21 * 2, world.M42 + world.M22 * 2, world.M43 + world.M23 * 2));
                 }
@@ -1264,6 +1364,11 @@ namespace BveShadow
                 Recorder.AnchorOrientationEpoch++;
             }
         }
+
+        /// <summary>i 番のブロックの行列 (ブロックの座標系 → BVE の描画の基準) です。直に読む口があれば、包みを作らずに読みます。</summary>
+        private static Matrix BlockWorld(StructureBlockAccess access, object[] rawBlocks,
+            BveTypes.ClassWrappers.Extensions.WrappedArray<StructureBlock> blocks, int i)
+            => rawBlocks != null ? access.WorldMatrix(rawBlocks[i]) : blocks[i].WorldMatrix;
 
         /// <summary>自列車のいるブロックの番号です。読めなければ −1 です。</summary>
         private int ReadTrainBlockIndex()
@@ -1312,6 +1417,32 @@ namespace BveShadow
                     }
                 }
                 if (BlockDraw is null) return false;
+                BlockDrawCall = StructureBlockAccess.CreateDraw(BlockDraw);
+            }
+
+            // 直に呼ぶ口と、ブロックを直に読む口があれば、引数の配列も包みも作らずに描かせます。
+            StructureBlockAccess access = BlockAccess;
+            Action<object, object, Matrix, bool> draw = BlockDrawCall;
+            if (access != null && draw != null)
+            {
+                object[] rawBlocks = access.Blocks(drawerSource);
+                int first = access.MinDrawBlockIndex(drawerSource);
+                int last = access.MaxDrawBlockIndexPlus1(drawerSource) - 1;
+                LoopingBlocks = true;
+                try
+                {
+                    for (int i = last; i >= first; i--)
+                    {
+                        CurrentBlock = i;
+                        draw(rawBlocks[i], provider, view, transparent);
+                    }
+                }
+                finally
+                {
+                    CurrentBlock = -1;
+                    LoopingBlocks = false;
+                }
+                return true;
             }
 
             StructureDrawer drawer = StructureDrawer.FromSource(drawerSource);
@@ -1387,7 +1518,12 @@ namespace BveShadow
                 Recorder.EndFrame();
                 Fail("モデルの記録に失敗しました。", ex);
             }
-            if (Metrics.Enabled) FrameProcessingTicks += Stopwatch.GetTimestamp() - startedAt;
+            if (Metrics.Enabled)
+            {
+                long ticks = Stopwatch.GetTimestamp() - startedAt;
+                FrameProcessingTicks += ticks;
+                FrameHookTicks += ticks;
+            }
         }
 
         /// <summary>BVE がモデルを描き終えたあとに呼ばれます。記録のときに変えた描画の状態を戻します。</summary>

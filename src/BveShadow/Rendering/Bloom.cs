@@ -143,17 +143,17 @@ namespace BveShadow.Rendering
         {
             device.SetRenderState(RenderState.ZEnable, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.FogEnable, false);
             device.SetRenderState(RenderState.Lighting, false);
             device.SetRenderState(RenderState.StencilEnable, false);
             device.SetRenderState(RenderState.ScissorTestEnable, false);
             device.SetRenderState(RenderState.ClipPlaneEnable, 0);
             device.SetRenderState(RenderState.SrgbWriteEnable, false);
-            device.SetRenderState(RenderState.FillMode, FillMode.Solid);
+            device.SetRenderState(RenderState.FillMode, (int)FillMode.Solid);
             device.SetRenderState(RenderState.AlphaTestEnable, false);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
 
@@ -168,17 +168,18 @@ namespace BveShadow.Rendering
             device.VertexFormat = VertexFormat.PositionRhw | VertexFormat.Texture1;
         }
 
-        private static void DrawQuad(Device device, int width, int height)
+        private void DrawQuad(Device device, int width, int height)
         {
-            var vertices = new[]
-            {
-                new BloomVertex(0, 0, 0, 0),
-                new BloomVertex(width, 0, 1, 0),
-                new BloomVertex(0, height, 0, 1),
-                new BloomVertex(width, height, 1, 1),
-            };
+            // 頂点の配列は描くたびに作らず、使い回します。
+            BloomVertex[] vertices = QuadVertices;
+            vertices[0] = new BloomVertex(0, 0, 0, 0);
+            vertices[1] = new BloomVertex(width, 0, 1, 0);
+            vertices[2] = new BloomVertex(0, height, 0, 1);
+            vertices[3] = new BloomVertex(width, height, 1, 1);
             device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, vertices);
         }
+
+        private readonly BloomVertex[] QuadVertices = new BloomVertex[4];
 
         private void SetConstant(Device device, int register, float x, float y, float z, float w)
         {

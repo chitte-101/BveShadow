@@ -46,6 +46,15 @@ namespace ShadowBench
         public int DumpFrom = int.MaxValue, DumpTo = int.MinValue;
         public bool Hidden;
         public bool NormalPriority;
+
+        /// <summary>
+        /// 0 より大きければ、時間を測るフレームで、BveShadow の描画の直前にこの回数だけ大きな面の写し (32 MB) を GPU に積みます。
+        /// ふだんの測り方では CPU のほうが遅く、GPU は CPU が描画を積むのを待ちながら進むので、BveShadow の CPU が速くなると、
+        /// GPU の工程の時間 (印と印の間) に待ちが入り、仕事が減っていても長く出ることがあります。先に GPU の仕事を積んでおくと、
+        /// BveShadow の描画が積み終わってから GPU がそこへ進むので、工程の時間が GPU の仕事の量そのものになります。
+        /// GPU を休ませないので、クロックも上がったままです。CPU の時間は、37c3106 の読み戻しの待ちが写しの分だけ伸びるので比べません。
+        /// </summary>
+        public int GpuLoad;
         public List<KeyValuePair<string, string>> Overrides = new List<KeyValuePair<string, string>>();
 
         public const double FrameSeconds = 1.0 / 60;
@@ -100,6 +109,7 @@ namespace ShadowBench
                     case "--ref-resolution": o.ReferenceResolution = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--hidden": o.Hidden = true; break;
                     case "--normal-priority": o.NormalPriority = true; break;
+                    case "--gpu-load": o.GpuLoad = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--dump-frames":
                         string[] range = Next().Split('-');
                         o.DumpFrom = int.Parse(range[0], CultureInfo.InvariantCulture);
@@ -174,7 +184,7 @@ namespace ShadowBench
             {
                 O.Width, O.Height, O.DrawDistance, O.BackDistance, O.WarmupFrames, O.RunFrames, O.StopFrames, O.JumpFrames,
                 O.ResetFrames, O.PrewarmFrames, O.SettleFrames, O.MotionFrames, O.MotionStart, O.Speed, O.Stops, O.SunPitch, O.SunYaw, O.LightDiffuse, O.LightAmbient,
-                O.XScale, O.ShiftX, O.ShiftY, O.Seed, O.Density, O.ReferenceResolution, qualities = O.Qualities, modes = O.Modes.ToArray(),
+                O.XScale, O.ShiftX, O.ShiftY, O.Seed, O.Density, O.ReferenceResolution, O.GpuLoad, qualities = O.Qualities, modes = O.Modes.ToArray(),
                 overrides = O.Overrides.Select(p => p.Key + "=" + p.Value).ToArray(),
             };
             try

@@ -32,19 +32,27 @@ namespace BveShadow.Rendering
             GetDepthStencil = Marshal.GetDelegateForFunctionPointer<GetDepthStencilDelegate>(Marshal.ReadIntPtr(vtable, 40 * IntPtr.Size));
         }
 
+        /// <summary>
+        /// 直前に見つけた、BVE が持つ SlimDX のラッパーです (描画先 0〜3 と深度の面)。SlimDX の表 (ObjectTable.Find) は、引くたびに
+        /// 鍵を掛け、IntPtr の箱を 2 つ作るので、同じ面が続くあいだは覚えておいたラッパーを使います (毎フレーム呼ぶため)。
+        /// </summary>
+        private const int DepthSlot = 4;
+        private readonly IntPtr[] CachedPointers = new IntPtr[DepthSlot + 1];
+        private readonly Surface[] CachedSurfaces = new Surface[DepthSlot + 1];
+
         public SurfaceLease RenderTarget(int index)
         {
             int result = GetRenderTarget(DevicePointer, index, out IntPtr pointer);
-            return Acquire(result, pointer);
+            return Acquire(result, pointer, index >= 0 && index < DepthSlot ? index : -1);
         }
 
         public SurfaceLease DepthStencil()
         {
             int result = GetDepthStencil(DevicePointer, out IntPtr pointer);
-            return Acquire(result, pointer);
+            return Acquire(result, pointer, DepthSlot);
         }
 
-        private static SurfaceLease Acquire(int result, IntPtr pointer)
+        private SurfaceLease Acquire(int result, IntPtr pointer, int slot)
         {
             if (result == NotFound) return default;
             Marshal.ThrowExceptionForHR(result);
@@ -52,9 +60,21 @@ namespace BveShadow.Rendering
 
             try
             {
+                // 前と同じ面で、覚えておいたラッパーがまだ破棄されていなければ (同じ COM を指していれば)、それをそのまま使います。
+                if (slot >= 0)
+                {
+                    Surface cached = CachedSurfaces[slot];
+                    if (cached != null && CachedPointers[slot] == pointer && cached.ComPointer == pointer) return new SurfaceLease(cached, false);
+                }
+
                 // SlimDX の GetRenderTarget は既存のラッパーを返し、取得時の AddRef を内部で相殺します。
                 // その戻り値を Dispose すると BVE が持つ同じラッパーまで無効になるため、先に所有者を調べます。
                 Surface existing = FindObject(pointer) as Surface;
+                if (slot >= 0)
+                {
+                    CachedSurfaces[slot] = existing;
+                    CachedPointers[slot] = existing != null ? pointer : IntPtr.Zero;
+                }
                 if (existing != null) return new SurfaceLease(existing, false);
                 return new SurfaceLease(Surface.FromPointer(pointer), true);
             }

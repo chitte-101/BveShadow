@@ -23,6 +23,25 @@ namespace BveShadow.Rendering
 
         public int Index;
         public Texture Texture;
+
+        /// <summary>
+        /// いま描くのに使えるテクスチャです。テクスチャが無いか、破棄されていれば null です。
+        /// SlimDX の Disposed はメモリを確保するので、ComObjects.IsDisposed で見ます (描画 1 回ごとに呼ぶため)。
+        /// </summary>
+        public Texture UsableTexture
+        {
+            get
+            {
+                Texture texture = Texture;
+                return ComObjects.IsDisposed(texture) ? null : texture;
+            }
+        }
+
+        /// <summary>
+        /// .x の材質にテクスチャのファイル名が無い面です。BVE はこの面のテクスチャを読まないので、あとから読まれるのを待ちません
+        /// (RefreshTextures で毎回 BVE の材質を見に行かないためです)。分からないときは偽です。
+        /// </summary>
+        public bool NeverTextured;
         public NVector3 Diffuse;
         public NVector3 Ambient;
         public NVector3 Emissive;
@@ -140,7 +159,7 @@ namespace BveShadow.Rendering
             foreach (SubsetInfo subset in all)
             {
                 subset.IsStencil = subset.Shape != null && subset.Shape.IsStencil;
-                if (subset.Texture is null) HasPendingTexture = true;
+                if (subset.Texture is null && !subset.NeverTextured) HasPendingTexture = true;
 
                 // ここから下は、1 回目の描画を硬く抜けるかの判定です。2 回目の面は 1 回目に描かれません。
                 if (subset.IsLate)
@@ -410,6 +429,10 @@ namespace BveShadow.Rendering
         public bool ForceReceive { get; set; }
 
         public Mesh Mesh { get; }
+
+        /// <summary>形 (Mesh) が無いか、破棄されているかどうかです。描画 1 回ごとに見るので、確保しない ComObjects.IsDisposed を使います。</summary>
+        public bool MeshDisposed => ComObjects.IsDisposed(Mesh);
+
         public SubsetInfo[] Subsets { get; }
         public BoundingSphere LocalBounds { get; }
 
@@ -471,7 +494,7 @@ namespace BveShadow.Rendering
         {
             if (DirectUnavailable) return false;
             // 同じ Mesh を別の情報も使っていると、SlimDX は同じ包みを返すので、向こうが Dispose していることがあります。
-            if (DirectVertices is null || DirectVertices.Disposed || DirectIndices is null || DirectIndices.Disposed)
+            if (ComObjects.IsDisposed(DirectVertices) || ComObjects.IsDisposed(DirectIndices))
             {
                 if (!PrepareDirect()) return false;
             }
@@ -559,25 +582,33 @@ namespace BveShadow.Rendering
         /// </summary>
         public static int TexturesResolved { get; private set; }
 
+        /// <summary>
+        /// BVE の材質 (MaterialInfo の実体) のテクスチャを、確保せずに読む口です。ShadowExtension が作って渡します。
+        /// null なら BveTypes の口 (MaterialInfo.Texture) で読みます。
+        /// </summary>
+        public static Func<object, Texture> TextureGetter { get; set; }
+
         public void RefreshTextures()
         {
             if (!HasPendingTexture) return;
 
             bool pending = false;
+            Func<object, Texture> getter = TextureGetter;
             foreach (SubsetInfo subset in Subsets)
             {
-                if (!(subset.Texture is null)) continue;
+                if (!(subset.Texture is null) || subset.NeverTextured) continue;
 
                 Texture texture = null;
                 try
                 {
-                    texture = subset.Source?.Texture;
+                    MaterialInfo source = subset.Source;
+                    if (source != null) texture = getter != null ? getter(source.Src) : source.Texture;
                 }
                 catch (Exception)
                 {
                 }
 
-                if (texture is null || texture.Disposed)
+                if (ComObjects.IsDisposed(texture))
                 {
                     pending = true;
                     continue;
@@ -611,6 +642,8 @@ namespace BveShadow.Rendering
 
             MaterialInfo[] materials = model.Materials;
             if (materials is null || materials.Length == 0) return null;
+            // .x から読んだ材質 (テクスチャのファイル名) です。PutBetween の形 (meshOverride) も、元のモデルの材質を見ます。
+            ExtendedMaterial[] fileMaterials = FileMaterials(model.Mesh, materials.Length);
 
             bool skipped = false;
             var subsets = new List<SubsetInfo>(materials.Length);
@@ -642,6 +675,7 @@ namespace BveShadow.Rendering
                 {
                     Index = i,
                     Texture = material.Texture,
+                    NeverTextured = material.Texture is null && fileMaterials != null && string.IsNullOrEmpty(fileMaterials[i].TextureFileName),
                     Diffuse = ToVector3(m.Diffuse),
                     Ambient = ToVector3(m.Ambient),
                     Emissive = ToVector3(m.Emissive),
@@ -693,6 +727,25 @@ namespace BveShadow.Rendering
                 bounds = ComputeBounds(mesh, positionOffset, out localMin, out localMax);
             }
             return new ModelInfo(mesh, subsets.ToArray(), fakes.ToArray(), bounds, localMin, localMax, hasNormal, hasUv, skipped);
+        }
+
+        /// <summary>
+        /// .x から読んだときの材質 (テクスチャのファイル名を持ちます) です。BVE は Mesh.FromFile で読んだ材質から、同じ順に面の材質を作り、
+        /// ファイル名があるときだけテクスチャを読みます。法線の無いモデルは、BVE が形を複製し直すので材質が残らず、そのときは null です。
+        /// 数が面の材質と合わないときも null です (順番が合っているか分からないため)。
+        /// </summary>
+        private static ExtendedMaterial[] FileMaterials(Mesh mesh, int count)
+        {
+            try
+            {
+                if (ComObjects.IsDisposed(mesh)) return null;
+                ExtendedMaterial[] materials = mesh.GetMaterials();
+                return materials != null && materials.Length == count ? materials : null;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -1459,16 +1512,33 @@ namespace BveShadow.Rendering
             foreach (DeformedEntry entry in Deformed.Values) entry.Info?.RefreshMaterialCopies();
         }
 
+        /// <summary>
+        /// BVE の Model の実体から Mesh を、BveTypes の包みを作らずに読む口です。ShadowExtension が作って渡します。
+        /// null なら BveTypes の口 (Model.FromSource(...).Mesh) で読みます (描くたびに包みを作ります)。
+        /// </summary>
+        public Func<object, Mesh> MeshGetter { get; set; }
+
+        /// <summary>モデルの Mesh を読みます。BveTypes の包みを作ったときは model に返し、作らなかったときは null です。</summary>
+        private Mesh ReadMesh(object modelSource, out Model model)
+        {
+            Func<object, Mesh> getter = MeshGetter;
+            if (getter != null)
+            {
+                model = null;
+                return getter(modelSource);
+            }
+            model = Model.FromSource(modelSource);
+            return model.Mesh;
+        }
+
         public ModelInfo Get(object modelSource)
         {
-            Model model = Model.FromSource(modelSource);
-
-            Mesh mesh = model.Mesh;
+            Mesh mesh = ReadMesh(modelSource, out Model model);
             if (Items.TryGetValue(modelSource, out CacheEntry entry))
             {
                 // BVE が同じオブジェクトを別の形状で使い回すことがあります。
                 // 覚えている Mesh と今の Mesh が同じで、まだ破棄されていないときだけ使い回します。
-                if (ReferenceEquals(entry.Mesh, mesh) && (mesh is null || !mesh.Disposed))
+                if (ReferenceEquals(entry.Mesh, mesh) && (mesh is null || !ComObjects.IsDisposed(mesh)))
                 {
                     entry.Info?.RefreshTextures();
                     return entry.Info;
@@ -1478,7 +1548,7 @@ namespace BveShadow.Rendering
             // 形が替わったモデルの、前の情報が借りていたバッファーを返します。
             entry.Info?.ReleaseDirect(true);
 
-            ModelInfo info = ModelInfo.Create(model);
+            ModelInfo info = ModelInfo.Create(model ?? Model.FromSource(modelSource));
             if (info != null)
             {
                 Configure(info, modelSource);
@@ -1570,14 +1640,13 @@ namespace BveShadow.Rendering
         /// </summary>
         public ModelInfo GetDeformed(object modelSource, Vector3[] positions, Device device, int frame)
         {
-            Model model = Model.FromSource(modelSource);
-            Mesh mesh = model.Mesh;
-            if (mesh is null || mesh.Disposed) return null;
+            Mesh mesh = ReadMesh(modelSource, out Model model);
+            if (ComObjects.IsDisposed(mesh)) return null;
 
             if (Deformed.TryGetValue(positions, out DeformedEntry entry))
             {
                 if (ReferenceEquals(entry.ModelSource, modelSource) && ReferenceEquals(entry.SourceMesh, mesh)
-                    && (entry.Clone is null || !entry.Clone.Disposed))
+                    && (entry.Clone is null || !ComObjects.IsDisposed(entry.Clone)))
                 {
                     entry.LastUsedFrame = frame;
                     entry.Info?.RefreshTextures();
@@ -1591,7 +1660,7 @@ namespace BveShadow.Rendering
             ModelInfo info = null;
             if (clone != null)
             {
-                info = ModelInfo.Create(model, clone);
+                info = ModelInfo.Create(model ?? Model.FromSource(modelSource), clone);
                 if (info is null)
                 {
                     clone.Dispose();

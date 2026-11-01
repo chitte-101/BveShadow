@@ -14,6 +14,10 @@ namespace BveShadow.Tests
                 IntervalMs = interval,
                 Shadowed = true,
                 RecordMs = record,
+                // 記録の内訳です。前処理と読み戻しが 4 分の 1 ずつ、フックが半分とします。
+                RecordPreludeMs = record * 0.25,
+                RecordPollMs = record * 0.25,
+                RecordHookMs = record * 0.5,
                 PhaseCpuMs = cpu,
                 PhaseGpuMs = gpu,
                 Records = draws,
@@ -36,11 +40,29 @@ namespace BveShadow.Tests
             string report = metrics.AddFrame(11000, Shadowed(30, 3, 6, 30));
             Assert.Contains("影あり 3 / 影なし 0 フレーム", report);
             Assert.Contains("フレームの間隔 平均 20.0 ms (50.0 fps) / 95% 点 30.0 ms / 最大 30.0 ms / 16.7 ms 超え 67%", report);
-            // CPU は記録と工程の合計の平均です。
-            Assert.Contains("BveShadow の CPU 平均 6.00 ms (記録 2.00、影マップ 4.00", report);
+            // CPU は記録と工程の合計の平均です。記録の内訳 (前処理・読み戻し・フック) も添えます。
+            Assert.Contains("BveShadow の CPU 平均 6.00 ms (記録 2.00 = 前処理 0.50 + 読み戻し 0.50 + フック 1.00、影マップ 4.00", report);
             Assert.Contains("GPU の時間は取れませんでした", report);
             Assert.Contains("記録 20、影マップ 60、ガラス 0、重ね描き 40、AO 20", report);
             Assert.Null(metrics.AddFrame(11001, Shadowed(10, 1, 1, 1)));
+        }
+
+        [Fact]
+        public void RecordingTimeIsSplitIntoPreludeReadbackAndHooks()
+        {
+            var metrics = new FrameMetrics(1, 1000);
+            FrameSample a = Shadowed(16, 1.5, 0, 1);
+            a.RecordPreludeMs = 0.2;
+            a.RecordPollMs = 0.9;
+            a.RecordHookMs = 0.4;
+            FrameSample b = Shadowed(16, 0.5, 0, 1);
+            b.RecordPreludeMs = 0.2;
+            b.RecordPollMs = 0.1;
+            b.RecordHookMs = 0.2;
+            metrics.AddFrame(0, a);
+            string report = metrics.AddFrame(1000, b);
+            // 合計 (記録) は今までどおりで、内訳はそれぞれの平均です。
+            Assert.Contains("(記録 1.00 = 前処理 0.20 + 読み戻し 0.50 + フック 0.30、影マップ 0.00", report);
         }
 
         [Fact]

@@ -71,8 +71,39 @@ namespace BveShadow.Rendering
             Settings = settings;
         }
 
-        /// <summary>調査用の状態です。</summary>
-        public string LastState { get; private set; } = "まだ描いていません";
+        /// <summary>
+        /// 調査用の状態です。読むとき (調査データを保存するときだけ) に文にします。毎フレーム文を作ると、そのたびにメモリを確保するためです。
+        /// </summary>
+        public string LastState
+        {
+            get
+            {
+                switch (State)
+                {
+                    case GlareState.Behind: return $"太陽は後方です (前方成分 {StateForward:0.###})";
+                    case GlareState.TooFar: return $"太陽が離れすぎています (視線との角度 {StateAngle:0.#} 度)";
+                    case GlareState.Unprojected: return "太陽の位置を画面に移せません";
+                    case GlareState.Drawn:
+                        return $"画面上 {SunScreenX:0}, {SunScreenY:0}、視線との角度 {StateAngle:0.#} 度、影マップ上 {StateShadow.X:0.####}, {StateShadow.Y:0.####}, 深度 {StateShadow.Z:0.####}";
+                    default: return "まだ描いていません";
+                }
+            }
+        }
+
+        /// <summary>直前のフレームの状態と、調査用の文に出す値です。</summary>
+        private GlareState State;
+        private float StateForward;
+        private float StateAngle;
+        private NVector3 StateShadow;
+
+        private enum GlareState
+        {
+            NotDrawn,
+            Behind,
+            TooFar,
+            Unprojected,
+            Drawn,
+        }
 
         /// <summary>そのフレームのまぶしさの強さです (0〜1)。画面全体の絵作りで、露出を絞るのに使います。</summary>
         public float LastGlareAmount { get; private set; }
@@ -91,7 +122,7 @@ namespace BveShadow.Rendering
         public void Reset()
         {
             Phase = 0;
-            LastState = "まだ描いていません";
+            State = GlareState.NotDrawn;
         }
 
         /// <summary>
@@ -149,7 +180,8 @@ namespace BveShadow.Rendering
             if (!(forwardDot > 0.01f))
             {
                 LastGlareAmount = 0;
-                LastState = $"太陽は後方です (前方成分 {forwardDot:0.###})";
+                State = GlareState.Behind;
+                StateForward = forwardDot;
                 return;
             }
 
@@ -160,14 +192,15 @@ namespace BveShadow.Rendering
             if (whiteoutWeight < 0.002f && flareWeight < 0.002f)
             {
                 LastGlareAmount = 0;
-                LastState = $"太陽が離れすぎています (視線との角度 {angle:0.#} 度)";
+                State = GlareState.TooFar;
+                StateAngle = angle;
                 return;
             }
 
             if (!TryProjectSun(towardLight, projectionMatrix, viewport, out float sunX, out float sunY))
             {
                 LastGlareAmount = 0;
-                LastState = "太陽の位置を画面に移せません";
+                State = GlareState.Unprojected;
                 return;
             }
 
@@ -181,7 +214,9 @@ namespace BveShadow.Rendering
 
             if (Shader is null) Shader = ShaderSet.CompilePixelShader(device, "SunGlare.hlsl", "ps_3_0");
 
-            LastState = $"画面上 {sunX:0}, {sunY:0}、視線との角度 {angle:0.#} 度、影マップ上 {cameraShadow.X:0.####}, {cameraShadow.Y:0.####}, 深度 {cameraShadow.Z:0.####}";
+            State = GlareState.Drawn;
+            StateAngle = angle;
+            StateShadow = cameraShadow;
 
             float twinkle = 1 - Settings.Twinkle * 0.5f * (1 + (float)Math.Sin(Phase * 11.0));
 
@@ -317,21 +352,21 @@ namespace BveShadow.Rendering
         {
             device.SetRenderState(RenderState.ZEnable, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.FogEnable, false);
             device.SetRenderState(RenderState.Lighting, false);
             device.SetRenderState(RenderState.StencilEnable, false);
             device.SetRenderState(RenderState.ScissorTestEnable, false);
             device.SetRenderState(RenderState.ClipPlaneEnable, 0);
             device.SetRenderState(RenderState.SrgbWriteEnable, false);
-            device.SetRenderState(RenderState.FillMode, FillMode.Solid);
+            device.SetRenderState(RenderState.FillMode, (int)FillMode.Solid);
             device.SetRenderState(RenderState.AlphaTestEnable, false);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             device.SetRenderState(RenderState.AlphaBlendEnable, true);
             device.SetRenderState(RenderState.SeparateAlphaBlendEnable, false);
-            device.SetRenderState(RenderState.SourceBlend, Blend.One);
-            device.SetRenderState(RenderState.DestinationBlend, Blend.One);
-            device.SetRenderState(RenderState.BlendOperation, BlendOperation.Add);
+            device.SetRenderState(RenderState.SourceBlend, (int)Blend.One);
+            device.SetRenderState(RenderState.DestinationBlend, (int)Blend.One);
+            device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
 
@@ -368,15 +403,16 @@ namespace BveShadow.Rendering
             SetConstant(device, 0, color.X, color.Y, color.Z, intensity);
             SetConstant(device, 1, shape, softness, Settings.StarRays, Settings.StarSharpness);
 
-            var vertices = new[]
-            {
-                new GlareVertex(x, y, 0, 0),
-                new GlareVertex(x + width, y, 1, 0),
-                new GlareVertex(x, y + height, 0, 1),
-                new GlareVertex(x + width, y + height, 1, 1),
-            };
+            // 頂点の配列は描くたびに作らず、使い回します。
+            GlareVertex[] vertices = QuadVertices;
+            vertices[0] = new GlareVertex(x, y, 0, 0);
+            vertices[1] = new GlareVertex(x + width, y, 1, 0);
+            vertices[2] = new GlareVertex(x, y + height, 0, 1);
+            vertices[3] = new GlareVertex(x + width, y + height, 1, 1);
             device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, vertices);
         }
+
+        private readonly GlareVertex[] QuadVertices = new GlareVertex[4];
 
         private void SetConstant(Device device, int register, float x, float y, float z, float w)
         {

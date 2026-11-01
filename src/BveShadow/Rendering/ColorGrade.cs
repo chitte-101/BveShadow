@@ -210,17 +210,17 @@ namespace BveShadow.Rendering
         {
             device.SetRenderState(RenderState.ZEnable, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.FogEnable, false);
             device.SetRenderState(RenderState.Lighting, false);
             device.SetRenderState(RenderState.StencilEnable, false);
             device.SetRenderState(RenderState.ScissorTestEnable, false);
             device.SetRenderState(RenderState.ClipPlaneEnable, 0);
             device.SetRenderState(RenderState.SrgbWriteEnable, false);
-            device.SetRenderState(RenderState.FillMode, FillMode.Solid);
+            device.SetRenderState(RenderState.FillMode, (int)FillMode.Solid);
             device.SetRenderState(RenderState.AlphaTestEnable, false);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
 

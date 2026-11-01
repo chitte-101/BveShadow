@@ -14,8 +14,17 @@ namespace BveShadow
         /// <summary>BveShadow が影を描いたフレームかどうかです。偽なら素の BVE の描画です。</summary>
         public bool Shadowed;
 
-        /// <summary>BVE の描画に割り込んでモデルを記録した CPU 時間 [ms] です。</summary>
+        /// <summary>BVE の描画に割り込んでモデルを記録した CPU 時間 [ms] です。下の 3 つ (前処理・読み戻し・フック) の和です。</summary>
         public double RecordMs;
+
+        /// <summary>記録のうち、描き始めの準備 (区間の値、光、記録の初期化など。読み戻しを除く) の CPU 時間 [ms] です。</summary>
+        public double RecordPreludeMs;
+
+        /// <summary>記録のうち、描き始めに SunProbe の判定結果を読み戻した CPU 時間 [ms] です (GPU を待つとここが伸びます)。</summary>
+        public double RecordPollMs;
+
+        /// <summary>記録のうち、Model.Draw への割り込みでモデルを記録した CPU 時間 [ms] です。</summary>
+        public double RecordHookMs;
 
         /// <summary>BVE が 3D を描いていた時間 [ms] です (ObjectDrawer.Draw の中から、BveShadow の記録を除いたもの)。</summary>
         public double BveDrawMs;
@@ -71,6 +80,7 @@ namespace BveShadow
         private int ShadowedFrames;
         private int PlainFrames;
         private double RecordMs;
+        private double RecordPreludeMs, RecordPollMs, RecordHookMs;
         private double BveDrawMs, OutsideMs;
         private double GpuBveMs;
         private int GpuBveFrames;
@@ -100,6 +110,7 @@ namespace BveShadow
             Intervals.Clear();
             ShadowedFrames = PlainFrames = GpuFrames = 0;
             RecordMs = 0;
+            RecordPreludeMs = RecordPollMs = RecordHookMs = 0;
             BveDrawMs = OutsideMs = 0;
             GpuBveMs = 0;
             GpuBveFrames = 0;
@@ -125,6 +136,9 @@ namespace BveShadow
             {
                 ShadowedFrames++;
                 RecordMs += sample.RecordMs;
+                RecordPreludeMs += sample.RecordPreludeMs;
+                RecordPollMs += sample.RecordPollMs;
+                RecordHookMs += sample.RecordHookMs;
                 BveDrawMs += sample.BveDrawMs;
                 OutsideMs += sample.OutsideMs;
                 if (sample.PhaseCpuMs != null)
@@ -192,7 +206,10 @@ namespace BveShadow
             {
                 double total = RecordMs;
                 foreach (double v in CpuMs) total += v;
-                text.AppendFormat(CultureInfo.InvariantCulture, " BveShadow の CPU 平均 {0:F2} ms (記録 {1:F2}", total / ShadowedFrames, RecordMs / ShadowedFrames);
+                // 記録は、前処理 (描き始めの準備)、読み戻し (SunProbe の判定結果)、フック (Model.Draw への割り込み) の和です。
+                text.AppendFormat(CultureInfo.InvariantCulture, " BveShadow の CPU 平均 {0:F2} ms (記録 {1:F2} = 前処理 {2:F2} + 読み戻し {3:F2} + フック {4:F2}",
+                    total / ShadowedFrames, RecordMs / ShadowedFrames,
+                    RecordPreludeMs / ShadowedFrames, RecordPollMs / ShadowedFrames, RecordHookMs / ShadowedFrames);
                 for (int i = 0; i < PhaseNames.Length; i++)
                 {
                     text.AppendFormat(CultureInfo.InvariantCulture, "、{0} {1:F2}", PhaseNames[i], CpuMs[i] / ShadowedFrames);
