@@ -4,6 +4,8 @@
 // 座標変換済みの頂点 (XYZRHW) と組み合わせて使うので、ピクセルシェーダーだけです。
 //
 // ここでの座標は、カメラ空間の x, y と、前方を正にした奥行き z [m] です。
+// AO_PACKED: 奥行きと面の向きを 1 枚の画像 (xyz が向き、w が奥行き) で受け取るときに定義します (AoDepth.hlsl と同じです)。
+//   定義しないときは、奥行きを s_Depth の r、面の向きを s_Normal の rgb (× 0.5 + 0.5 で書いた値) で受け取ります。
 
 float4 g_Projection : register(c0);   // x, y: 投影行列の 11, 22、z, w: 31, 32 に 34 を掛けたもの
 float4 g_AoParams   : register(c1);   // x: 半径 [m]、y: 深度の許容差 [m]、z: 薄くし始める距離 [m]、w: 消える距離 [m]
@@ -14,6 +16,9 @@ float4 g_Fog        : register(c5);   // x: フォグ有効、y: 開始距離 [m
 float4 g_Guard      : register(c6);   // x, y: 奥行きの画像が、画面の何倍の範囲を写しているか (画面の外を余分に見ている分)
 
 sampler2D s_Depth : register(s0);
+#ifndef AO_PACKED
+sampler2D s_Normal : register(s1);
+#endif
 
 static const float3 Kernel[12] =
 {
@@ -28,10 +33,14 @@ static const float3 Kernel[12] =
 // 画面の外にあり、壁の下の方が「隠れていない」と数えられて、AO が薄くなります。
 // 以下の座標 (guv) は、その奥行きの画像の上の位置です。
 
-// 書き出した面の xyz が向き、w が奥行きです。
+// 書き出した奥行きです。
 float Depth(float2 guv)
 {
+#ifdef AO_PACKED
     return tex2Dlod(s_Depth, float4(guv, 0, 0)).w;
+#else
+    return tex2Dlod(s_Depth, float4(guv, 0, 0)).r;
+#endif
 }
 
 float3 ViewPosition(float2 guv, float z)
@@ -50,12 +59,15 @@ float2 ToUv(float3 p)
 float4 PSMain(float2 uv : TEXCOORD0) : COLOR0
 {
     float2 guv = uv * g_GuardMap.xy + g_GuardMap.zw;
-    float4 center = tex2Dlod(s_Depth, float4(guv, 0, 0));
-    float z = center.w;
+    float z = Depth(guv);
     if (z <= 0 || z >= g_AoParams.w) return float4(1, 1, 1, 1);
 
     float3 p = ViewPosition(guv, z);
-    float3 n = normalize(center.xyz);
+#ifdef AO_PACKED
+    float3 n = normalize(tex2Dlod(s_Depth, float4(guv, 0, 0)).xyz);
+#else
+    float3 n = normalize(tex2Dlod(s_Normal, float4(guv, 0, 0)).rgb * 2 - 1);
+#endif
     if (g_AoDebug.x > 0.5) return float4(n * 0.5 + 0.5, 1);
 
     // 画素ごとに散らす向きを回し、少ない点数でも縞にならないようにします。後でならして消します。

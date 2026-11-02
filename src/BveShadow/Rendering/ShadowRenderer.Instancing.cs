@@ -533,7 +533,7 @@ namespace BveShadow.Rendering
         /// AO の奥行きを、同じモデルをまとめて描きます。深度を書かない記録 (AoOrderedDraws) は順に意味があるので、
         /// それより前の記録の組を描いてから、その記録をその場で 1 つずつ描きます。インスタンスが使えなければ何も描かずに偽を返します。
         /// </summary>
-        private bool DrawAoDepthGroups(Device device, IReadOnlyList<DrawRecord> draws, in SceneState scene, CameraProjection guardView, NMatrix guardProjection,
+        private bool DrawAoDepthGroups(Device device, IReadOnlyList<DrawRecord> draws, in SceneState scene, in ViewCull guardView, NMatrix guardProjection,
             float minPixels, float pixelScale, ref AoDrawState state)
         {
             if (!BeginInstancing(device, AoDepthShader)) return false;
@@ -542,11 +542,11 @@ namespace BveShadow.Rendering
             for (int b = 0; b <= AoOrderedDrawCount; b++)
             {
                 int end = b < AoOrderedDrawCount ? AoOrderedDraws[b] : draws.Count;
-                if (end > start) DrawAoSegment(device, draws, scene, guardView, guardProjection, start, end, minPixels, pixelScale, ref state);
+                if (end > start) DrawAoSegment(device, draws, scene, in guardView, guardProjection, start, end, minPixels, pixelScale, ref state);
                 if (b < AoOrderedDrawCount)
                 {
                     ref readonly DrawRecord draw = ref FrameRecords[end];
-                    if (PassesAoRecord(in draw, end, scene, guardView, minPixels, pixelScale)) DrawAoRecord(device, in draw, scene, guardProjection, ref state);
+                    if (PassesAoRecord(in draw, end, scene, in guardView, minPixels, pixelScale)) DrawAoRecord(device, in draw, scene, guardProjection, ref state);
                     start = end + 1;
                 }
             }
@@ -554,7 +554,7 @@ namespace BveShadow.Rendering
         }
 
         /// <summary>記録 start から end − 1 まで (深度を書く記録だけの範囲) の AO の奥行きを、同じモデルをまとめて描きます。</summary>
-        private void DrawAoSegment(Device device, IReadOnlyList<DrawRecord> draws, in SceneState scene, CameraProjection guardView, NMatrix guardProjection,
+        private void DrawAoSegment(Device device, IReadOnlyList<DrawRecord> draws, in SceneState scene, in ViewCull guardView, NMatrix guardProjection,
             int start, int end, float minPixels, float pixelScale, ref AoDrawState state)
         {
             int[] list;
@@ -587,7 +587,7 @@ namespace BveShadow.Rendering
                         int drawIndex = list[k];
                         // PassesAoRecord と同じ条件を、記録そのものを読まずに見ます。読むのは通った物だけです。
                         if ((RecordBits[drawIndex] & (RecordTransparent | RecordSignalGlare)) != 0) continue;
-                        if (!PassesAoBounds(drawIndex, scene, guardView, minPixels, pixelScale)) continue;
+                        if (!PassesAoBounds(drawIndex, scene, in guardView, minPixels, pixelScale)) continue;
                         ref readonly DrawRecord draw = ref FrameRecords[drawIndex];
                         if (!instanced || !InstanceGrouping.IsAffine(in draw.ModelToCamera))
                         {

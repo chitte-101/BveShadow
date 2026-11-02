@@ -100,6 +100,21 @@ namespace BveShadow.Tests
             metrics.AddFrame(0, a);
             string report = metrics.AddFrame(1000, b);
             Assert.Contains("影マップの描き直し: 0: 100%、1: 100%、2: 50%、3: 100% (光 0、余白 1、無し 1)", report);
+            Assert.DoesNotContain("先に", report);
+        }
+
+        [Fact]
+        public void ReportsCascadesRedrawnAhead()
+        {
+            // 余白が尽きる前に先に描き直したカスケード (5) は、描き直したフレームに数え、理由に「先に」を出します。
+            var metrics = new FrameMetrics(1, 1000);
+            FrameSample a = Shadowed(16, 0, 0, 1);
+            a.CascadeRefresh = new[] { 3, 5, 0, 0 };
+            FrameSample b = Shadowed(16, 0, 0, 1);
+            b.CascadeRefresh = new[] { 0, 0, 0, 0 };
+            metrics.AddFrame(0, a);
+            string report = metrics.AddFrame(1000, b);
+            Assert.Contains("影マップの描き直し: 0: 50% (光 0、余白 1、無し 0)、1: 50% (光 0、余白 0、無し 0、先に 1)、2: 0%、3: 0%", report);
         }
 
         [Fact]

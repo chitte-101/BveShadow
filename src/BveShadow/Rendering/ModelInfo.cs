@@ -639,6 +639,25 @@ namespace BveShadow.Rendering
         public static int TexturesResolved { get; private set; }
 
         /// <summary>
+        /// このモデルで最後に遅れて読み込まれたテクスチャを見つけたときの <see cref="TexturesResolved"/> の値です。まだ無ければ 0 です。
+        /// 取っておいた影マップのうち、このモデルが範囲にかかるカスケードだけを描き直すのに使います。
+        /// </summary>
+        public int ResolvedStamp { get; private set; }
+
+        /// <summary>
+        /// このモデルの面のどれかの ChangeAlpha が、MaterialOverrides.AlphaCrossings が since だったあとで、影を落とすかどうかの境をまたいだかどうかです。
+        /// </summary>
+        public bool AlphaCrossedSince(int since)
+        {
+            foreach (SubsetInfo subset in Subsets)
+            {
+                MaterialOverrides.DynamicAlpha alpha = subset.AlphaSource;
+                if (alpha != null && alpha.CrossStamp > since) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
         /// BVE の材質 (MaterialInfo の実体) のテクスチャを、確保せずに読む口です。ShadowExtension が作って渡します。
         /// null なら BveTypes の口 (MaterialInfo.Texture) で読みます。
         /// </summary>
@@ -672,6 +691,7 @@ namespace BveShadow.Rendering
 
                 subset.Texture = texture;
                 TexturesResolved++;
+                ResolvedStamp = TexturesResolved;
                 subset.IsCutout = HasTransparentTexels(texture);
                 subset.Shape = MeasureTexture(texture);
                 subset.IsStencil = subset.Shape != null && subset.Shape.IsStencil;

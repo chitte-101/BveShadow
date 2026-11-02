@@ -156,8 +156,101 @@ namespace BveShadow.Core
         }
     }
 
+    /// <summary>
+    /// <see cref="ShadowMath.IntersectsView(BoundingSphere, CameraProjection, float)"/> と同じ判定を、同じカメラで何千件も続けて調べるために、
+    /// 画角から決まる値 (平方根) を先に求めておく物です。フレームの初めに 1 度作ります。式と順は IntersectsView と同じなので、結果も同じです。
+    /// </summary>
+    public readonly struct ViewCull
+    {
+        private readonly float XScale, YScale, Near, Forward;
+
+        /// <summary>視野の左右と上下の面までの距離を求めるときに割る値 (√(XScale² + 1)、√(YScale² + 1)) です。</summary>
+        private readonly float XNorm, YNorm;
+
+        public ViewCull(CameraProjection projection)
+        {
+            XScale = projection.XScale;
+            YScale = projection.YScale;
+            Near = projection.Near;
+            Forward = projection.Forward;
+            XNorm = (float)Math.Sqrt(XScale * XScale + 1);
+            YNorm = (float)Math.Sqrt(YScale * YScale + 1);
+        }
+
+        /// <summary>球がカメラの視野内かつ指定距離以内にあるかを返します (IntersectsView と同じです)。</summary>
+        public bool Intersects(in BoundingSphere cameraSphere, float maxDistance)
+        {
+            Vector3 c = cameraSphere.Center;
+            float r = cameraSphere.Radius;
+            float depth = c.Z * Forward;
+
+            if (depth + r < Near) return false;
+            if (depth - r > maxDistance) return false;
+            if ((Math.Abs(c.X) * XScale - depth) / XNorm > r) return false;
+            if ((Math.Abs(c.Y) * YScale - depth) / YNorm > r) return false;
+            return true;
+        }
+    }
+
     public static class ShadowMath
     {
+        /// <summary>
+        /// 取り置きの影マップを描き直すときに、範囲の中心をカメラの進む向きへずらす上限です。進む向きに測った範囲の余りに対する割合です。
+        /// 余りを使い切らずに残すので、テクセルにそろえて中心が動いても、いま要る球は余白を残して収まります。
+        /// </summary>
+        public const float MaxFitLead = 0.8f;
+
+        /// <summary>
+        /// 取り置きの影マップを描き直すときに、範囲の中心をずらす量 (地面に固定した座標系) を返します。
+        /// いま要る球 (半径 sliceRadius) を、描く範囲 (半径 fitRadius) の中で進む向きの後ろ寄りに置き、カメラが進んでも長く覆えるようにします。
+        /// 影マップの範囲は光源から見た箱なので、いま要る球が動ける余りは、光源の空間の各軸に fitRadius − sliceRadius です。
+        /// 進む向きに測ると、斜めに進むほど長くなります (余り ÷ 進む向きの軸の成分のいちばん大きいもの)。
+        /// ずらす長さは、1 フレームに進む量 × lookAheadFrames と、その余りの <see cref="MaxFitLead"/> 倍の小さいほうです。
+        /// 止まっている (速さ 0) ときは 0 を返し、いままでと同じ範囲になります。
+        /// </summary>
+        /// <param name="velocityStable">いま要る球の中心が 1 フレームに動く量 (地面に固定した座標系) [m] です。</param>
+        /// <param name="lightRotation">地面に固定した座標系から光源の空間への回転です (FitCascade と同じ物)。</param>
+        public static Vector3 FitLead(Vector3 velocityStable, Matrix4x4 lightRotation, float sliceRadius, float fitRadius, float lookAheadFrames)
+        {
+            float slack = fitRadius - sliceRadius;
+            if (!(slack > 0) || !IsFinite(slack) || !(lookAheadFrames > 0)) return Vector3.Zero;
+            float speed = velocityStable.Length();
+            if (!(speed > 0) || !IsFinite(speed)) return Vector3.Zero;
+
+            // 進む向きの、光源の空間でいちばん大きい軸の成分 (1/√3〜1) です。
+            Vector3 u = Vector3.TransformNormal(velocityStable, lightRotation) / speed;
+            float axis = Math.Max(Math.Abs(u.X), Math.Max(Math.Abs(u.Y), Math.Abs(u.Z)));
+            if (!(axis > 0.5f)) axis = 1;
+            float room = slack / axis;
+            float length = Math.Min(speed * lookAheadFrames, room * MaxFitLead);
+            return velocityStable * (length / speed);
+        }
+
+        /// <summary>
+        /// 影マップが球を覆っている余り [m] を返します。<see cref="CoversSphere"/> の 4 つの条件 (左右、上下、光源の側、奥) のうち、
+        /// いちばん余っていない物の長さです。負なら覆っていません (0 以上なら、丸めの差を除いて CoversSphere が真です)。
+        /// 球の中心が d [m] 動くと、余りは d より多くは減りません。カメラが進んで何フレームで覆わなくなるかを見積もるのに使います。
+        /// </summary>
+        /// <param name="centerStable">球の中心 (地面に固定した座標系) です。</param>
+        public static float CoverSlack(in CascadeFit cascade, Vector3 centerStable, float radius, int resolution, int marginTexels, float casterBackDistance = 0)
+        {
+            Vector3 c = Vector3.Transform(centerStable, cascade.StableToClip);
+            float margin = 2f * marginTexels / resolution;
+            float rxy = radius / cascade.HalfExtent;
+            float rz = radius / cascade.DepthRange;
+            float x = (1 - margin - rxy - Math.Abs(c.X)) * cascade.HalfExtent;
+            float y = (1 - margin - rxy - Math.Abs(c.Y)) * cascade.HalfExtent;
+            float near = (c.Z - rz - casterBackDistance / cascade.DepthRange * 0.999f) * cascade.DepthRange;
+            float far = (1 - c.Z - rz) * cascade.DepthRange;
+            return Math.Min(Math.Min(x, y), Math.Min(near, far));
+        }
+
+        /// <summary>
+        /// 球の中心が 1 フレームに velocityStable ずつ動くとき、frames フレーム後も影マップが球を覆っているかを返します (<see cref="CoverSlack"/> が 0 以上)。
+        /// </summary>
+        public static bool CoversAhead(in CascadeFit cascade, Vector3 centerStable, Vector3 velocityStable, int frames, float radius, int resolution, int marginTexels, float casterBackDistance = 0)
+            => CoverSlack(in cascade, centerStable + velocityStable * frames, radius, resolution, marginTexels, casterBackDistance) >= 0;
+
         /// <summary>
         /// カメラ空間で [near, far] の距離帯を囲む球を返します。
         /// 半径は画角と距離だけで決まるので、カメラが回転しても影マップの解像度が変わりません。
@@ -219,6 +312,13 @@ namespace BveShadow.Core
         /// 0 は、ぼかさずに 1 点だけ引く場合です。
         /// </param>
         public static CascadeFit FitCascade(BoundingSphere cameraSphere, Matrix4x4 stableFromCamera, Matrix4x4 lightRotation, int resolution, float casterBackDistance, int filterTexels = 1)
+            => FitCascade(cameraSphere, Vector3.Zero, stableFromCamera, lightRotation, resolution, casterBackDistance, filterTexels);
+
+        /// <summary>
+        /// <see cref="FitCascade(BoundingSphere, Matrix4x4, Matrix4x4, int, float, int)"/> と同じですが、球の中心を地面に固定した座標系で leadStable だけずらして収めます
+        /// (<see cref="FitLead"/>)。半幅とテクセルの格子はずらしても変わりません。leadStable が 0 なら、ずらさない物と同じ結果です。
+        /// </summary>
+        public static CascadeFit FitCascade(BoundingSphere cameraSphere, Vector3 leadStable, Matrix4x4 stableFromCamera, Matrix4x4 lightRotation, int resolution, float casterBackDistance, int filterTexels = 1)
         {
             if (resolution <= 2) throw new ArgumentOutOfRangeException(nameof(resolution));
             if (filterTexels < 0) throw new ArgumentOutOfRangeException(nameof(filterTexels));
@@ -230,7 +330,7 @@ namespace BveShadow.Core
             float halfExtent = (float)(Math.Ceiling(cameraSphere.Radius * (double)resolution / (resolution - 2 * (filterTexels + 1)) * 16) / 16);
             float texel = halfExtent * 2 / resolution;
 
-            Vector3 centerStable = Vector3.Transform(cameraSphere.Center, stableFromCamera);
+            Vector3 centerStable = Vector3.Transform(cameraSphere.Center, stableFromCamera) + leadStable;
             Vector3 centerLight = Vector3.Transform(centerStable, lightRotation);
 
             // 1 テクセル単位でそろえます。影を引くタップも 1 テクセル間隔なので、
@@ -329,6 +429,9 @@ namespace BveShadow.Core
                 && c.Z >= -rz
                 && c.Z <= 1 + rz;
         }
+
+        /// <summary>球がカメラの視野内かつ指定距離以内にあるかを返します。フレームの初めに作った <see cref="ViewCull"/> で調べます (結果は同じです)。</summary>
+        public static bool IntersectsView(in BoundingSphere cameraSphere, in ViewCull view, float maxDistance) => view.Intersects(in cameraSphere, maxDistance);
 
         /// <summary>球がカメラの視野内かつ指定距離以内にあるかを返します。</summary>
         public static bool IntersectsView(BoundingSphere cameraSphere, CameraProjection projection, float maxDistance)

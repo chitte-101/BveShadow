@@ -109,6 +109,34 @@ VSOutput VSMain(VSInput input)
     return output;
 }
 
+// SampleShadow の、タップがすべてタイルの中に収まるときの物です。半径 r はコンパイル時に決まった数で呼び、1 行の中のタップを開いて並べます。
+// タップの位置、重み、足す順は下の SampleShadow のループと同じなので、結果も同じです (はみ出さないので、位置を抑える必要がありません)。
+// 行のループまで開くと、カスケードの境界で 2 回引く分も含めて命令が 2000 を超え、シェーダーのコンパイルに 1 秒ほどかかるので、行はループのままにします。
+float FilterInside(float2 base, float2 f, float2 atlasSize, float receiverDepth, const int r, inout float nearestOccluder)
+{
+    float sum = 0;
+    float weightSum = 0;
+    [loop]
+    for (int y = -r; y <= r + 1; y++)
+    {
+        float wy = (y <= -r) ? 1 - f.y : ((y > r) ? f.y : 1);
+
+        [unroll]
+        for (int x = -r; x <= r + 1; x++)
+        {
+            float wx = (x <= -r) ? 1 - f.x : ((x > r) ? f.x : 1);
+
+            float2 p = base + float2(x, y);
+            float occluderDepth = tex2Dlod(s_Shadow, float4((p + 0.5) / atlasSize, 0, 0)).r;
+            float weight = wx * wy;
+            sum += weight * step(receiverDepth, occluderDepth);
+            weightSum += weight;
+            if (occluderDepth < receiverDepth) nearestOccluder = min(nearestOccluder, occluderDepth);
+        }
+    }
+    return sum / max(weightSum, 1e-4);
+}
+
 // 4×4 テクセルを双線形の重みで比較し、3×3 テクセル相当の柔らかい境界にします。
 float SampleShadow(float3 shadowCoord, float tileIndex, float bias, out float nearestOccluder)
 {
@@ -140,6 +168,16 @@ float SampleShadow(float3 shadowCoord, float tileIndex, float bias, out float ne
     float minX = tileIndex * tileWidth;
     float maxX = minX + tileWidth - 1;
     float receiverDepth = shadowCoord.z - bias;
+
+    // タップを並べる範囲 (base − radius 〜 base + radius + 1) がタイルの中に収まる画素では、位置を抑えずに、
+    // 半径ごとに開いたループで引きます。ほとんどの画素はこちらです。収まらない画素 (タイルの縁) だけ、下の抑えるループを通ります。
+    // 半径は全画素で同じ定数 (g_Atlas.w) から決まるので、半径による分かれ道は揃って同じ側へ進みます。
+    // 開くのは、品質の段階と天気でふつう使う半径 1 と 2 だけです。3 と 4 は下のループのままです。
+    if (base.x - radius >= minX && base.x + radius + 1 <= maxX && base.y - radius >= 0 && base.y + radius + 1 <= atlasSize.y - 1)
+    {
+        if (radius == 1) return FilterInside(base, f, atlasSize, receiverDepth, 1, nearestOccluder);
+        if (radius == 2) return FilterInside(base, f, atlasSize, receiverDepth, 2, nearestOccluder);
+    }
 
     float sum = 0;
     float weightSum = 0;

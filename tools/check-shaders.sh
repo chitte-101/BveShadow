@@ -6,6 +6,8 @@
 #   CompilePixelShader の物: ピクセルシェーダーだけを、定義なしで、呼び出しに書いたプロファイル (無ければ既定) で。
 #   ShaderSet.Compile の物でソースに INSTANCED があるもの: インスタンスで描く頂点シェーダー (ShaderSet.Instanced の bit、INSTANCED = 1) も変種の数だけ
 #   (ピクセルシェーダーは変種 0〜3 の物をそのまま使います)。
+#   呼び出しに定義の名前 (ShaderSet.Compile の 3 番目、CompilePixelShader の 4 番目の引数の文字列) があれば、その名前 = 1 も足します。
+#   同じファイルを定義ありと定義なしの両方で呼んでいれば、両方を確かめます。
 # Shaders フォルダーのどのファイルも、どちらかで呼ばれていなければ失敗にします。
 # 使い方: sh tools/check-shaders.sh [-Report <命令の枠の表を書く Markdown ファイル>]
 set -e
@@ -37,10 +39,16 @@ trap 'rm -rf "$OUT"' EXIT
 # 1 行に 1 つ: 「ファイル 入口 プロファイル 変種 定義(,区切り)」
 LIST="$OUT/programs.txt"
 : > "$LIST"
-for f in $(grep -rhoE --include=*.cs 'ShaderSet\.Compile\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *\)' "$SRC" | grep -oE '[A-Za-z0-9_]+\.hlsl' | awk '!seen[$0]++'); do
+# 1 行に 1 つ「ファイル 定義の名前 (無ければ -)」です。
+grep -rhoE --include=*.cs 'ShaderSet\.Compile\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *(, *"[A-Za-z0-9_]+" *)?\)' "$SRC" \
+  | sed -E 's/.*"([A-Za-z0-9_]+\.hlsl)" *(, *"([A-Za-z0-9_]+)")? *\)$/\1 \3/' \
+  | awk '{ if ($2 == "") $2 = "-"; print $1, $2 }' | awk '!seen[$0]++' > "$OUT/sets.txt"
+while read -r f extra; do
+  EXTRA=""
+  [ "$extra" != "-" ] && EXTRA="${extra}=1,"
   v=0
   while [ $v -lt "$VARIANTS" ]; do
-    DEFS=""
+    DEFS="$EXTRA"
     [ $((v & 1)) -ne 0 ] && DEFS="${DEFS}HAS_NORMAL=1,"
     [ $((v & 2)) -ne 0 ] && DEFS="${DEFS}HAS_UV=1,"
     DEFS="${DEFS}BVESHADOW=1"
@@ -51,7 +59,7 @@ for f in $(grep -rhoE --include=*.cs 'ShaderSet\.Compile\([^,()]+, *"[A-Za-z0-9_
   if grep -qw 'INSTANCED' "$DIR/$f" 2>/dev/null; then
     v=0
     while [ $v -lt "$VARIANTS" ]; do
-      DEFS=""
+      DEFS="$EXTRA"
       [ $((v & 1)) -ne 0 ] && DEFS="${DEFS}HAS_NORMAL=1,"
       [ $((v & 2)) -ne 0 ] && DEFS="${DEFS}HAS_UV=1,"
       DEFS="${DEFS}INSTANCED=1,BVESHADOW=1"
@@ -59,12 +67,14 @@ for f in $(grep -rhoE --include=*.cs 'ShaderSet\.Compile\([^,()]+, *"[A-Za-z0-9_
       v=$((v + 1))
     done
   fi
-done
-grep -rhoE --include=*.cs 'ShaderSet\.CompilePixelShader\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *(, *"ps_[0-9]_[0-9]" *)?\)' "$SRC" \
-  | sed -E 's/.*"([A-Za-z0-9_]+\.hlsl)" *(, *"(ps_[0-9]_[0-9])")? *\)$/\1 \3/' \
-  | while read -r f p; do
+done < "$OUT/sets.txt"
+grep -rhoE --include=*.cs 'ShaderSet\.CompilePixelShader\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *(, *"ps_[0-9]_[0-9]" *)?(, *"[A-Za-z0-9_]+" *)?\)' "$SRC" \
+  | sed -E 's/.*"([A-Za-z0-9_]+\.hlsl)" *(, *"(ps_[0-9]_[0-9])")? *(, *"([A-Za-z0-9_]+)")? *\)$/\1 \3 \5/' \
+  | while read -r f p extra; do
       [ -z "$p" ] && p="$DEFAULT_PS"
-      echo "$f PSMain $p - -"
+      d="-"
+      [ -n "$extra" ] && d="${extra}=1"
+      echo "$f PSMain $p - $d"
     done | awk '!seen[$0]++' >> "$LIST"
 
 # Shaders フォルダーのファイルと、呼び出しの名前が合うかを確かめます。

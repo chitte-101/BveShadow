@@ -10,6 +10,8 @@ param(
 # ShaderSet.Compile の物は、実行時と同じく頂点・ピクセルシェーダーの組を変種の数だけ (bit0 = HAS_NORMAL、bit1 = HAS_UV、BVESHADOW = 1)、
 # CompilePixelShader の物は、ピクセルシェーダーだけを定義なしでコンパイルします。Shaders フォルダーのどのファイルも、どちらかで呼ばれていなければ失敗にします。
 # ShaderSet.Compile の物でソースに INSTANCED があるものは、インスタンスで描く頂点シェーダー (ShaderSet.Instanced の bit、INSTANCED = 1) も変種の数だけコンパイルします。
+# 呼び出しに定義の名前 (ShaderSet.Compile の 3 番目、CompilePixelShader の 4 番目の引数の文字列) があれば、その名前 = 1 も足してコンパイルします。
+# 同じファイルを定義ありと定義なしの両方で呼んでいれば、両方を確かめます。
 # ピクセルシェーダーは変種 0〜3 の物をそのまま使うので、ここではコンパイルしません。
 # ShaderSet の変種の作り方 (Defines) を変えたときは、下の Get-VariantDefines も合わせてください。
 
@@ -39,8 +41,9 @@ $defaultPixelProfile = Find-One $shaderSetSource 'CompilePixelShader\([^)]*strin
 $variantCount = [int](Find-One $shaderSetSource 'new\s+VertexShader\[(\d+)\]' '変種の数')
 $instancedBit = [int](Find-One $shaderSetSource 'const\s+int\s+Instanced\s*=\s*(\d+)' 'インスタンスの変種の bit')
 
-function Get-VariantDefines([int]$variant) {
+function Get-VariantDefines([int]$variant, [string]$extra) {
     $defines = @()
+    if ($extra) { $defines += "$extra=1" }
     if ($variant -band 1) { $defines += 'HAS_NORMAL=1' }
     if ($variant -band 2) { $defines += 'HAS_UV=1' }
     if ($variant -band $instancedBit) { $defines += 'INSTANCED=1' }
@@ -52,29 +55,32 @@ $programs = New-Object System.Collections.Generic.List[object]
 $seen = @{}
 foreach ($file in Get-ChildItem -LiteralPath $sourcePath -Recurse -Filter '*.cs') {
     $text = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8
-    foreach ($m in [regex]::Matches($text, 'ShaderSet\.Compile\(\s*[^,()]+,\s*"([A-Za-z0-9_]+\.hlsl)"\s*\)')) {
+    foreach ($m in [regex]::Matches($text, 'ShaderSet\.Compile\(\s*[^,()]+,\s*"([A-Za-z0-9_]+\.hlsl)"\s*(?:,\s*"([A-Za-z0-9_]+)"\s*)?\)')) {
         $name = $m.Groups[1].Value
-        if ($seen.ContainsKey("set|$name")) { continue }
-        $seen["set|$name"] = $true
+        $extra = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { '' }
+        if ($seen.ContainsKey("set|$name|$extra")) { continue }
+        $seen["set|$name|$extra"] = $true
         for ($variant = 0; $variant -lt $variantCount; $variant++) {
             foreach ($entry in @(@('VSMain', $vertexProfile), @('PSMain', $pixelProfile))) {
-                $programs.Add([pscustomobject]@{ File = $name; Entry = $entry[0]; Profile = $entry[1]; Variant = "$variant"; Defines = (Get-VariantDefines $variant) })
+                $programs.Add([pscustomobject]@{ File = $name; Entry = $entry[0]; Profile = $entry[1]; Variant = "$variant"; Defines = (Get-VariantDefines $variant $extra) })
             }
         }
         $shaderText = Get-Content -LiteralPath (Join-Path $shaderPath $name) -Raw -Encoding UTF8
         if ($shaderText -match '\bINSTANCED\b') {
             for ($variant = 0; $variant -lt $variantCount; $variant++) {
                 $instanced = $variant -bor $instancedBit
-                $programs.Add([pscustomobject]@{ File = $name; Entry = 'VSMain'; Profile = $vertexProfile; Variant = "$instanced"; Defines = (Get-VariantDefines $instanced) })
+                $programs.Add([pscustomobject]@{ File = $name; Entry = 'VSMain'; Profile = $vertexProfile; Variant = "$instanced"; Defines = (Get-VariantDefines $instanced $extra) })
             }
         }
     }
-    foreach ($m in [regex]::Matches($text, 'ShaderSet\.CompilePixelShader\(\s*[^,()]+,\s*"([A-Za-z0-9_]+\.hlsl)"\s*(?:,\s*"(ps_\d_\d)"\s*)?\)')) {
+    foreach ($m in [regex]::Matches($text, 'ShaderSet\.CompilePixelShader\(\s*[^,()]+,\s*"([A-Za-z0-9_]+\.hlsl)"\s*(?:,\s*"(ps_\d_\d)"\s*)?(?:,\s*"([A-Za-z0-9_]+)"\s*)?\)')) {
         $name = $m.Groups[1].Value
         $profile = if ($m.Groups[2].Success) { $m.Groups[2].Value } else { $defaultPixelProfile }
-        if ($seen.ContainsKey("ps|$name|$profile")) { continue }
-        $seen["ps|$name|$profile"] = $true
-        $programs.Add([pscustomobject]@{ File = $name; Entry = 'PSMain'; Profile = $profile; Variant = '-'; Defines = @() })
+        $extra = if ($m.Groups[3].Success) { $m.Groups[3].Value } else { '' }
+        if ($seen.ContainsKey("ps|$name|$profile|$extra")) { continue }
+        $seen["ps|$name|$profile|$extra"] = $true
+        $psDefines = if ($extra) { @("$extra=1") } else { @() }
+        $programs.Add([pscustomobject]@{ File = $name; Entry = 'PSMain'; Profile = $profile; Variant = '-'; Defines = $psDefines })
     }
 }
 

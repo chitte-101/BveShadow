@@ -95,7 +95,8 @@ namespace BveShadow.Rendering
         private readonly bool[] RefreshCascade = new bool[MaxCascades];
 
         /// <summary>
-        /// カスケードごとの描き直しの理由です (0: 使い回した、1: 間隔どおり、2: 光の向きが変わった、3: カメラが余白を出た、4: 使い回せる影マップが無かった)。
+        /// カスケードごとの描き直しの理由です (0: 使い回した、1: 間隔どおり、2: 光の向きが変わった、3: カメラが余白を出た、4: 使い回せる影マップが無かった、
+        /// 5: 余白が尽きる前に、ほかに描き直す物の無いフレームで先に描き直した (RebuildAhead))。
         /// 性能の集計に使います。
         /// </summary>
         public int[] CascadeRefreshState { get; } = new int[MaxCascades];
@@ -118,6 +119,8 @@ namespace BveShadow.Rendering
             Array.Clear(CachedFitValid, 0, CachedFitValid.Length);
             Array.Clear(StaticValid, 0, StaticValid.Length);
             Array.Clear(ShadowTileSynced, 0, ShadowTileSynced.Length);
+            Array.Clear(StaticStale, 0, StaticStale.Length);
+            Array.Clear(SliceTracked, 0, SliceTracked.Length);
         }
 
         // ---- 地下で省く処理 (仕様 6.8) ----
@@ -463,8 +466,25 @@ namespace BveShadow.Rendering
         private bool MaskCanBrighten;
 
         // アンビエントオクルージョン (AO) の面です。画面と同じ大きさです。
+        // 奥行きの画像 (AoDepthTexture) は、AoPacked でなければ奥行きだけ (R32F)、AoPacked なら面の向きと奥行き (A32B32G32R32F) です。
         private Texture AoDepthTexture;
         private Surface AoDepthSurface;
+
+        /// <summary>
+        /// AO の面の向きの画像です (向き × 0.5 + 0.5、A2B10G10R10 か A8R8G8B8)。奥行きの画像と同じ大きさで、奥行きを描くときに 2 枚目の描画先にします。
+        /// AoPacked のときは使わず null です。
+        /// </summary>
+        private Texture AoNormalTexture;
+        private Surface AoNormalSurface;
+
+        /// <summary>
+        /// AO の奥行きと面の向きを、1 枚の 128 ビットの画像に書くかどうかです。描画先を 2 枚同時に使えない GPU (SimultaneousRTCount が 2 未満) のときだけ真です。
+        /// AO のシェーダーをコンパイルするときに決めます。AO で何度も引くのは奥行きだけなので、ふだんは 4 バイトの画像に分けて、読む量を減らします。
+        /// </summary>
+        private bool AoPacked;
+
+        /// <summary>AO の面の向きの画像の形式です。</summary>
+        private Format AoNormalFormat = Format.A8R8G8B8;
 
         /// <summary>AO の奥行きの画像のための深度バッファです。画面より広い範囲を描くので、BVE のものは使えません。</summary>
         private Surface AoZSurface;
@@ -657,6 +677,9 @@ namespace BveShadow.Rendering
         /// <summary>3D の描画範囲の幅 [px] です。重ね描きで、画面で小さすぎる物を見分けるのに使います。</summary>
         private int ReceiverViewportWidth;
 
+        /// <summary>このフレームのカメラの視野の判定です (ShadowMath.IntersectsView と同じ結果で、平方根をフレームの初めに 1 度だけ求めます)。</summary>
+        private ViewCull SceneView;
+
         /// <summary>
         /// 記録のうち、動く物 (他の列車・信号) の番号です。取っておいた影に描き足すときは、これだけを見ます。
         /// 半透明パスの記録で 2 回目の面を持つ物 (ガラスなど) と、床下の疑似影の板を持つ物の番号も、同じくフレームの初めに 1 回だけ集めます。
@@ -754,13 +777,6 @@ namespace BveShadow.Rendering
                 CoverValid = false;
             }
 
-            // 遅れて読み込まれたテクスチャがあれば、抜きの無い四角のまま取っておいた影を描き直します。
-            if (ModelInfo.TexturesResolved != SeenTexturesResolved)
-            {
-                SeenTexturesResolved = ModelInfo.TexturesResolved;
-                Array.Clear(StaticValid, 0, StaticValid.Length);
-            }
-
             bool hasScene = TryReadScene(device, frame, out SceneState scene, out string reason);
             LogFirstFrame(frame, hasScene, scene, reason);
             if (!hasScene) return;
@@ -776,6 +792,7 @@ namespace BveShadow.Rendering
             EnsureResources(device);
             Instances.BeginFrame(device);
             ComputeDrawBounds(draws);
+            SceneView = new ViewCull(scene.Projection);
             ReceiverViewportWidth = device.Viewport.Width;
             if (PrewarmRequested) Prewarm(device);
 
@@ -796,6 +813,18 @@ namespace BveShadow.Rendering
                 InvalidateCascadeCache();
                 StaticCacheActive = useStatic;
             }
+            // 遅れて読み込まれたテクスチャがあれば、抜きの無い四角のまま取っておいた影を描き直します。ChangeAlpha で影を落とすかどうかが
+            // 変わった面も同じです。描き直すのは、その物が範囲にかかるカスケードだけです。取り置きを使っていないときは、使い始めるときに全部描きます。
+            int texturesResolved = ModelInfo.TexturesResolved;
+            int alphaCrossings = MaterialOverrides.AlphaCrossings;
+            if (StaticCacheActive)
+            {
+                MarkStaleCascades(draws, scene, texturesResolved != SeenTexturesResolved, alphaCrossings != SeenAlphaCrossings);
+                ApplyStaleCascades();
+            }
+            SeenTexturesResolved = texturesResolved;
+            SeenAlphaCrossings = alphaCrossings;
+            Array.Clear(ProactiveCandidate, 0, ProactiveCandidate.Length);
 
             for (int i = 0; i < CascadeCount; i++)
             {
@@ -831,6 +860,7 @@ namespace BveShadow.Rendering
 
                 if (StaticCacheActive)
                 {
+                    FrameSlices[i] = slice;
                     FitStaticCascade(i, slice, scene);
                     continue;
                 }
@@ -871,6 +901,7 @@ namespace BveShadow.Rendering
                 }
                 RefreshCascade[i] = refresh;
             }
+            if (StaticCacheActive && !core && !resuming) RebuildAhead(scene);
             if (resuming)
             {
                 // このフレームで作るカスケードから、受け手が影を引けるようにします。
@@ -1186,6 +1217,7 @@ namespace BveShadow.Rendering
         {
             CachedFitValid[i] = false;
             StaticAge[i]++;
+            NVector3 centerStable = TrackSlice(i, slice, scene);
             bool rebuild = true;
             int state;
             if (!StaticValid[i])
@@ -1219,22 +1251,18 @@ namespace BveShadow.Rendering
                         Fits[i] = cached;
                         rebuild = false;
                         state = 0;
+                        // 遠いカスケードは、このまま進むと ProactiveFrames 以内に余白が尽きるなら、先に描き直す候補にします (RebuildAhead)。
+                        if (i > 0 && !ShadowMath.CoversAhead(StaticFits[i], centerStable, SliceVelocity[i], ProactiveFrames, slice.Radius,
+                            Resolution, FilterTexels + 1, Settings.CasterBackDistance))
+                        {
+                            ProactiveCandidate[i] = true;
+                            ProactiveSlack[i] = ShadowMath.CoverSlack(StaticFits[i], centerStable, slice.Radius, Resolution, FilterTexels + 1, Settings.CasterBackDistance);
+                        }
                     }
                 }
             }
 
-            if (rebuild)
-            {
-                // カメラが動いても長く使えるよう、いま要る範囲より広く描いておきます。
-                var fitSphere = new BoundingSphere(slice.Center, slice.Radius * StaticMargin(i));
-                Fits[i] = ShadowMath.FitCascade(fitSphere, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels);
-                StaticFits[i] = Fits[i];
-                StaticSliceRadius[i] = slice.Radius;
-                // 年齢による描き直しが全カスケードで同じフレームにそろわないよう、最初はずらしておきます。
-                StaticAge[i] = state == 4 ? -i * StaticMaxAge / MaxCascades : 0;
-                StaticValid[i] = true;
-                StaticTravel[i] = scene.TravelStable;
-            }
+            if (rebuild) RebuildStaticCascade(i, slice, scene, state);
             CascadeRefreshState[i] = state;
             RefreshCascade[i] = rebuild;
         }
@@ -1941,7 +1969,7 @@ namespace BveShadow.Rendering
                 bool keepLit = IsSignalKeptLit(draw) && !model.ForceReceive;
 
                 BoundingSphere bounds = DrawBounds[drawIndex];
-                if (!ShadowMath.IntersectsView(bounds, scene.Projection, maxDistance)) continue;
+                if (!SceneView.Intersects(in bounds, maxDistance)) continue;
 
                 // 画面の上で数画素にしかならない物は、影を重ねても見分けがつきません。描く回数を減らすために省きます。
                 if (minPixels > 0)
@@ -2257,6 +2285,8 @@ namespace BveShadow.Rendering
                 AoZSurface?.Dispose();
                 AoDepthSurface?.Dispose();
                 AoDepthTexture?.Dispose();
+                AoNormalSurface?.Dispose();
+                AoNormalTexture?.Dispose();
                 AoSurface?.Dispose();
                 AoTexture?.Dispose();
                 AoBlurSurface?.Dispose();
@@ -2265,6 +2295,8 @@ namespace BveShadow.Rendering
             AoZSurface = null;
             AoDepthSurface = null;
             AoDepthTexture = null;
+            AoNormalSurface = null;
+            AoNormalTexture = null;
             AoDepthWidth = 0;
             AoDepthHeight = 0;
             AoSurface = null;
@@ -2284,9 +2316,22 @@ namespace BveShadow.Rendering
             }
             if (AoShader is null)
             {
-                AoDepthShader = ShaderSet.Compile(device, "AoDepth.hlsl");
-                AoShader = ShaderSet.CompilePixelShader(device, "AmbientOcclusion.hlsl", "ps_3_0");
-                AoBlurShader = ShaderSet.CompilePixelShader(device, "AoBlur.hlsl", "ps_3_0");
+                // 描画先を 2 枚同時に使えれば、奥行き (R32F) と面の向き (32 ビット) を分けて書きます。
+                // 2 枚の描画先のビット数をそろえるので、ビット数の違う組を許さない GPU でも使えます。
+                AoPacked = DeviceCaps.SimultaneousRTCount < 2 || !SupportsRenderTargetFormat(device, Format.R32F);
+                AoNormalFormat = SupportsRenderTargetFormat(device, Format.A2B10G10R10) ? Format.A2B10G10R10 : Format.A8R8G8B8;
+                if (AoPacked)
+                {
+                    AoDepthShader = ShaderSet.Compile(device, "AoDepth.hlsl", "AO_PACKED");
+                    AoShader = ShaderSet.CompilePixelShader(device, "AmbientOcclusion.hlsl", "ps_3_0", "AO_PACKED");
+                    AoBlurShader = ShaderSet.CompilePixelShader(device, "AoBlur.hlsl", "ps_3_0", "AO_PACKED");
+                }
+                else
+                {
+                    AoDepthShader = ShaderSet.Compile(device, "AoDepth.hlsl");
+                    AoShader = ShaderSet.CompilePixelShader(device, "AmbientOcclusion.hlsl", "ps_3_0");
+                    AoBlurShader = ShaderSet.CompilePixelShader(device, "AoBlur.hlsl", "ps_3_0");
+                }
                 AoUnlitShader = ShaderSet.Compile(device, "AoUnlit.hlsl");
             }
             if (AoTexture != null) return true;
@@ -2313,37 +2358,69 @@ namespace BveShadow.Rendering
         {
             if (AoDepthTexture != null && AoDepthWidth == width && AoDepthHeight == height) return true;
 
-            AoZSurface?.Dispose();
-            AoDepthSurface?.Dispose();
-            AoDepthTexture?.Dispose();
-            AoZSurface = null;
-            AoDepthSurface = null;
-            AoDepthTexture = null;
-            AoDepthWidth = 0;
-            AoDepthHeight = 0;
+            ReleaseAoDepth();
 
             // 深度バッファの形式は BVE のものに合わせます。その形式なら、このグラフィックで使えることが分かっています。
             Format depthFormat = screenDepth?.Description.Format ?? Format.D24X8;
             try
             {
-                // 面の向き (xyz) と奥行き (w) を持ちます。
-                AoDepthTexture = new Texture(device, width, height, 1, Usage.RenderTarget, Format.A32B32G32R32F, Pool.Default);
-                AoDepthSurface = AoDepthTexture.GetSurfaceLevel(0);
+                if (AoPacked)
+                {
+                    // 面の向き (xyz) と奥行き (w) を持ちます。
+                    AoDepthTexture = new Texture(device, width, height, 1, Usage.RenderTarget, Format.A32B32G32R32F, Pool.Default);
+                    AoDepthSurface = AoDepthTexture.GetSurfaceLevel(0);
+                }
+                else
+                {
+                    // 奥行き (r) と、面の向き (rgb) を別の画像に持ちます。
+                    AoDepthTexture = new Texture(device, width, height, 1, Usage.RenderTarget, Format.R32F, Pool.Default);
+                    AoDepthSurface = AoDepthTexture.GetSurfaceLevel(0);
+                    AoNormalTexture = new Texture(device, width, height, 1, Usage.RenderTarget, AoNormalFormat, Pool.Default);
+                    AoNormalSurface = AoNormalTexture.GetSurfaceLevel(0);
+                }
                 AoZSurface = Surface.CreateDepthStencil(device, width, height, depthFormat, MultisampleType.None, 0, true);
             }
             catch
             {
-                AoZSurface?.Dispose();
-                AoDepthSurface?.Dispose();
-                AoDepthTexture?.Dispose();
-                AoZSurface = null;
-                AoDepthSurface = null;
-                AoDepthTexture = null;
+                ReleaseAoDepth();
                 throw;
             }
             AoDepthWidth = width;
             AoDepthHeight = height;
             return true;
+        }
+
+        /// <summary>AO の奥行きの画像と面の向きの画像と、その深度バッファを手放します。</summary>
+        private void ReleaseAoDepth()
+        {
+            AoZSurface?.Dispose();
+            AoDepthSurface?.Dispose();
+            AoDepthTexture?.Dispose();
+            AoNormalSurface?.Dispose();
+            AoNormalTexture?.Dispose();
+            AoZSurface = null;
+            AoDepthSurface = null;
+            AoDepthTexture = null;
+            AoNormalSurface = null;
+            AoNormalTexture = null;
+            AoDepthWidth = 0;
+            AoDepthHeight = 0;
+        }
+
+        /// <summary>その形式の画像へ描けるかどうかです。</summary>
+        private static bool SupportsRenderTargetFormat(Device device, Format format)
+        {
+            try
+            {
+                CreationParameters creation = device.CreationParameters;
+                DisplayMode mode = device.GetDisplayMode(0);
+                return device.Direct3D.CheckDeviceFormat(creation.AdapterOrdinal, creation.DeviceType, mode.Format,
+                    Usage.RenderTarget, ResourceType.Texture, format);
+            }
+            catch (SlimDXException)
+            {
+                return false;
+            }
         }
 
         /// <summary>
@@ -2368,14 +2445,19 @@ namespace BveShadow.Rendering
             float guardX = (float)guardWidth / viewport.Width;
             float guardY = (float)guardHeight / viewport.Height;
             NMatrix guardProjection = scene.ProjectionMatrix * NMatrix.CreateScale(1 / guardX, 1 / guardY, 1);
-            var guardView = new CameraProjection(scene.Projection.XScale / guardX, scene.Projection.YScale / guardY,
-                scene.Projection.Near, scene.Projection.Far, scene.Projection.Forward);
+            var guardView = new ViewCull(new CameraProjection(scene.Projection.XScale / guardX, scene.Projection.YScale / guardY,
+                scene.Projection.Near, scene.Projection.Far, scene.Projection.Forward));
 
             SetTarget(device, AoDepthSurface, AoZSurface, new Viewport(0, 0, guardWidth, guardHeight, 0, 1));
+            // 面の向きは 2 枚目の描画先へ書きます。奥行きを描く間だけ置き、Clear で 2 枚とも消します。
+            // BVE が 2 枚目以降に置いていた描画先は、フレームの初めに外してあります。
+            bool split = AoNormalSurface != null;
+            if (split) device.SetRenderTarget(1, AoNormalSurface);
             device.Clear(ClearFlags.Target | ClearFlags.ZBuffer, new Color4(0, 0, 0, 0), 1, 0);
             SetCommonStates(device, 1);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
             device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue | ColorWriteEnable.Alpha));
+            if (split) device.SetRenderState(RenderState.ColorWriteEnable1, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue | ColorWriteEnable.Alpha));
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
             SetModelTextureSampler(device);
@@ -2400,6 +2482,7 @@ namespace BveShadow.Rendering
             }
 
             LastAoDraws = state.Draws;
+            if (split) device.SetRenderTarget(1, null);
 
             // 2. 遮られている割合です。
             NMatrix p = scene.ProjectionMatrix;
@@ -2416,6 +2499,11 @@ namespace BveShadow.Rendering
             SetTarget(device, AoSurface, null, full);
             SetSampler(device, 0, TextureFilter.Point, TextureAddress.Clamp);
             device.SetTexture(0, AoDepthTexture);
+            if (split)
+            {
+                SetSampler(device, 1, TextureFilter.Point, TextureAddress.Clamp);
+                device.SetTexture(1, AoNormalTexture);
+            }
             SetPixelConstant(device, 0, p.M11, p.M22, p.M31 * p.M34, p.M32 * p.M34);
             float radius = Settings.AoRadius;
             SetPixelConstant(device, 1, radius, radius * 0.05f, Settings.AoDistance * 0.6f, Settings.AoDistance);
@@ -2429,6 +2517,7 @@ namespace BveShadow.Rendering
             SetPixelConstant(device, 6, guardX, guardY, 0, 0);
             device.PixelShader = AoShader;
             device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, QuadVertices);
+            if (split) device.SetTexture(1, null);
             if (AoDebugNormals) return;
 
             // 3. 4×4 画素でならします。
@@ -2437,6 +2526,11 @@ namespace BveShadow.Rendering
             SetSampler(device, 1, TextureFilter.Point, TextureAddress.Clamp);
             device.SetTexture(0, AoTexture);
             device.SetTexture(1, AoDepthTexture);
+            if (split)
+            {
+                SetSampler(device, 2, TextureFilter.Point, TextureAddress.Clamp);
+                device.SetTexture(2, AoNormalTexture);
+            }
             SetPixelConstant(device, 0, 1f / MaskWidth, 1f / MaskHeight, 0, 0);
             SetPixelConstant(device, 1, (float)MaskWidth / guardWidth, (float)MaskHeight / guardHeight,
                 (float)(marginX - viewport.X) / guardWidth, (float)(marginY - viewport.Y) / guardHeight);
@@ -2444,24 +2538,25 @@ namespace BveShadow.Rendering
             device.DrawUserPrimitives(PrimitiveType.TriangleStrip, 2, QuadVertices);
             device.SetTexture(0, null);
             device.SetTexture(1, null);
+            if (split) device.SetTexture(2, null);
 
             ClearAoUnderUnlitLateFaces(device, draws, scene, depth, viewport);
             HasAo = true;
         }
 
         /// <summary>記録を AO の奥行きに描くかどうかです (広げた範囲に入り、画面で小さすぎない、深度を書く物)。</summary>
-        private bool PassesAoRecord(in DrawRecord draw, int drawIndex, in SceneState scene, CameraProjection guardView, float minPixels, float pixelScale)
+        private bool PassesAoRecord(in DrawRecord draw, int drawIndex, in SceneState scene, in ViewCull guardView, float minPixels, float pixelScale)
         {
             // 半透明の面と光芒の板は、BVE でも深度を書かないので、奥の面を隠しません。
             if (draw.TransparentPass || draw.IsSignalGlare || draw.Model.MeshDisposed) return false;
-            return PassesAoBounds(drawIndex, in scene, guardView, minPixels, pixelScale);
+            return PassesAoBounds(drawIndex, in scene, in guardView, minPixels, pixelScale);
         }
 
         /// <summary><see cref="PassesAoRecord"/> のうち、包み球の条件です。記録そのものは読まず、DrawBounds で見ます。</summary>
-        private bool PassesAoBounds(int drawIndex, in SceneState scene, CameraProjection guardView, float minPixels, float pixelScale)
+        private bool PassesAoBounds(int drawIndex, in SceneState scene, in ViewCull guardView, float minPixels, float pixelScale)
         {
             BoundingSphere bounds = DrawBounds[drawIndex];
-            if (!ShadowMath.IntersectsView(bounds, guardView, Settings.AoDistance)) return false;
+            if (!guardView.Intersects(in bounds, Settings.AoDistance)) return false;
             if (minPixels > 0)
             {
                 float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
@@ -2564,7 +2659,7 @@ namespace BveShadow.Rendering
                 DrawRecord draw = draws[drawIndex];
                 ModelInfo model = draw.Model;
                 if (model.MeshDisposed) continue;
-                if (!ShadowMath.IntersectsView(DrawBounds[drawIndex], scene.Projection, Settings.AoDistance)) continue;
+                if (!SceneView.Intersects(in DrawBounds[drawIndex], Settings.AoDistance)) continue;
                 bool signalLit = draw.IsSignalGlare || IsSignalKeptLit(draw) && !model.ForceReceive;
                 DrawLight(in draw, in scene, out NVector3 drawAmbient, out NVector3 drawDiffuse);
 

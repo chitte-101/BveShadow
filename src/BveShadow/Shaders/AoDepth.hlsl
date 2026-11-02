@@ -5,6 +5,9 @@
 // HAS_UV: モデルの頂点にテクスチャ座標があるときに定義します。
 // INSTANCED: 同じモデルを何か所もまとめて描く (インスタンス) ときに定義します。モデル座標からカメラ空間への変換は
 //   置き場所ごとの頂点 (TEXCOORD4〜6、変換の 1〜3 列目) で受け取り、c0〜c3 はカメラ空間からクリップ空間への変換になります (c4〜c7 は使いません)。
+// AO_PACKED: 描画先を 2 枚同時に使えない GPU のときに定義します。面の向き (xyz) と奥行き (w) を、1 枚の 128 ビットの画像 (A32B32G32R32F) へ書きます。
+//   定義しないときは、奥行きを COLOR0 (R32F の r) へ、面の向きを 0.5 倍して 0.5 を足した値で COLOR1 (32 ビットの画像の rgb) へ書きます。
+//   AO で何度も引くのは奥行きだけなので、1 画素 4 バイトの画像に分けると、読む量が 4 分の 1 になります。
 
 #ifdef INSTANCED
 row_major float4x4 g_CameraToClip : register(c0);
@@ -71,7 +74,19 @@ VSOutput VSMain(VSInput input)
     return output;
 }
 
+#ifndef AO_PACKED
+struct PSOutput
+{
+    float4 Depth : COLOR0;    // r: 奥行き [m] (AO を受けない面は負)
+    float4 Normal : COLOR1;   // rgb: 面の向き × 0.5 + 0.5
+};
+#endif
+
+#ifdef AO_PACKED
 float4 PSMain(PSInput input) : COLOR0
+#else
+PSOutput PSMain(PSInput input)
+#endif
 {
 #ifdef HAS_UV
     if (g_DepthParams.x > 0 && g_DepthParams.z > 0.5)
@@ -83,5 +98,13 @@ float4 PSMain(PSInput input) : COLOR0
     float3 n = normalize(cross(ddy(p), ddx(p)));
     // カメラの側を向くようにそろえます。
     if (dot(n, -p) < 0) n = -n;
-    return float4(n, g_DepthFlags.x > 0.5 ? -p.z : p.z);
+    float z = g_DepthFlags.x > 0.5 ? -p.z : p.z;
+#ifdef AO_PACKED
+    return float4(n, z);
+#else
+    PSOutput output;
+    output.Depth = float4(z, 0, 0, 0);
+    output.Normal = float4(n * 0.5 + 0.5, 0);
+    return output;
+#endif
 }

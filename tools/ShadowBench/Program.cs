@@ -579,6 +579,9 @@ namespace ShadowBench
                     glass = MeanOrNull(rows.Select(r => r.Glass)),
                 },
                 ["refresh"] = refresh,
+                // 2 枚以上のカスケードを同じフレームで描き直したフレームの割合です (描き直しが重なって重くなるフレーム)。
+                ["multiRebuildFraction"] = rows.Count == 0 ? 0 : (double)rows.Count(r =>
+                    (r.Refresh0 > 0 ? 1 : 0) + (r.Refresh1 > 0 ? 1 : 0) + (r.Refresh2 > 0 ? 1 : 0) + (r.Refresh3 > 0 ? 1 : 0) >= 2) / rows.Count,
                 ["allocBytes"] = new { render = AllocStat(rows, r => r.AllocRender), poll = AllocStat(rows, r => r.AllocPoll) },
                 // Driver.WaitForProbe で、SunProbe の読み戻しの印を待ったフレームの数と、待った時間の合計 [ms] です。
                 ["probeWait"] = new { frames = rows.Count(r => r.ProbeWaitMs > 0), totalMs = rows.Sum(r => r.ProbeWaitMs) },

@@ -708,8 +708,8 @@ namespace BveShadow
                         Underground = EffectiveUnderground(),
                     };
                     float threshold = Settings.CastFromTranslucent ? 0.05f : Settings.AlphaThreshold;
-                    // 影を落とすかどうかの境をまたいだ面があれば、取っておいた影マップを描き直します。
-                    if (MaterialOverrides.UpdateAlphas(inputs, threshold)) Renderer.InvalidateCascadeCache();
+                    // 影を落とすかどうかの境をまたいだ面があれば、その面を持つ物が範囲にかかる影マップを描き直します。
+                    if (MaterialOverrides.UpdateAlphas(inputs, threshold)) Renderer.InvalidateForAlphaChange();
                 }
             }
             catch (Exception ex)

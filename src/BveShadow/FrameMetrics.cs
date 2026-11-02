@@ -45,7 +45,8 @@ namespace BveShadow
         public double[] PhaseGpuMs;
 
         /// <summary>
-        /// カスケードごとの描き直しの状態です (0: 使い回した、1: 間隔どおり描き直した、2: 光の向きが変わった、3: カメラが余白を出た、4: 使い回せる影マップが無かった)。
+        /// カスケードごとの描き直しの状態です (0: 使い回した、1: 間隔どおり描き直した、2: 光の向きが変わった、3: カメラが余白を出た、4: 使い回せる影マップが無かった、
+        /// 5: 余白が尽きる前に、ほかに描き直す物の無いフレームで先に描き直した)。
         /// </summary>
         public int[] CascadeRefresh;
 
@@ -90,7 +91,7 @@ namespace BveShadow
         private long Records, CasterDraws, ReceiverDraws, AoDraws, GlassDraws;
 
         /// <summary>[カスケード, 状態] ごとのフレーム数です。</summary>
-        private readonly int[,] Refresh = new int[4, 5];
+        private readonly int[,] Refresh = new int[4, 6];
 
         public FrameMetrics(int intervalSeconds, long timestampFrequency)
         {
@@ -160,7 +161,7 @@ namespace BveShadow
                     for (int i = 0; i < Math.Min(4, sample.CascadeRefresh.Length); i++)
                     {
                         int state = sample.CascadeRefresh[i];
-                        if (state >= 0 && state < 5) Refresh[i, state]++;
+                        if (state >= 0 && state < 6) Refresh[i, state]++;
                     }
                 }
                 Records += sample.Records;
@@ -250,13 +251,15 @@ namespace BveShadow
                 var refresh = new StringBuilder();
                 for (int i = 0; i < 4; i++)
                 {
-                    int frames = Refresh[i, 0] + Refresh[i, 1] + Refresh[i, 2] + Refresh[i, 3] + Refresh[i, 4];
+                    int frames = Refresh[i, 0] + Refresh[i, 1] + Refresh[i, 2] + Refresh[i, 3] + Refresh[i, 4] + Refresh[i, 5];
                     if (frames == 0) continue;
                     refresh.AppendFormat(CultureInfo.InvariantCulture, "{0}{1}: {2:F0}%", refresh.Length == 0 ? "" : "、", i,
                         100.0 * (frames - Refresh[i, 0]) / frames);
-                    if (Refresh[i, 2] + Refresh[i, 3] + Refresh[i, 4] > 0)
+                    if (Refresh[i, 2] + Refresh[i, 3] + Refresh[i, 4] + Refresh[i, 5] > 0)
                     {
-                        refresh.AppendFormat(CultureInfo.InvariantCulture, " (光 {0}、余白 {1}、無し {2})", Refresh[i, 2], Refresh[i, 3], Refresh[i, 4]);
+                        refresh.AppendFormat(CultureInfo.InvariantCulture, " (光 {0}、余白 {1}、無し {2}", Refresh[i, 2], Refresh[i, 3], Refresh[i, 4]);
+                        if (Refresh[i, 5] > 0) refresh.AppendFormat(CultureInfo.InvariantCulture, "、先に {0}", Refresh[i, 5]);
+                        refresh.Append(')');
                     }
                 }
                 if (refresh.Length > 0) text.Append(" 影マップの描き直し: ").Append(refresh).Append('。');

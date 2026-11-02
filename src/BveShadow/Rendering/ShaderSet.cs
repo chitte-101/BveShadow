@@ -21,18 +21,22 @@ namespace BveShadow.Rendering
         private readonly string Source;
         private readonly string ResourceName;
 
+        /// <summary>どの変種にも足す定義の名前 (値は 1) です。無ければ null です。</summary>
+        private readonly string Define;
+
         /// <summary>インスタンスで描く頂点シェーダー (変種 4〜7) です。まだコンパイルしていなければ null です。</summary>
         private VertexShader[] InstancedShaders;
 
         /// <summary>インスタンスで描く頂点シェーダーをコンパイルできなかったかどうかです。</summary>
         private bool InstancedFailed;
 
-        private ShaderSet(VertexShader[] vertexShaders, PixelShader[] pixelShaders, string source, string resourceName)
+        private ShaderSet(VertexShader[] vertexShaders, PixelShader[] pixelShaders, string source, string resourceName, string define)
         {
             VertexShaders = vertexShaders;
             PixelShaders = pixelShaders;
             Source = source;
             ResourceName = resourceName;
+            Define = define;
         }
 
         /// <param name="variant">bit0 = 法線、bit1 = テクスチャ座標、bit2 = インスタンス (<see cref="EnsureInstanced"/> が真を返したあとだけ)。</param>
@@ -57,7 +61,7 @@ namespace BveShadow.Rendering
             {
                 for (int variant = 0; variant < 4; variant++)
                 {
-                    using (ShaderBytecode vs = CompileOne(Source, Defines(variant | Instanced), "VSMain", "vs_3_0", ResourceName))
+                    using (ShaderBytecode vs = CompileOne(Source, Defines(variant | Instanced, Define), "VSMain", "vs_3_0", ResourceName))
                     {
                         shaders[variant] = new VertexShader(device, vs);
                     }
@@ -74,7 +78,8 @@ namespace BveShadow.Rendering
             }
         }
 
-        public static ShaderSet Compile(Device device, string resourceName)
+        /// <param name="define">どの変種にも足す定義の名前 (値は 1) です。無ければ null です。tools/check-shaders も呼び出しに書いた名前で確かめます。</param>
+        public static ShaderSet Compile(Device device, string resourceName, string define = null)
         {
             string source = LoadSource(resourceName);
             var vertexShaders = new VertexShader[4];
@@ -84,7 +89,7 @@ namespace BveShadow.Rendering
             {
                 for (int variant = 0; variant < 4; variant++)
                 {
-                    Macro[] defines = Defines(variant);
+                    Macro[] defines = Defines(variant, define);
                     using (ShaderBytecode vs = CompileOne(source, defines, "VSMain", "vs_3_0", resourceName))
                     using (ShaderBytecode ps = CompileOne(source, defines, "PSMain", "ps_3_0", resourceName))
                     {
@@ -92,7 +97,7 @@ namespace BveShadow.Rendering
                         pixelShaders[variant] = new PixelShader(device, ps);
                     }
                 }
-                return new ShaderSet(vertexShaders, pixelShaders, source, resourceName);
+                return new ShaderSet(vertexShaders, pixelShaders, source, resourceName, define);
             }
             catch
             {
@@ -103,20 +108,23 @@ namespace BveShadow.Rendering
         }
 
         /// <summary>座標変換済みの頂点と組み合わせる、ピクセルシェーダーだけのリソースをコンパイルします。</summary>
-        public static PixelShader CompilePixelShader(Device device, string resourceName, string profile = "ps_2_0")
+        /// <param name="define">足す定義の名前 (値は 1) です。無ければ null で、定義なしでコンパイルします。</param>
+        public static PixelShader CompilePixelShader(Device device, string resourceName, string profile = "ps_2_0", string define = null)
         {
             string source = LoadSource(resourceName);
-            using (ShaderBytecode ps = CompileOne(source, null, "PSMain", profile, resourceName))
+            Macro[] defines = define is null ? null : new[] { new Macro { Name = define, Definition = "1" } };
+            using (ShaderBytecode ps = CompileOne(source, defines, "PSMain", profile, resourceName))
             {
                 return new PixelShader(device, ps);
             }
         }
 
-        private static Macro[] Defines(int variant)
+        private static Macro[] Defines(int variant, string define)
         {
-            int count = ((variant & 1) != 0 ? 1 : 0) + ((variant & 2) != 0 ? 1 : 0) + ((variant & Instanced) != 0 ? 1 : 0);
+            int count = ((variant & 1) != 0 ? 1 : 0) + ((variant & 2) != 0 ? 1 : 0) + ((variant & Instanced) != 0 ? 1 : 0) + (define is null ? 0 : 1);
             var defines = new Macro[count + 1];
             int i = 0;
+            if (define != null) defines[i++] = new Macro { Name = define, Definition = "1" };
             if ((variant & 1) != 0) defines[i++] = new Macro { Name = "HAS_NORMAL", Definition = "1" };
             if ((variant & 2) != 0) defines[i++] = new Macro { Name = "HAS_UV", Definition = "1" };
             if ((variant & Instanced) != 0) defines[i++] = new Macro { Name = "INSTANCED", Definition = "1" };

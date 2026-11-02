@@ -33,7 +33,16 @@ namespace BveShadow.Rendering
         internal sealed class DynamicAlpha
         {
             public float Value = 1f;
+
+            /// <summary>このアルファが最後に影を落とすかどうかの境をまたいだときの <see cref="AlphaCrossings"/> の値です。まだまたいでいなければ 0 です。</summary>
+            public int CrossStamp;
         }
+
+        /// <summary>
+        /// ChangeAlpha のアルファが、影を落とすかどうかの境をまたいだ回数です。変わったら、取っておいた影マップのうち、
+        /// またいだ面を持つ物が範囲にかかるカスケードを描き直します (DynamicAlpha.CrossStamp で見分けます)。
+        /// </summary>
+        public static int AlphaCrossings { get; private set; }
 
         private sealed class Entry
         {
@@ -270,7 +279,12 @@ namespace BveShadow.Rendering
             {
                 Entry entry = AlphaEntries[i];
                 if (!MaterialAlpha.Step(entry.Alpha, inputs, threshold, ref entry.Written, out bool crossed)) continue;
-                if (crossed) anyCrossed = true;
+                if (crossed)
+                {
+                    anyCrossed = true;
+                    AlphaCrossings++;
+                    if (entry.Current != null) entry.Current.CrossStamp = AlphaCrossings;
+                }
                 Write(entry);
             }
             return anyCrossed;
