@@ -9,20 +9,69 @@ namespace BveShadow.Rendering
     /// <summary>頂点の形式ごとにコンパイルした頂点・ピクセルシェーダーの組です。</summary>
     internal sealed class ShaderSet : IDisposable
     {
+        /// <summary>
+        /// 変種の bit2 です。同じモデルを何か所もまとめて描く (インスタンス) 頂点シェーダー (INSTANCED を定義、変種 4〜7) を選びます。
+        /// その頂点シェーダーは、初めて使うとき (<see cref="EnsureInstanced"/>) にコンパイルします。ピクセルシェーダーは変種 0〜3 と同じ物を使います。
+        /// INSTANCED を書いたシェーダー (ShadowCaster・AoDepth・GlassCaster) だけに使います。
+        /// </summary>
+        public const int Instanced = 4;
+
         private readonly VertexShader[] VertexShaders;
         private readonly PixelShader[] PixelShaders;
+        private readonly string Source;
+        private readonly string ResourceName;
 
-        private ShaderSet(VertexShader[] vertexShaders, PixelShader[] pixelShaders)
+        /// <summary>インスタンスで描く頂点シェーダー (変種 4〜7) です。まだコンパイルしていなければ null です。</summary>
+        private VertexShader[] InstancedShaders;
+
+        /// <summary>インスタンスで描く頂点シェーダーをコンパイルできなかったかどうかです。</summary>
+        private bool InstancedFailed;
+
+        private ShaderSet(VertexShader[] vertexShaders, PixelShader[] pixelShaders, string source, string resourceName)
         {
             VertexShaders = vertexShaders;
             PixelShaders = pixelShaders;
+            Source = source;
+            ResourceName = resourceName;
         }
 
-        /// <param name="variant">bit0 = 法線、bit1 = テクスチャ座標。</param>
+        /// <param name="variant">bit0 = 法線、bit1 = テクスチャ座標、bit2 = インスタンス (<see cref="EnsureInstanced"/> が真を返したあとだけ)。</param>
         public void Apply(Device device, int variant)
         {
-            device.VertexShader = VertexShaders[variant];
-            device.PixelShader = PixelShaders[variant];
+            device.VertexShader = (variant & Instanced) != 0 ? InstancedShaders[variant & 3] : VertexShaders[variant];
+            device.PixelShader = PixelShaders[variant & 3];
+        }
+
+        /// <summary>
+        /// インスタンスで描く頂点シェーダー (変種 4〜7) を、まだなければコンパイルします。使えるなら真です。
+        /// コンパイルできなければ偽を返し、理由を error に入れます (2 回目からは試さず、error は null です)。
+        /// </summary>
+        public bool EnsureInstanced(Device device, out Exception error)
+        {
+            error = null;
+            if (InstancedShaders != null) return true;
+            if (InstancedFailed) return false;
+
+            var shaders = new VertexShader[4];
+            try
+            {
+                for (int variant = 0; variant < 4; variant++)
+                {
+                    using (ShaderBytecode vs = CompileOne(Source, Defines(variant | Instanced), "VSMain", "vs_3_0", ResourceName))
+                    {
+                        shaders[variant] = new VertexShader(device, vs);
+                    }
+                }
+                InstancedShaders = shaders;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                foreach (VertexShader shader in shaders) shader?.Dispose();
+                InstancedFailed = true;
+                error = ex;
+                return false;
+            }
         }
 
         public static ShaderSet Compile(Device device, string resourceName)
@@ -43,7 +92,7 @@ namespace BveShadow.Rendering
                         pixelShaders[variant] = new PixelShader(device, ps);
                     }
                 }
-                return new ShaderSet(vertexShaders, pixelShaders);
+                return new ShaderSet(vertexShaders, pixelShaders, source, resourceName);
             }
             catch
             {
@@ -65,11 +114,12 @@ namespace BveShadow.Rendering
 
         private static Macro[] Defines(int variant)
         {
-            int count = ((variant & 1) != 0 ? 1 : 0) + ((variant & 2) != 0 ? 1 : 0);
+            int count = ((variant & 1) != 0 ? 1 : 0) + ((variant & 2) != 0 ? 1 : 0) + ((variant & Instanced) != 0 ? 1 : 0);
             var defines = new Macro[count + 1];
             int i = 0;
             if ((variant & 1) != 0) defines[i++] = new Macro { Name = "HAS_NORMAL", Definition = "1" };
             if ((variant & 2) != 0) defines[i++] = new Macro { Name = "HAS_UV", Definition = "1" };
+            if ((variant & Instanced) != 0) defines[i++] = new Macro { Name = "INSTANCED", Definition = "1" };
             defines[i] = new Macro { Name = "BVESHADOW", Definition = "1" };
             return defines;
         }
@@ -100,6 +150,11 @@ namespace BveShadow.Rendering
         {
             foreach (VertexShader shader in VertexShaders) shader?.Dispose();
             foreach (PixelShader shader in PixelShaders) shader?.Dispose();
+            if (InstancedShaders != null)
+            {
+                foreach (VertexShader shader in InstancedShaders) shader?.Dispose();
+            }
+            InstancedShaders = null;
         }
     }
 }

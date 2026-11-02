@@ -286,7 +286,12 @@ namespace ShadowBench
         public double Read(ShadowRenderer renderer) => Reader is null ? double.NaN : Reader(renderer);
     }
 
-    /// <summary>FrameRecorder の記録へ、FrameRecorder.OnModelDraw の代わりに 1 件ずつ足します。</summary>
+    /// <summary>
+    /// FrameRecorder の記録へ、FrameRecorder.OnModelDraw の代わりに 1 件ずつ足します。
+    /// 配列と件数で持つ版では、フレームの初め (<see cref="BeginFrame"/>) に入れ物と件数を 1 回だけ読み、終わり (<see cref="EndFrame"/>) に件数を 1 回だけ書きます。
+    /// 1 件ごとに読み書きの口 (デリゲート) を 3 回呼ぶと、本体の FrameRecorder が配列へ 1 件足す (List.Add と同じくらいの) 手間より重くなり、
+    /// 測定道具の手間だけで B の「記録」が 0.02〜0.05 ms 長く出たためです (段階 3)。List で持つ版は今までどおり List.Add です。
+    /// </summary>
     internal sealed class RecordSink
     {
         private readonly List<DrawRecord> List;
@@ -295,6 +300,10 @@ namespace ShadowBench
         private readonly Action<FrameRecorder, DrawRecord[]> SetArray;
         private readonly Func<FrameRecorder, int> GetCount;
         private readonly Action<FrameRecorder, int> SetCount;
+
+        /// <summary>配列と件数で持つ版の、このフレームの入れ物と件数です (BeginFrame で読み、EndFrame で件数を書き戻します)。</summary>
+        private DrawRecord[] Frame;
+        private int FrameCount;
 
         public RecordSink(List<DrawRecord> list) => List = list;
 
@@ -308,6 +317,21 @@ namespace ShadowBench
             SetCount = setCount;
         }
 
+        /// <summary>FrameRecorder.BeginFrame のあとに呼びます。</summary>
+        public void BeginFrame()
+        {
+            if (List != null) return;
+            Frame = GetArray(Owner);
+            FrameCount = GetCount(Owner);
+        }
+
+        /// <summary>FrameRecorder.EndFrame の前に呼びます。足した件数を FrameRecorder に書き戻します。</summary>
+        public void EndFrame()
+        {
+            if (List != null) return;
+            SetCount(Owner, FrameCount);
+        }
+
         public void Add(ref DrawRecord record)
         {
             if (List != null)
@@ -315,17 +339,14 @@ namespace ShadowBench
                 List.Add(record);
                 return;
             }
-            DrawRecord[] array = GetArray(Owner);
-            int count = GetCount(Owner);
-            if (array is null || count >= array.Length)
+            if (Frame is null || FrameCount >= Frame.Length)
             {
-                var grown = new DrawRecord[Math.Max(4096, (array?.Length ?? 0) * 2)];
-                if (array != null) Array.Copy(array, grown, count);
+                var grown = new DrawRecord[Math.Max(4096, (Frame?.Length ?? 0) * 2)];
+                if (Frame != null) Array.Copy(Frame, grown, FrameCount);
                 SetArray(Owner, grown);
-                array = grown;
+                Frame = grown;
             }
-            array[count] = record;
-            SetCount(Owner, count + 1);
+            Frame[FrameCount++] = record;
         }
     }
 }

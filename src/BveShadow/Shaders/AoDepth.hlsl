@@ -3,9 +3,15 @@
 // 面の向きは三角形そのものの向き (画素の位置の差) から求めます。奥行きの画像から後で求めると、
 // 斜めから見た面で向きがぶれて縞になるためです。
 // HAS_UV: モデルの頂点にテクスチャ座標があるときに定義します。
+// INSTANCED: 同じモデルを何か所もまとめて描く (インスタンス) ときに定義します。モデル座標からカメラ空間への変換は
+//   置き場所ごとの頂点 (TEXCOORD4〜6、変換の 1〜3 列目) で受け取り、c0〜c3 はカメラ空間からクリップ空間への変換になります (c4〜c7 は使いません)。
 
+#ifdef INSTANCED
+row_major float4x4 g_CameraToClip : register(c0);
+#else
 row_major float4x4 g_ModelToClip : register(c0);
 row_major float4x4 g_ModelToCamera : register(c4);
+#endif
 float4 g_VertexParams : register(c8);   // x: カメラ空間で前方を指す Z の符号
 
 // x: アルファで抜く基準値 (0 なら抜かない)、y: マテリアルのアルファ、z: テクスチャがあれば 1
@@ -22,6 +28,12 @@ struct VSInput
     float4 Position : POSITION;
 #ifdef HAS_UV
     float2 TexCoord : TEXCOORD0;
+#endif
+#ifdef INSTANCED
+    // モデル座標からカメラ空間への変換の 1〜3 列目です。4 列目は (0, 0, 0, 1) です。
+    float4 ModelToCamera0 : TEXCOORD4;
+    float4 ModelToCamera1 : TEXCOORD5;
+    float4 ModelToCamera2 : TEXCOORD6;
 #endif
 };
 
@@ -42,9 +54,14 @@ VSOutput VSMain(VSInput input)
 {
     VSOutput output;
     float4 position = float4(input.Position.xyz, 1);
+#ifdef INSTANCED
+    float3 camera = float3(dot(position, input.ModelToCamera0), dot(position, input.ModelToCamera1), dot(position, input.ModelToCamera2));
+    output.Position = mul(float4(camera, 1), g_CameraToClip);
+#else
     output.Position = mul(position, g_ModelToClip);
-    // AO の計算と同じく、カメラ空間の x, y と、前方を正にした奥行きで表します。
     float3 camera = mul(position, g_ModelToCamera).xyz;
+#endif
+    // AO の計算と同じく、カメラ空間の x, y と、前方を正にした奥行きで表します。
     output.ViewPosition = float3(camera.xy, camera.z * g_VertexParams.x);
 #ifdef HAS_UV
     output.TexCoord = input.TexCoord;

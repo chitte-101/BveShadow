@@ -221,6 +221,7 @@ namespace ShadowBench
             row.AllocPoll = Domain.MonitoringTotalAllocatedMemorySize - allocated;
 
             Recorder.BeginFrame();
+            Records.BeginFrame();
             Recorder.SetStructureView(MatrixConvert.ToSlimDX(baseToCamera.ToNumerics()));
             Recorder.AnchorToBase = (AnchorToWorld * worldToBase).ToNumerics();
             Recorder.TrackPoints.Clear();
@@ -258,6 +259,7 @@ namespace ShadowBench
                 for (int i = 0; i < list.Count; i++)
                     if (list[i].Model.HasLate) DrawInstance(list[i], worldToCamera, true, false, ref recordTicks);
             }
+            Records.EndFrame();
             Recorder.EndFrame();
             row.RecordMs = recordTicks * MsPerTick;
             row.BveCpuMs = (Stopwatch.GetTimestamp() - bveStart - recordTicks) * MsPerTick;

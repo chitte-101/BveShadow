@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
 
 using SlimDX;
@@ -76,7 +77,19 @@ namespace BveShadow.Rendering
     internal sealed class FrameRecorder
     {
         private readonly ModelInfoCache Cache;
-        private readonly List<DrawRecord> Records = new List<DrawRecord>(4096);
+
+        /// <summary>
+        /// このフレームの記録です。先頭の RecordCount 件だけが使われています。足りなくなったら 2 倍に広げます。
+        /// List ではなく配列で持つのは、影マップや AO で何千件も読むときに、1 件ずつ写さずに参照で読める (<see cref="RecordArray"/>) ようにするためです。
+        /// フレームの初めに中身を消さず (使った件数を 0 に戻すだけ)、前のフレームより減った分だけをフレームの終わりに空けます。
+        /// </summary>
+        private DrawRecord[] Records = new DrawRecord[4096];
+        private int RecordCount;
+
+        /// <summary>前のフレームの終わりに使っていた件数です。減った分を空けるのに使います。</summary>
+        private int UsedRecords;
+
+        private readonly RecordView View;
 
         private int SuppressDepth;
 
@@ -122,10 +135,49 @@ namespace BveShadow.Rendering
         public FrameRecorder(ModelInfoCache cache)
         {
             Cache = cache;
+            View = new RecordView(this);
         }
 
         public bool IsRecording { get; private set; }
-        public IReadOnlyList<DrawRecord> Draws => Records;
+        public IReadOnlyList<DrawRecord> Draws => View;
+
+        /// <summary>
+        /// 記録の入れ物そのものです。先頭の Draws.Count 件だけが、このフレームの記録です。
+        /// 影マップや AO で何千件も読むときに、1 件ずつ写さずに参照で読む (ref readonly) ためのものです。書き換えないでください。
+        /// </summary>
+        public DrawRecord[] RecordArray => Records;
+
+        /// <summary>記録の入れ物を、確保せずに IReadOnlyList として見せる物です。数と中身は、読むたびに FrameRecorder のものを見ます。</summary>
+        private sealed class RecordView : IReadOnlyList<DrawRecord>
+        {
+            private readonly FrameRecorder Owner;
+
+            public RecordView(FrameRecorder owner) => Owner = owner;
+
+            public int Count => Owner.RecordCount;
+
+            public DrawRecord this[int index]
+            {
+                get
+                {
+                    if ((uint)index >= (uint)Owner.RecordCount) throw new ArgumentOutOfRangeException(nameof(index));
+                    return Owner.Records[index];
+                }
+            }
+
+            public IEnumerator<DrawRecord> GetEnumerator()
+            {
+                for (int i = 0; i < Owner.RecordCount; i++) yield return Owner.Records[i];
+            }
+
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+
+        private void AddRecord(in DrawRecord record)
+        {
+            if (RecordCount >= Records.Length) Array.Resize(ref Records, Records.Length * 2);
+            Records[RecordCount++] = record;
+        }
 
         /// <summary>このフレームで呼ばれた Model.Draw の内訳です。調査用です。</summary>
         public int TotalCalls { get; private set; }
@@ -206,7 +258,7 @@ namespace BveShadow.Rendering
 
         public void BeginFrame()
         {
-            Records.Clear();
+            RecordCount = 0;
             FrameIndex++;
             // 10 秒ほど描かれなかった PutBetween の形を、1 秒に 1 回ほど捨てます。
             if (FrameIndex % 60 == 0) Cache.SweepDeformed(FrameIndex, 600);
@@ -225,7 +277,13 @@ namespace BveShadow.Rendering
             IsRecording = true;
         }
 
-        public void EndFrame() => IsRecording = false;
+        public void EndFrame()
+        {
+            IsRecording = false;
+            // 前のフレームより記録が減ったときだけ、使わなくなった所のモデルへの参照を空けます (毎フレーム全部を消すと、何百 KB も書くためです)。
+            if (UsedRecords > RecordCount) Array.Clear(Records, RecordCount, Math.Min(UsedRecords, Records.Length) - RecordCount);
+            UsedRecords = RecordCount;
+        }
 
         /// <summary>背景 (空) の描画中は記録しません。</summary>
         public void PushSuppress() => SuppressDepth++;
@@ -407,7 +465,7 @@ namespace BveShadow.Rendering
             }
             bool detailed = RecordDetailedStates;
 
-            Records.Add(new DrawRecord
+            AddRecord(new DrawRecord
             {
                 Model = info,
                 ModelToCamera = MatrixConvert.ToNumerics(view.IsIdentity ? world : world * view),

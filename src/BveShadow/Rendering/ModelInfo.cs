@@ -490,6 +490,62 @@ namespace BveShadow.Rendering
             device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, r.VertexStart, r.VertexCount, r.FaceStart * 3, r.FaceCount);
         }
 
+        // ---- 同じモデルの何か所もの置き場所を、まとめて描くための準備 (インスタンス) ----
+
+        /// <summary>
+        /// このフレームのモデルのまとまり (ShadowRenderer.ComputeDrawBounds) での番号と、それを付けたフレームの印です。
+        /// 印がそのフレームの印と違えば、番号はまだ付いていません。
+        /// </summary>
+        internal int GroupSlot;
+        internal int GroupStamp;
+
+        private static int LastGroupStamp;
+
+        /// <summary>モデルのまとまりを作り直すときに、新しい印を返します。どの ShadowRenderer とも重なりません。</summary>
+        internal static int NextGroupStamp() => ++LastGroupStamp;
+
+        /// <summary>
+        /// 置き場所をまとめてインスタンスで描けるかどうかです。面ごとに直接描けるモデルなら真です (まだなら、ここで準備します)。
+        /// D3DX の DrawSubset に任せるモデルは偽で、1 つずつ描きます。
+        /// </summary>
+        public bool CanInstance
+        {
+            get
+            {
+                if (DirectUnavailable) return false;
+                if (ComObjects.IsDisposed(DirectVertices) || ComObjects.IsDisposed(DirectIndices)) return PrepareDirect();
+                return true;
+            }
+        }
+
+        /// <summary>直接描くときの頂点の形式 (FVF) です。<see cref="CanInstance"/> が真のときだけ意味があります。</summary>
+        public VertexFormat DirectVertexFormat => DirectFormat;
+
+        /// <summary>
+        /// インスタンスで描くために、このモデルの頂点 (stream 0) とインデックスを設定します。頂点の宣言と stream 1 は InstanceBuffer.Bind が設定します。
+        /// 設定できなければ偽です。
+        /// </summary>
+        public bool BindInstanced(Device device)
+        {
+            if (!CanInstance) return false;
+            device.SetStreamSource(0, DirectVertices, 0, DirectStride);
+            device.Indices = DirectIndices;
+            return true;
+        }
+
+        /// <summary>
+        /// 面を 1 つ、InstanceBuffer.Bind で設定した置き場所の数だけまとめて描きます。stream 0 を何回読むか (count) と stream 1 の読み方は、
+        /// InstanceBuffer.Bind が設定します (工程の終わりの InstanceBuffer.End で 1 に戻します)。
+        /// </summary>
+        public void DrawInstanced(Device device, SubsetInfo subset)
+        {
+            if (DirectRanges is null || subset.Index >= DirectRanges.Length) return;
+            AttributeRange? range = DirectRanges[subset.Index];
+            if (range is null) return;
+            AttributeRange r = range.Value;
+            device.DrawIndexedPrimitives(PrimitiveType.TriangleList, 0, r.VertexStart, r.VertexCount, r.FaceStart * 3, r.FaceCount);
+        }
+
         private bool Bind(Device device, ModelInfo previous)
         {
             if (DirectUnavailable) return false;
@@ -787,12 +843,16 @@ namespace BveShadow.Rendering
 
         /// <summary>カメラ空間へ移したときの、モデルのいちばん低い点の高さ [m] を返します。</summary>
         public float MinCameraHeight(System.Numerics.Matrix4x4 modelToCamera)
+            => MinCameraHeight(new System.Numerics.Vector4(modelToCamera.M12, modelToCamera.M22, modelToCamera.M32, modelToCamera.M42));
+
+        /// <summary>カメラ空間へ移したときの、モデルのいちばん低い点の高さ [m] を、変換の 2 列目 (M12、M22、M32、M42) から返します。</summary>
+        public float MinCameraHeight(System.Numerics.Vector4 column)
         {
             // Y 成分が最小になる端点は、各軸の係数の符号で決まります。
-            float x = modelToCamera.M12 >= 0 ? LocalMin.X : LocalMax.X;
-            float y = modelToCamera.M22 >= 0 ? LocalMin.Y : LocalMax.Y;
-            float z = modelToCamera.M32 >= 0 ? LocalMin.Z : LocalMax.Z;
-            return x * modelToCamera.M12 + y * modelToCamera.M22 + z * modelToCamera.M32 + modelToCamera.M42;
+            float x = column.X >= 0 ? LocalMin.X : LocalMax.X;
+            float y = column.Y >= 0 ? LocalMin.Y : LocalMax.Y;
+            float z = column.Z >= 0 ? LocalMin.Z : LocalMax.Z;
+            return x * column.X + y * column.Y + z * column.Z + column.W;
         }
 
         private static BoundingSphere ComputeBounds(Mesh mesh, int positionOffset, out NVector3 boxMin, out NVector3 boxMax)

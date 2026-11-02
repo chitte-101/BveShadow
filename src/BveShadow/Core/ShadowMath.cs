@@ -61,7 +61,7 @@ namespace BveShadow.Core
         public Vector3 Center { get; }
         public float Radius { get; }
 
-        public BoundingSphere Transform(Matrix4x4 m)
+        public BoundingSphere Transform(in Matrix4x4 m)
         {
             Vector3 center = Vector3.Transform(Center, m);
             var x = new Vector3(m.M11, m.M12, m.M13);
@@ -115,6 +115,45 @@ namespace BveShadow.Core
         public float DepthRange { get; }
 
         public float TexelSize(int resolution) => HalfExtent * 2 / resolution;
+    }
+
+    /// <summary>
+    /// <see cref="ShadowMath.IntersectsCascade"/> と同じ判定を、1 枚のカスケードについて何千件も続けて調べるために、
+    /// カスケードの値 (変換の 3 列と半幅・深さ) を先に取り出しておく物です。計算の式と順は IntersectsCascade と同じなので、結果も同じです。
+    /// IntersectsCascade は呼ぶたびに 64 バイトの行列を写すので、影マップの描き直しで記録を全部見るときはこちらを使います。
+    /// </summary>
+    public readonly struct CascadeCull
+    {
+        private readonly float M11, M12, M13, M21, M22, M23, M31, M32, M33, M41, M42, M43;
+        private readonly float HalfExtent, DepthRange;
+
+        public CascadeCull(in CascadeFit fit)
+        {
+            Matrix4x4 m = fit.CameraToClip;
+            M11 = m.M11; M12 = m.M12; M13 = m.M13;
+            M21 = m.M21; M22 = m.M22; M23 = m.M23;
+            M31 = m.M31; M32 = m.M32; M33 = m.M33;
+            M41 = m.M41; M42 = m.M42; M43 = m.M43;
+            HalfExtent = fit.HalfExtent;
+            DepthRange = fit.DepthRange;
+        }
+
+        /// <summary>光源のクリップ空間で、球がカスケードの範囲にかかるかを返します (IntersectsCascade と同じです)。</summary>
+        public bool Intersects(in BoundingSphere cameraSphere)
+        {
+            // Vector3.Transform と同じ式と順です。
+            Vector3 p = cameraSphere.Center;
+            float x = p.X * M11 + p.Y * M21 + p.Z * M31 + M41;
+            float y = p.X * M12 + p.Y * M22 + p.Z * M32 + M42;
+            float z = p.X * M13 + p.Y * M23 + p.Z * M33 + M43;
+            float rxy = cameraSphere.Radius / HalfExtent;
+            float rz = cameraSphere.Radius / DepthRange;
+
+            return Math.Abs(x) <= 1 + rxy
+                && Math.Abs(y) <= 1 + rxy
+                && z >= -rz
+                && z <= 1 + rz;
+        }
     }
 
     public static class ShadowMath
@@ -279,7 +318,7 @@ namespace BveShadow.Core
         }
 
         /// <summary>光源のクリップ空間で、球がカスケードの範囲にかかるかを返します。</summary>
-        public static bool IntersectsCascade(BoundingSphere cameraSphere, CascadeFit cascade)
+        public static bool IntersectsCascade(in BoundingSphere cameraSphere, in CascadeFit cascade)
         {
             Vector3 c = Vector3.Transform(cameraSphere.Center, cascade.CameraToClip);
             float rxy = cameraSphere.Radius / cascade.HalfExtent;

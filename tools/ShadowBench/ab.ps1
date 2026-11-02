@@ -46,7 +46,9 @@ function Test-Steady([double]$ratio, [double]$tolerance = 0.05) { return ($ratio
 # 組ごとの目安の比 (B ÷ A) を出し、段階と区間 (run、stop、jump) ごとに、目安の揃った区間の名前 ("medium|stop" など) を返します。
 # CPU は決まった量の計算の時間、GPU は BVE の代わりに描く景色の GPU 時間 (走行・停車・ジャンプのそれぞれ) です。
 # どちらも A と B で同じ仕事なので、1 から離れた組は、測っている間に PC の状態が変わった組です。pairs はその組を区間ごとに除いて判定します。
-# CPU と走行の GPU は 0.95〜1.05、停車とジャンプの GPU (300 フレームで、それ自体が ±5% ほど揺れる) は 0.90〜1.10 で見ます。
+# CPU は 0.95〜1.05、走行の GPU は 0.90〜1.10、停車とジャンプの GPU (300 フレームで、それ自体が ±5% ほど揺れる) は 0.85〜1.15 で見ます。
+# GPU の幅を CPU より広く取るのは、BveShadow の描画の命令が減ると、次のフレームの景色の描画 (CPU が命令を積む時間と、それに沿って進む GPU の時間) も
+# 3〜7% 短くなり、景色の GPU 時間が A と B で同じ仕事にならないためです (段階 3)。途中で GPU の目安が 1.5〜2 倍になったような組は、この幅でも除けます。
 # 区間は、CPU と走行の GPU と、その区間の GPU が揃ったときに揃ったとみなします (Compare.cs の RunPairs と同じ決まりです)。
 function Show-Reference([string]$a, [string]$b, [int]$round) {
     $ra = Read-Report $a
@@ -66,10 +68,10 @@ function Show-Reference([string]$a, [string]$b, [int]$round) {
             $ratios[$segment] = if ($gpuA -gt 0) { $gpuB / $gpuA } else { [double]::NaN }
             $gpuText += ('{0} {1:0.000}' -f $segment, $ratios[$segment])
         }
-        $base = (Test-Steady $cpu) -and (Test-Steady $ratios['run'])
+        $base = (Test-Steady $cpu) -and (Test-Steady $ratios['run'] 0.10)
         $off = @()
         foreach ($segment in @('run', 'stop', 'jump')) {
-            $tolerance = if ($segment -eq 'run') { 0.05 } else { 0.10 }
+            $tolerance = if ($segment -eq 'run') { 0.10 } else { 0.15 }
             if ($base -and (Test-Steady $ratios[$segment] $tolerance)) { $steadySegments += "$($qa.quality)|$segment" }
             else { $off += $segment }
         }

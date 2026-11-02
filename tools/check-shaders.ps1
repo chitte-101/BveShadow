@@ -9,6 +9,8 @@ param(
 # どのファイルをどのプロファイルでコンパイルするかは、本体の呼び出し (ShaderSet.Compile と ShaderSet.CompilePixelShader) から読み取ります。
 # ShaderSet.Compile の物は、実行時と同じく頂点・ピクセルシェーダーの組を変種の数だけ (bit0 = HAS_NORMAL、bit1 = HAS_UV、BVESHADOW = 1)、
 # CompilePixelShader の物は、ピクセルシェーダーだけを定義なしでコンパイルします。Shaders フォルダーのどのファイルも、どちらかで呼ばれていなければ失敗にします。
+# ShaderSet.Compile の物でソースに INSTANCED があるものは、インスタンスで描く頂点シェーダー (ShaderSet.Instanced の bit、INSTANCED = 1) も変種の数だけコンパイルします。
+# ピクセルシェーダーは変種 0〜3 の物をそのまま使うので、ここではコンパイルしません。
 # ShaderSet の変種の作り方 (Defines) を変えたときは、下の Get-VariantDefines も合わせてください。
 
 $ErrorActionPreference = 'Stop'
@@ -35,11 +37,13 @@ $vertexProfile = Find-One $shaderSetSource '"VSMain",\s*"(vs_\d_\d)"' '頂点シ
 $pixelProfile = Find-One $shaderSetSource '"PSMain",\s*"(ps_\d_\d)"' 'ピクセルシェーダーのプロファイル'
 $defaultPixelProfile = Find-One $shaderSetSource 'CompilePixelShader\([^)]*string\s+profile\s*=\s*"(ps_\d_\d)"' 'CompilePixelShader の既定のプロファイル'
 $variantCount = [int](Find-One $shaderSetSource 'new\s+VertexShader\[(\d+)\]' '変種の数')
+$instancedBit = [int](Find-One $shaderSetSource 'const\s+int\s+Instanced\s*=\s*(\d+)' 'インスタンスの変種の bit')
 
 function Get-VariantDefines([int]$variant) {
     $defines = @()
     if ($variant -band 1) { $defines += 'HAS_NORMAL=1' }
     if ($variant -band 2) { $defines += 'HAS_UV=1' }
+    if ($variant -band $instancedBit) { $defines += 'INSTANCED=1' }
     $defines += 'BVESHADOW=1'
     return , $defines
 }
@@ -55,6 +59,13 @@ foreach ($file in Get-ChildItem -LiteralPath $sourcePath -Recurse -Filter '*.cs'
         for ($variant = 0; $variant -lt $variantCount; $variant++) {
             foreach ($entry in @(@('VSMain', $vertexProfile), @('PSMain', $pixelProfile))) {
                 $programs.Add([pscustomobject]@{ File = $name; Entry = $entry[0]; Profile = $entry[1]; Variant = "$variant"; Defines = (Get-VariantDefines $variant) })
+            }
+        }
+        $shaderText = Get-Content -LiteralPath (Join-Path $shaderPath $name) -Raw -Encoding UTF8
+        if ($shaderText -match '\bINSTANCED\b') {
+            for ($variant = 0; $variant -lt $variantCount; $variant++) {
+                $instanced = $variant -bor $instancedBit
+                $programs.Add([pscustomobject]@{ File = $name; Entry = 'VSMain'; Profile = $vertexProfile; Variant = "$instanced"; Defines = (Get-VariantDefines $instanced) })
             }
         }
     }

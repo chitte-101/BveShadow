@@ -58,7 +58,7 @@ namespace ShadowBench
         /// 交互に測った何組か (A1 B1 A2 B2 ...) の時間を比べます。BveShadow.Bench.exe pairs A1 B1 A2 B2 ... [--out file]
         /// このPCでは、同じ版を数分あけて測っても 20〜40% 揺れることがあります (並行して動くほかの処理、GPU のクロック)。
         /// 組ごとの比 (B ÷ A) の中央値で判定し、組ごとの目安 (CPU の計算の時間、BVE の景色の GPU 時間) の比も並べます。
-        /// 目安の比が 0.95〜1.05 の外の組は、段階と区間ごとに中央値から除きます。
+        /// 目安の比が幅 (IsSteady) の外の組は、段階と区間ごとに中央値から除きます。
         /// </summary>
         public static int RunPairs(string[] args)
         {
@@ -91,7 +91,7 @@ namespace ShadowBench
                         double cb = (Get(qb, "calibrationCpuMs") as object[] ?? new object[] { 0.0 }).Select(Num).Average();
                         double cpuRef = ca > 0 ? cb / ca : double.NaN;
                         double gpuRef = GpuReference(qa, qb, segment), runGpuRef = GpuReference(qa, qb, "run");
-                        bool steady = IsSteady(cpuRef) && IsSteady(runGpuRef) && (segment == "run" || IsSteady(gpuRef, 0.10));
+                        bool steady = IsSteady(cpuRef) && IsSteady(runGpuRef, RunGpuTolerance) && (segment == "run" || IsSteady(gpuRef, SegmentGpuTolerance));
                         if (steady) used.Add(p);
                         cal.Add(string.Format(CultureInfo.InvariantCulture, "CPU {0:0.00}・GPU {1:0.00}{2}", cpuRef, gpuRef, steady ? "" : " (除く)"));
                     }
@@ -101,11 +101,11 @@ namespace ShadowBench
                     if (used.Count == 0)
                     {
                         for (int p = 0; p < pairs; p++) used.Add(p);
-                        Line("    注意: 目安の比が 0.95〜1.05 に入った組がありません。全部の組で比べますが、当てにならないので測り直してください。");
+                        Line("    注意: 目安の比が幅に入った組がありません。全部の組で比べますが、当てにならないので測り直してください。");
                     }
                     else if (used.Count < pairs)
                     {
-                        Line($"    目安の比が 0.95〜1.05 に入った {used.Count} 組だけで比べます。");
+                        Line($"    目安の比が幅に入った {used.Count} 組だけで比べます。");
                     }
                     foreach (string kind in new[] { "cpuMs", "gpuMs" })
                     {
@@ -150,10 +150,15 @@ namespace ShadowBench
 
         /// <summary>
         /// 組の目安の比 (B ÷ A) が、PC の状態が変わっていないとみなせる幅に入るかどうかです。ab.ps1 の測り直しと同じ決まりです。
-        /// CPU の目安と走行 (1800 フレーム) の GPU の目安は 0.95〜1.05 で見ます。停車とジャンプ (300 フレーム) の GPU の目安は、
-        /// それ自体が ±5% ほど揺れるので 0.90〜1.10 で見ます (途中で GPU の目安が 2 倍になったような組だけを除くためです)。
+        /// CPU の目安は 0.95〜1.05、走行 (1800 フレーム) の GPU の目安は 0.90〜1.10、停車とジャンプ (300 フレーム、それ自体が ±5% ほど揺れる) の
+        /// GPU の目安は 0.85〜1.15 で見ます。GPU の幅を広く取るのは、BveShadow の描画の命令が減ると、次のフレームの景色の描画
+        /// (CPU が命令を積む時間と、それに沿って進む GPU の時間) も 3〜7% 短くなり、景色の GPU 時間が A と B で同じ仕事にならないためです (段階 3)。
+        /// 途中で GPU の目安が 1.5〜2 倍になったような組は、この幅でも除けます。
         /// </summary>
         private static bool IsSteady(double ratio, double tolerance = 0.05) => ratio >= 1 - tolerance && ratio <= 1 + tolerance;
+
+        private const double RunGpuTolerance = 0.10;
+        private const double SegmentGpuTolerance = 0.15;
 
         /// <summary>区間の、BVE の代わりに描く景色の GPU 時間の比 (B ÷ A) です。測れていなければ NaN です。</summary>
         private static double GpuReference(Dictionary<string, object> qa, Dictionary<string, object> qb, string segment)
@@ -382,7 +387,7 @@ namespace ShadowBench
         private static void CompareImages(string a, string b, string output)
         {
             Line("");
-            Line("== 画像 (画素の差の平均 [0〜255]、8 を超えて違う画素の割合、少しでも違う画素の数) ==");
+            Line("== 画像 (画素の差の平均 [0〜255]、8 を超えて違う画素の割合、少しでも違う画素の数、いちばん大きい差、2 を超えて違う画素の割合) ==");
             int images = 0, identical = 0;
             var differing = new List<string>();
             foreach (string path in Directory.GetFiles(a, "*.png").OrderBy(p => p))
@@ -399,7 +404,8 @@ namespace ShadowBench
                     int[] pa = Pixels(ia), pb = Pixels(ib);
                     var outPixels = new int[w * 3 * h];
                     double sum = 0;
-                    long changed = 0, any = 0;
+                    long changed = 0, any = 0, overTwo = 0;
+                    int largest = 0;
                     for (int y = 0; y < h; y++)
                     {
                         for (int x = 0; x < w; x++)
@@ -411,7 +417,9 @@ namespace ShadowBench
                             int d = Math.Max(dr, Math.Max(dg, db));
                             sum += (dr + dg + db) / 3.0;
                             if (d > 8) changed++;
+                            if (d > 2) overTwo++;
                             if (d > 0) any++;
+                            if (d > largest) largest = d;
                             int v = Math.Min(255, d * 4);
                             outPixels[y * w * 3 + x] = ca & 0xFFFFFF;
                             outPixels[y * w * 3 + w + x] = cb & 0xFFFFFF;
@@ -419,7 +427,7 @@ namespace ShadowBench
                         }
                     }
                     Line(string.Format(CultureInfo.InvariantCulture, "  {0,-34} 差の平均 {1,6:0.00}  変わった画素 {2,6:0.00}%  {3}", name, sum / (w * h), 100.0 * changed / (w * h),
-                        any == 0 ? "一致" : "違う画素 " + any));
+                        any == 0 ? "一致" : string.Format(CultureInfo.InvariantCulture, "違う画素 {0} (いちばん大きい差 {1}、2 を超える画素 {2:0.000}%)", any, largest, 100.0 * overTwo / (w * h))));
                     if (any == 0) identical++;
                     else differing.Add(name);
                     if (any > 0) Images.SaveArgb(outPixels, w * 3, h, Path.Combine(output, "cmp-" + name));

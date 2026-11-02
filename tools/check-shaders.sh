@@ -4,6 +4,8 @@
 # (ShaderSet.Compile と ShaderSet.CompilePixelShader) から読み取ります (check-shaders.ps1 と同じ決まりです)。
 #   ShaderSet.Compile の物: 頂点・ピクセルシェーダーの組を変種の数だけ (bit0 = HAS_NORMAL、bit1 = HAS_UV、BVESHADOW = 1)。
 #   CompilePixelShader の物: ピクセルシェーダーだけを、定義なしで、呼び出しに書いたプロファイル (無ければ既定) で。
+#   ShaderSet.Compile の物でソースに INSTANCED があるもの: インスタンスで描く頂点シェーダー (ShaderSet.Instanced の bit、INSTANCED = 1) も変種の数だけ
+#   (ピクセルシェーダーは変種 0〜3 の物をそのまま使います)。
 # Shaders フォルダーのどのファイルも、どちらかで呼ばれていなければ失敗にします。
 # 使い方: sh tools/check-shaders.sh [-Report <命令の枠の表を書く Markdown ファイル>]
 set -e
@@ -25,7 +27,8 @@ VS_PROFILE=$(grep -oE '"VSMain", *"vs_[0-9]_[0-9]"' "$SET" | head -1 | grep -oE 
 PS_PROFILE=$(grep -oE '"PSMain", *"ps_[0-9]_[0-9]"' "$SET" | head -1 | grep -oE 'ps_[0-9]_[0-9]')
 DEFAULT_PS=$(grep -oE 'string profile *= *"ps_[0-9]_[0-9]"' "$SET" | head -1 | grep -oE 'ps_[0-9]_[0-9]')
 VARIANTS=$(grep -oE 'new VertexShader\[[0-9]+\]' "$SET" | head -1 | grep -oE '[0-9]+')
-if [ -z "$VS_PROFILE" ] || [ -z "$PS_PROFILE" ] || [ -z "$DEFAULT_PS" ] || [ -z "$VARIANTS" ]; then
+INSTANCED_BIT=$(grep -oE 'const int Instanced *= *[0-9]+' "$SET" | head -1 | grep -oE '[0-9]+$')
+if [ -z "$VS_PROFILE" ] || [ -z "$PS_PROFILE" ] || [ -z "$DEFAULT_PS" ] || [ -z "$VARIANTS" ] || [ -z "$INSTANCED_BIT" ]; then
   echo "ShaderSet.cs からプロファイルと変種の数を読み取れません。"; exit 1
 fi
 
@@ -45,6 +48,17 @@ for f in $(grep -rhoE --include=*.cs 'ShaderSet\.Compile\([^,()]+, *"[A-Za-z0-9_
     echo "$f PSMain $PS_PROFILE $v $DEFS" >> "$LIST"
     v=$((v + 1))
   done
+  if grep -qw 'INSTANCED' "$DIR/$f" 2>/dev/null; then
+    v=0
+    while [ $v -lt "$VARIANTS" ]; do
+      DEFS=""
+      [ $((v & 1)) -ne 0 ] && DEFS="${DEFS}HAS_NORMAL=1,"
+      [ $((v & 2)) -ne 0 ] && DEFS="${DEFS}HAS_UV=1,"
+      DEFS="${DEFS}INSTANCED=1,BVESHADOW=1"
+      echo "$f VSMain $VS_PROFILE $((v | INSTANCED_BIT)) $DEFS" >> "$LIST"
+      v=$((v + 1))
+    done
+  fi
 done
 grep -rhoE --include=*.cs 'ShaderSet\.CompilePixelShader\([^,()]+, *"[A-Za-z0-9_]+\.hlsl" *(, *"ps_[0-9]_[0-9]" *)?\)' "$SRC" \
   | sed -E 's/.*"([A-Za-z0-9_]+\.hlsl)" *(, *"(ps_[0-9]_[0-9])")? *\)$/\1 \3/' \

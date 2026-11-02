@@ -13,6 +13,7 @@ using BoundingSphere = BveShadow.Core.BoundingSphere;
 
 using NMatrix = System.Numerics.Matrix4x4;
 using NVector3 = System.Numerics.Vector3;
+using NVector4 = System.Numerics.Vector4;
 
 namespace BveShadow.Rendering
 {
@@ -668,21 +669,57 @@ namespace BveShadow.Rendering
         private int[] FakeShadowDraws = new int[16];
         private int FakeShadowDrawCount;
 
+        /// <summary>
+        /// 記録ごとの、影マップ・AO で何度も見る印 (RecordTransparent など) と、カメラ空間での高さを求める変換の 2 列目
+        /// (ModelInfo.MinCameraHeight) です。DrawBounds と同じく、フレームの初めに 1 回だけ集めます。
+        /// 記録そのもの (DrawRecord) を読まずに条件を見られるので、カスケードごとに何千件も見るときに速くなります。
+        /// </summary>
+        private byte[] RecordBits = new byte[0];
+
+        /// <summary>
+        /// このフレームの記録の入れ物 (FrameRecorder.RecordArray) です。先頭の draws.Count 件が記録で、draws[i] と同じ物です。
+        /// 何千件も見る所 (ComputeDrawBounds、まとめて描く工程) は、1 件ずつ写さずにここから参照で読みます。
+        /// </summary>
+        private DrawRecord[] FrameRecords = new DrawRecord[0];
+        private NVector4[] RecordHeights = new NVector4[0];
+
+        private const byte RecordTransparent = 1;
+        private const byte RecordSignalGlare = 2;
+        private const byte RecordDynamic = 4;
+
         private void ComputeDrawBounds(IReadOnlyList<DrawRecord> draws)
         {
             if (DrawBounds.Length < draws.Count) DrawBounds = new BoundingSphere[Math.Max(draws.Count, DrawBounds.Length * 2)];
+            if (RecordBits.Length < draws.Count)
+            {
+                RecordBits = new byte[DrawBounds.Length];
+                RecordHeights = new NVector4[DrawBounds.Length];
+            }
             DynamicDrawCount = 0;
             LateDrawCount = 0;
             FakeShadowDrawCount = 0;
-            for (int i = 0; i < draws.Count; i++)
-            {
-                DrawRecord draw = draws[i];
-                ModelInfo model = draw.Model;
-                DrawBounds[i] = model.LocalBounds.Transform(draw.ModelToCamera);
-                if (draw.IsDynamic) AddIndex(ref DynamicDraws, ref DynamicDrawCount, i);
-                if (draw.TransparentPass && model.HasLateSubset) AddIndex(ref LateDraws, ref LateDrawCount, i);
-                if (model.FakeShadows.Length > 0) AddIndex(ref FakeShadowDraws, ref FakeShadowDrawCount, i);
-            }
+            // 同じモデルの記録をまとめて描く工程のために、記録をモデルごとに並べ直します (ShadowRenderer.Instancing.cs)。
+            BeginModelGroups(draws.Count);
+            // 記録は 1 件ずつ写さずに、入れ物の配列から参照で読みます。
+            DrawRecord[] records = FrameRecords;
+            int count = draws.Count;
+            for (int i = 0; i < count; i++) AddDrawInfo(i, in records[i]);
+            FinishModelGroups(draws.Count);
+            SortByGroup(LateDraws, LateDrawCount, ref LateGroupedDraws);
+        }
+
+        /// <summary>記録 i の包み球と印を求め、フレームごとの番号の並びに足します (ComputeDrawBounds から呼びます)。</summary>
+        private void AddDrawInfo(int i, in DrawRecord draw)
+        {
+            ModelInfo model = draw.Model;
+            DrawBounds[i] = model.LocalBounds.Transform(in draw.ModelToCamera);
+            RecordHeights[i] = new NVector4(draw.ModelToCamera.M12, draw.ModelToCamera.M22, draw.ModelToCamera.M32, draw.ModelToCamera.M42);
+            RecordBits[i] = (byte)((draw.TransparentPass ? RecordTransparent : 0) | (draw.IsSignalGlare ? RecordSignalGlare : 0) | (draw.IsDynamic ? RecordDynamic : 0));
+            if (draw.IsDynamic) AddIndex(ref DynamicDraws, ref DynamicDrawCount, i);
+            if (draw.TransparentPass && model.HasLateSubset) AddIndex(ref LateDraws, ref LateDrawCount, i);
+            if (model.FakeShadows.Length > 0) AddIndex(ref FakeShadowDraws, ref FakeShadowDrawCount, i);
+            if (!draw.TransparentPass && !draw.ZWrite) AddIndex(ref AoOrderedDraws, ref AoOrderedDrawCount, i);
+            AddToModelGroup(i, model);
         }
 
         private static void AddIndex(ref int[] list, ref int count, int index)
@@ -697,6 +734,7 @@ namespace BveShadow.Rendering
             long cpuStart = MeasurePerformance ? Stopwatch.GetTimestamp() : 0;
             IReadOnlyList<DrawRecord> draws = frame.Draws;
             if (draws.Count == 0) return;
+            FrameRecords = frame.RecordArray;
 
             // 地面に固定した座標系を作り直したら、その座標系で描いて取っておいた影と、覚えている光の向きは別の場所のものです。
             if (frame.AnchorEpoch != SeenAnchorEpoch)
@@ -736,6 +774,7 @@ namespace BveShadow.Rendering
             PinnedTowardCamera = LightPinned ? scene.TowardLight : (NVector3?)null;
 
             EnsureResources(device);
+            Instances.BeginFrame(device);
             ComputeDrawBounds(draws);
             ReceiverViewportWidth = device.Viewport.Width;
             if (PrewarmRequested) Prewarm(device);
@@ -1366,6 +1405,7 @@ namespace BveShadow.Rendering
             rects.Clear();
             signature.Clear();
             CascadeFit fit = Fits[cascade];
+            var cull = new CascadeCull(in fit);
             int tileLeft = cascade * Resolution;
             int pad = FilterTexels + 2;
             float minRadius = fit.TexelSize(Resolution) * 0.75f;
@@ -1382,7 +1422,7 @@ namespace BveShadow.Rendering
             {
                 int drawIndex = DynamicDraws[k];
                 DrawRecord draw = draws[drawIndex];
-                if (!PassesCasterRecord(in draw, drawIndex, fit, minRadius, float.PositiveInfinity, ref skipped, out bool aboveLimit)) continue;
+                if (!PassesCasterRecord(in draw, drawIndex, in cull, minRadius, float.PositiveInfinity, ref skipped, out bool aboveLimit)) continue;
 
                 DirtyRects.SphereToClip(DrawBounds[drawIndex], fit.CameraToClip, out float minX, out float minY, out float maxX, out float maxY);
                 rects.Add(DirtyRects.FromClip(minX, minY, maxX, maxY, tileLeft, 0, Resolution, pad));
@@ -1429,7 +1469,28 @@ namespace BveShadow.Rendering
             // 影マップの 1 テクセルより小さい物体は、描いても影の形になりません。
             // 遠いカスケードほど効き、描画の回数を大きく減らせます。
             float minRadius = fit.TexelSize(resolution) * 0.75f;
+            device.SetVertexShaderConstant(4, HalfPixelFor(resolution));
 
+            // 動かない物 (取っておかないときは全部) は、深度テストでいちばん光源側の面が残るので、描く順によりません。
+            // 同じモデルをまとめてインスタンスで描き、まとめられないモデルの記録だけを、あとで 1 つずつ描きます。
+            if (set != CasterSet.Dynamic && DrawCasterGroups(device, draws, fit, set, minRadius, maxRadius, ref drawCount, ref skipped))
+            {
+                // この記録は条件を通ったもの (高すぎて除く物は数え終えたもの) なので、もう一度見ても数は増えません。
+                if (PerDrawCount > 0) DrawCasterList(device, draws, fit, set, PerDrawRecords, PerDrawCount, minRadius, maxRadius, ref drawCount, ref skipped);
+                return;
+            }
+
+            // 動く物だけを描くときは、フレームの初めに集めた番号 (DynamicDraws) だけを見ます。並びは記録の順のままです。
+            bool dynamicOnly = set == CasterSet.Dynamic;
+            DrawCasterList(device, draws, fit, set, dynamicOnly ? DynamicDraws : null, dynamicOnly ? DynamicDrawCount : draws.Count, minRadius, maxRadius, ref drawCount, ref skipped);
+        }
+
+        /// <summary>
+        /// 1 枚のカスケードへ、記録した物の影を 1 つずつ描きます。indices が null なら記録の 0 番から count 件、そうでなければ indices の先頭 count 件の記録です。
+        /// </summary>
+        private void DrawCasterList(Device device, IReadOnlyList<DrawRecord> draws, CascadeFit fit, CasterSet set, int[] indices, int count,
+            float minRadius, float maxRadius, ref int drawCount, ref int skipped)
+        {
             // 同じ設定を描画のたびに送り直さないよう、いまの状態を覚えておきます。
             // 自車の箱 (RenderOwnTrain) がカスケードの終わりに状態を変えるので、カスケードごとに忘れます。
             int currentVariant = -1;
@@ -1438,17 +1499,14 @@ namespace BveShadow.Rendering
             float currentAlphaRef = float.NaN;
             float currentAlpha = float.NaN;
             ModelInfo bound = null;
-            device.SetVertexShaderConstant(4, HalfPixelFor(resolution));
+            var cull = new CascadeCull(in fit);
 
-            // 動く物だけを描くときは、フレームの初めに集めた番号 (DynamicDraws) だけを見ます。並びは記録の順のままです。
-            bool dynamicOnly = set == CasterSet.Dynamic;
-            int count = dynamicOnly ? DynamicDrawCount : draws.Count;
             for (int k = 0; k < count; k++)
             {
-                int drawIndex = dynamicOnly ? DynamicDraws[k] : k;
+                int drawIndex = indices is null ? k : indices[k];
                 DrawRecord draw = draws[drawIndex];
                 if (set == CasterSet.Static && draw.IsDynamic) continue;
-                if (!PassesCasterRecord(in draw, drawIndex, fit, minRadius, maxRadius, ref skipped, out bool aboveLimit)) continue;
+                if (!PassesCasterRecord(in draw, drawIndex, in cull, minRadius, maxRadius, ref skipped, out bool aboveLimit)) continue;
 
                 ModelInfo model = draw.Model;
                 if (model.Variant != currentVariant)
@@ -1487,7 +1545,7 @@ namespace BveShadow.Rendering
         /// 記録が、このカスケードの影マップに描く物かどうかです (面ごとの条件は <see cref="PassesCasterSubset"/>)。
         /// 高すぎて除いた物は skipped に数えます。aboveLimit は、高さの上限より上にある物 (面ごとに AlwaysCastShadow の面だけ描く) かどうかです。
         /// </summary>
-        private bool PassesCasterRecord(in DrawRecord draw, int drawIndex, CascadeFit fit, float minRadius, float maxRadius, ref int skipped, out bool aboveLimit)
+        private bool PassesCasterRecord(in DrawRecord draw, int drawIndex, in CascadeCull cull, float minRadius, float maxRadius, ref int skipped, out bool aboveLimit)
         {
             aboveLimit = false;
             ModelInfo model = draw.Model;
@@ -1495,10 +1553,18 @@ namespace BveShadow.Rendering
             // 影を落とす不透明な面は 1 回目の記録で描くので、2 回目でも描くと同じ影を二重に描くことになります。
             if (draw.TransparentPass) return false;
             if (model.MeshDisposed || !model.CanCast || draw.IsSignalGlare) return false;
+            return PassesCasterBounds(drawIndex, model, in cull, minRadius, maxRadius, ref skipped, out aboveLimit);
+        }
 
+        /// <summary>
+        /// <see cref="PassesCasterRecord"/> のうち、高さの上限と包み球の条件です。記録そのものは読まず、フレームの初めに集めた値
+        /// (DrawBounds と RecordHeights) で見ます。半透明パス・光芒・モデルの条件は、呼ぶ側が先に見ておきます。
+        /// </summary>
+        private bool PassesCasterBounds(int drawIndex, ModelInfo model, in CascadeCull cull, float minRadius, float maxRadius, ref int skipped, out bool aboveLimit)
+        {
             // 空や雲の板は、カメラのはるか上に広がっていて影マップを埋めつくすので除きます。
             // 面ごとに AlwaysCastShadow と指定した面だけは、下で描きます。
-            aboveLimit = !model.ForceCast && Settings.CasterMaxHeight > 0 && model.MinCameraHeight(draw.ModelToCamera) > Settings.CasterMaxHeight;
+            aboveLimit = !model.ForceCast && Settings.CasterMaxHeight > 0 && model.MinCameraHeight(RecordHeights[drawIndex]) > Settings.CasterMaxHeight;
             if (aboveLimit && !model.AnySubsetForceCast)
             {
                 skipped++;
@@ -1507,7 +1573,7 @@ namespace BveShadow.Rendering
 
             BoundingSphere bounds = DrawBounds[drawIndex];
             if (bounds.Radius < minRadius || bounds.Radius > maxRadius) return false;
-            return ShadowMath.IntersectsCascade(bounds, fit);
+            return cull.Intersects(in bounds);
         }
 
         /// <summary>記録の面が影を落とすかどうかです。</summary>
@@ -1652,47 +1718,75 @@ namespace BveShadow.Rendering
                 CascadeFit fit = Fits[cascade];
                 // 影マップと同じく、1 テクセルより小さいガラスは描いても形になりません。
                 float minRadius = fit.TexelSize(GlassResolution) * 0.75f;
-                ModelInfo bound = null;
-                int currentVariant = -1;
                 device.SetVertexShaderConstant(4, halfPixel);
 
                 // 2 回目の描画の記録だけを使います。1 回目でも描くと、同じガラスが 2 度掛かります (LateDraws は 2 回目の記録だけです)。
-                for (int k = 0; k < LateDrawCount; k++)
+                // 深度はいちばん光源側が残り、光を通す割合は掛け算で重なるので、同じモデルをまとめて描いても結果は同じです (8 ビットの丸めの差を除きます)。
+                // まとめられないモデルの記録だけを、あとで 1 つずつ描きます。
+                if (DrawGlassGroups(device, draws, fit, minRadius, depthPass))
                 {
-                    int drawIndex = LateDraws[k];
-                    DrawRecord draw = draws[drawIndex];
-                    ModelInfo model = draw.Model;
-                    if (!model.CanCast || model.MeshDisposed || draw.IsSignalGlare) continue;
-                    // 動かない物の影を取っておくときは、ガラスも範囲を出たときにだけ描き直します。
-                    // 他の列車の窓は位置が変わり続けるので描きません (窓越しの光は、窓が無いものとして通ります)。
-                    if (StaticCacheActive && draw.IsDynamic) continue;
-
-                    BoundingSphere bounds = DrawBounds[drawIndex];
-                    if (bounds.Radius < minRadius) continue;
-                    if (!ShadowMath.IntersectsCascade(bounds, fit)) continue;
-
-                    if (model.Variant != currentVariant)
-                    {
-                        (depthPass ? Caster : GlassCaster).Apply(device, model.Variant);
-                        currentVariant = model.Variant;
-                    }
-                    device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(draw.ModelToCamera * fit.CameraToClip));
-
-                    foreach (SubsetInfo subset in model.Subsets)
-                    {
-                        if (!subset.IsLate || subset.IsHidden) continue;
-                        // 影を落とさない指定の面と、光芒の板 (半透明の光る板) は、ガラスとして日光を弱めません。
-                        if (!subset.CanCast || subset.IsGlowSprite && !subset.ForceCast) continue;
-
-                        Texture texture = subset.UsableTexture;
-                        device.SetTexture(0, texture);
-                        if (depthPass) SetPixelConstant(device, 4, 0, subset.Alpha, 0, 0);
-                        else SetPixelConstant(device, 4, Settings.GlassShadow, subset.Alpha, texture is null ? 0 : 1, 0);
-                        model.Draw(device, subset, ref bound);
-                        GlassDrawCount++;
-                    }
+                    if (PerDrawCount > 0) DrawGlassList(device, draws, fit, minRadius, depthPass, PerDrawRecords, PerDrawCount);
+                }
+                else
+                {
+                    DrawGlassList(device, draws, fit, minRadius, depthPass, LateDraws, LateDrawCount);
                 }
             }
+        }
+
+        /// <summary>ガラスの記録 indices の先頭 count 件を、1 枚のカスケードへ 1 つずつ描きます。</summary>
+        private void DrawGlassList(Device device, IReadOnlyList<DrawRecord> draws, CascadeFit fit, float minRadius, bool depthPass, int[] indices, int count)
+        {
+            ModelInfo bound = null;
+            int currentVariant = -1;
+            for (int k = 0; k < count; k++)
+            {
+                int drawIndex = indices[k];
+                DrawRecord draw = draws[drawIndex];
+                if (!PassesGlassRecord(in draw, drawIndex, fit, minRadius)) continue;
+
+                ModelInfo model = draw.Model;
+                if (model.Variant != currentVariant)
+                {
+                    (depthPass ? Caster : GlassCaster).Apply(device, model.Variant);
+                    currentVariant = model.Variant;
+                }
+                device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(draw.ModelToCamera * fit.CameraToClip));
+
+                foreach (SubsetInfo subset in model.Subsets)
+                {
+                    if (!PassesGlassSubset(subset)) continue;
+
+                    Texture texture = subset.UsableTexture;
+                    device.SetTexture(0, texture);
+                    if (depthPass) SetPixelConstant(device, 4, 0, subset.Alpha, 0, 0);
+                    else SetPixelConstant(device, 4, Settings.GlassShadow, subset.Alpha, texture is null ? 0 : 1, 0);
+                    model.Draw(device, subset, ref bound);
+                    GlassDrawCount++;
+                }
+            }
+        }
+
+        /// <summary>ガラス (2 回目の記録) を、このカスケードに描くかどうかです。</summary>
+        private bool PassesGlassRecord(in DrawRecord draw, int drawIndex, CascadeFit fit, float minRadius)
+        {
+            ModelInfo model = draw.Model;
+            if (!model.CanCast || model.MeshDisposed || draw.IsSignalGlare) return false;
+            // 動かない物の影を取っておくときは、ガラスも範囲を出たときにだけ描き直します。
+            // 他の列車の窓は位置が変わり続けるので描きません (窓越しの光は、窓が無いものとして通ります)。
+            if (StaticCacheActive && draw.IsDynamic) return false;
+
+            BoundingSphere bounds = DrawBounds[drawIndex];
+            if (bounds.Radius < minRadius) return false;
+            return ShadowMath.IntersectsCascade(bounds, fit);
+        }
+
+        /// <summary>ガラスの面が、日光を弱めるかどうかです。</summary>
+        private static bool PassesGlassSubset(SubsetInfo subset)
+        {
+            if (!subset.IsLate || subset.IsHidden) return false;
+            // 影を落とさない指定の面と、光芒の板 (半透明の光る板) は、ガラスとして日光を弱めません。
+            return subset.CanCast && !(subset.IsGlowSprite && !subset.ForceCast);
         }
 
         /// <summary>
@@ -2286,94 +2380,26 @@ namespace BveShadow.Rendering
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
             SetModelTextureSampler(device);
 
-            Cull currentCull = (Cull)(-1);
-            int currentVariant = -1;
-            int currentZWrite = -1;
-            Texture currentTexture = null;
-            bool textureSet = false;
-            ModelInfo bound = null;
-            int aoDraws = 0;
+            var state = new AoDrawState { Cull = (Cull)(-1), Variant = -1, ZWrite = -1 };
 
             // 重ね描きと同じく、画面の上で数画素にしかならない物は省きます。AO の半径 (1 m 前後) より十分小さく、見分けがつきません。
             float minPixels = Settings.ReceiverMinPixels;
             float pixelScale = scene.Projection.XScale * Math.Max(1, ReceiverViewportWidth) * 0.5f;
             AoForward[0] = scene.Projection.Forward;
             device.SetVertexShaderConstant(8, AoForward);
-            for (int drawIndex = 0; drawIndex < draws.Count; drawIndex++)
+
+            // 深度を書く記録は、いちばん手前の面が残るので描く順によりません。同じモデルをまとめてインスタンスで描きます
+            // (深度を書かない記録の前後では順を保ちます。ShadowRenderer.Instancing.cs)。インスタンスが使えなければ、記録の順に 1 つずつ描きます。
+            if (!DrawAoDepthGroups(device, draws, scene, guardView, guardProjection, minPixels, pixelScale, ref state))
             {
-                DrawRecord draw = draws[drawIndex];
-                ModelInfo model = draw.Model;
-                // 半透明の面と光芒の板は、BVE でも深度を書かないので、奥の面を隠しません。
-                if (draw.TransparentPass || draw.IsSignalGlare || model.MeshDisposed) continue;
-
-                BoundingSphere bounds = DrawBounds[drawIndex];
-                if (!ShadowMath.IntersectsView(bounds, guardView, Settings.AoDistance)) continue;
-                if (minPixels > 0)
+                for (int drawIndex = 0; drawIndex < draws.Count; drawIndex++)
                 {
-                    float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
-                    if (distance > scene.Projection.Near && bounds.Radius * pixelScale < minPixels * distance) continue;
-                }
-
-                // 影を受けない面 (自列車の信号、影を受けない指定) は AO も受けません。
-                // 奥の面は隠すので描きますが、奥行きを 0 として書くので、AO の計算はそこを 1 (遮られていない) にします。
-                bool exempt = !model.CanReceive;
-                bool signalExempt = IsSignalKeptLit(draw) && !model.ForceReceive;
-
-                if (draw.CullMode != currentCull)
-                {
-                    device.SetRenderState(RenderState.CullMode, (int)draw.CullMode);
-                    currentCull = draw.CullMode;
-                }
-                int zWrite = draw.ZWrite ? 1 : 0;
-                if (zWrite != currentZWrite)
-                {
-                    device.SetRenderState(RenderState.ZWriteEnable, draw.ZWrite);
-                    currentZWrite = zWrite;
-                }
-
-                if (model.Variant != currentVariant)
-                {
-                    AoDepthShader.Apply(device, model.Variant);
-                    currentVariant = model.Variant;
-                }
-                device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(draw.ModelToCamera * guardProjection));
-                device.SetVertexShaderConstant(4, MatrixConvert.ToSlimDX(draw.ModelToCamera));
-                DrawLight(in draw, in scene, out NVector3 drawAmbient, out NVector3 drawDiffuse);
-
-                foreach (SubsetInfo subset in model.Subsets)
-                {
-                    if (subset.IsLate || subset.IsHidden) continue;
-
-                    // 自己発光で光りきっている面 (蛍光灯や光る看板) にも、影と同じく AO を掛けません。
-                    // LightSource と指定した面は、自己発光の強さによらず掛けません。影を受けない指定の面も同じです。
-                    NVector3 baseTerm = LightingModel.BaseTerm(subset.Emissive, subset.Ambient, scene.GlobalAmbient, drawAmbient);
-                    NVector3 directTerm = LightingModel.DirectTerm(subset.Diffuse, drawDiffuse);
-                    bool glows = !model.ForceReceive && subset.IsLightSource
-                        && ((subset.Rules & ShadowFlags.LightSource) != 0
-                            || LightingModel.GlowShare(subset.Emissive, baseTerm + directTerm, Settings.GlowThreshold) * Settings.GlowKeepsLight > 0.5f);
-                    bool subsetExempt = exempt || signalExempt && !subset.ForceReceive || glows || !subset.CanReceive;
-
-                    Texture texture = subset.UsableTexture;
-                    if (!textureSet || !ReferenceEquals(texture, currentTexture))
-                    {
-                        device.SetTexture(0, texture);
-                        currentTexture = texture;
-                        textureSet = true;
-                    }
-
-                    // c0 と c1 は並んでいるので、1 回の呼び出しで送ります。
-                    // 抜きのある面は、BVE が描いたのとおおよそ同じ所で抜きます。
-                    float[] k = AoSubsetConstants;
-                    k[0] = draw.AlphaRef > 0 || draw.AlphaBlend ? Math.Max(draw.AlphaRef, 0.5f) : 0;
-                    k[1] = subset.Alpha; k[2] = texture is null ? 0 : 1; k[3] = scene.Projection.Forward;
-                    k[4] = subsetExempt ? 1 : 0; k[5] = 0; k[6] = 0; k[7] = 0;
-                    device.SetPixelShaderConstant(0, k);
-                    model.Draw(device, subset, ref bound);
-                    aoDraws++;
+                    DrawRecord draw = draws[drawIndex];
+                    if (PassesAoRecord(in draw, drawIndex, scene, guardView, minPixels, pixelScale)) DrawAoRecord(device, in draw, scene, guardProjection, ref state);
                 }
             }
 
-            LastAoDraws = aoDraws;
+            LastAoDraws = state.Draws;
 
             // 2. 遮られている割合です。
             NMatrix p = scene.ProjectionMatrix;
@@ -2421,6 +2447,100 @@ namespace BveShadow.Rendering
 
             ClearAoUnderUnlitLateFaces(device, draws, scene, depth, viewport);
             HasAo = true;
+        }
+
+        /// <summary>記録を AO の奥行きに描くかどうかです (広げた範囲に入り、画面で小さすぎない、深度を書く物)。</summary>
+        private bool PassesAoRecord(in DrawRecord draw, int drawIndex, in SceneState scene, CameraProjection guardView, float minPixels, float pixelScale)
+        {
+            // 半透明の面と光芒の板は、BVE でも深度を書かないので、奥の面を隠しません。
+            if (draw.TransparentPass || draw.IsSignalGlare || draw.Model.MeshDisposed) return false;
+            return PassesAoBounds(drawIndex, in scene, guardView, minPixels, pixelScale);
+        }
+
+        /// <summary><see cref="PassesAoRecord"/> のうち、包み球の条件です。記録そのものは読まず、DrawBounds で見ます。</summary>
+        private bool PassesAoBounds(int drawIndex, in SceneState scene, CameraProjection guardView, float minPixels, float pixelScale)
+        {
+            BoundingSphere bounds = DrawBounds[drawIndex];
+            if (!ShadowMath.IntersectsView(bounds, guardView, Settings.AoDistance)) return false;
+            if (minPixels > 0)
+            {
+                float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
+                if (distance > scene.Projection.Near && bounds.Radius * pixelScale < minPixels * distance) return false;
+            }
+            return true;
+        }
+
+        /// <summary>記録を 1 つ、AO の奥行きに描きます (インスタンスを使わない描き方です)。</summary>
+        private void DrawAoRecord(Device device, in DrawRecord draw, in SceneState scene, NMatrix guardProjection, ref AoDrawState state)
+        {
+            ModelInfo model = draw.Model;
+            // 影を受けない面 (自列車の信号、影を受けない指定) は AO も受けません。
+            // 奥の面は隠すので描きますが、奥行きを 0 として書くので、AO の計算はそこを 1 (遮られていない) にします。
+            bool signalExempt = IsSignalKeptLit(draw) && !model.ForceReceive;
+
+            if (draw.CullMode != state.Cull)
+            {
+                device.SetRenderState(RenderState.CullMode, (int)draw.CullMode);
+                state.Cull = draw.CullMode;
+            }
+            int zWrite = draw.ZWrite ? 1 : 0;
+            if (zWrite != state.ZWrite)
+            {
+                device.SetRenderState(RenderState.ZWriteEnable, draw.ZWrite);
+                state.ZWrite = zWrite;
+            }
+
+            if (model.Variant != state.Variant)
+            {
+                AoDepthShader.Apply(device, model.Variant);
+                state.Variant = model.Variant;
+            }
+            device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(draw.ModelToCamera * guardProjection));
+            device.SetVertexShaderConstant(4, MatrixConvert.ToSlimDX(draw.ModelToCamera));
+            DrawLight(in draw, in scene, out NVector3 drawAmbient, out NVector3 drawDiffuse);
+            DrawAoSubsets(device, model, in draw, in scene, signalExempt, drawAmbient, drawDiffuse, false, ref state);
+        }
+
+        /// <summary>
+        /// 記録 draw の面を、AO の奥行きに描きます。instanced なら、InstanceBuffer.Bind で設定した置き場所の数だけまとめて描きます
+        /// (draw はその組の代表の記録で、面ごとの条件と定数は組のどの記録でも同じです)。
+        /// </summary>
+        private void DrawAoSubsets(Device device, ModelInfo model, in DrawRecord draw, in SceneState scene, bool signalExempt,
+            NVector3 drawAmbient, NVector3 drawDiffuse, bool instanced, ref AoDrawState state)
+        {
+            bool exempt = !model.CanReceive;
+            foreach (SubsetInfo subset in model.Subsets)
+            {
+                if (subset.IsLate || subset.IsHidden) continue;
+
+                // 自己発光で光りきっている面 (蛍光灯や光る看板) にも、影と同じく AO を掛けません。
+                // LightSource と指定した面は、自己発光の強さによらず掛けません。影を受けない指定の面も同じです。
+                NVector3 baseTerm = LightingModel.BaseTerm(subset.Emissive, subset.Ambient, scene.GlobalAmbient, drawAmbient);
+                NVector3 directTerm = LightingModel.DirectTerm(subset.Diffuse, drawDiffuse);
+                bool glows = !model.ForceReceive && subset.IsLightSource
+                    && ((subset.Rules & ShadowFlags.LightSource) != 0
+                        || LightingModel.GlowShare(subset.Emissive, baseTerm + directTerm, Settings.GlowThreshold) * Settings.GlowKeepsLight > 0.5f);
+                bool subsetExempt = exempt || signalExempt && !subset.ForceReceive || glows || !subset.CanReceive;
+
+                Texture texture = subset.UsableTexture;
+                if (!state.TextureSet || !ReferenceEquals(texture, state.Texture))
+                {
+                    device.SetTexture(0, texture);
+                    state.Texture = texture;
+                    state.TextureSet = true;
+                }
+
+                // c0 と c1 は並んでいるので、1 回の呼び出しで送ります。
+                // 抜きのある面は、BVE が描いたのとおおよそ同じ所で抜きます。
+                float[] k = AoSubsetConstants;
+                k[0] = draw.AlphaRef > 0 || draw.AlphaBlend ? Math.Max(draw.AlphaRef, 0.5f) : 0;
+                k[1] = subset.Alpha; k[2] = texture is null ? 0 : 1; k[3] = scene.Projection.Forward;
+                k[4] = subsetExempt ? 1 : 0; k[5] = 0; k[6] = 0; k[7] = 0;
+                device.SetPixelShaderConstant(0, k);
+                if (instanced) model.DrawInstanced(device, subset);
+                else model.Draw(device, subset, ref state.Bound);
+                state.Draws++;
+            }
         }
 
         /// <summary>
@@ -3365,6 +3485,7 @@ namespace BveShadow.Rendering
             ReleaseMaskResources(dispose);
             ReleaseAtlasResources(dispose);
             ReleaseCoverResources(dispose);
+            Instances.Release(dispose);
             if (dispose) SavedState?.Dispose();
             SavedState = null;
         }
