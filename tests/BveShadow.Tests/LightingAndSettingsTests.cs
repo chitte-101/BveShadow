@@ -124,6 +124,12 @@ namespace BveShadow.Tests
             Assert.Equal(defaults.CasterBackDistance, settings.CasterBackDistance);
             Assert.Equal(defaults.CasterMaxHeight, settings.CasterMaxHeight);
             Assert.Equal(defaults.FadeRange, settings.FadeRange);
+            Assert.Equal(defaults.FarShadowEnabled, settings.FarShadowEnabled);
+            Assert.Equal(defaults.FarShadowDistance, settings.FarShadowDistance);
+            Assert.Equal(defaults.FarShadowMax, settings.FarShadowMax);
+            Assert.Equal(defaults.FarResolution, settings.FarResolution);
+            Assert.Equal(defaults.FarCacheMargin, settings.FarCacheMargin);
+            Assert.Equal(defaults.ReceiverBatchDistance, settings.ReceiverBatchDistance);
             Assert.Equal(defaults.ReceiverDepthBias, settings.ReceiverDepthBias);
             Assert.Equal(defaults.ReceiverSlopeBias, settings.ReceiverSlopeBias);
             Assert.Equal(defaults.AlphaThreshold, settings.AlphaThreshold);
@@ -367,11 +373,11 @@ namespace BveShadow.Tests
         }
 
         [Theory]
-        [InlineData("low", 3, 120f)]
-        [InlineData("medium", 3, 200f)]
-        [InlineData("high", 4, 450f)]
-        [InlineData("ultra", 4, 600f)]
-        public void QualityLevelsSetPerformanceKnobs(string quality, int cascades, float farthest)
+        [InlineData("low", 3, 200f, 1.2f, 60f)]
+        [InlineData("medium", 3, 200f, 1.15f, 120f)]
+        [InlineData("high", 4, 450f, 1.15f, 120f)]
+        [InlineData("ultra", 4, 450f, 1.1f, 200f)]
+        public void QualityLevelsSetPerformanceKnobs(string quality, int cascades, float farthest, float farMargin, float batchDistance)
         {
             var warnings = new List<string>();
             ShadowSettings settings = ShadowSettings.Parse(new[] { "[Shadow]", "Quality = " + quality }, warnings);
@@ -382,6 +388,31 @@ namespace BveShadow.Tests
             Assert.Equal(farthest, settings.CascadeDistances[cascades - 1]);
             Assert.Equal(cascades, settings.CascadeUpdateInterval.Count);
             Assert.Equal(cascades, settings.StaticCacheMargin.Count);
+            // どの段階も、カスケードより遠くは遠景の影マップで描画距離まで覆います。
+            Assert.True(settings.FarShadowEnabled);
+            Assert.Equal(farMargin, settings.FarCacheMargin);
+            Assert.Equal(batchDistance, settings.ReceiverBatchDistance);
+        }
+
+        [Fact]
+        public void FarShadowKeysParse()
+        {
+            var warnings = new List<string>();
+            ShadowSettings off = ShadowSettings.Parse(new[] { "[Shadow]", "FarShadow = off", "ReceiverBatchDistance = off" }, warnings);
+            ShadowSettings meters = ShadowSettings.Parse(new[] { "[Shadow]", "FarShadow = 800", "FarShadowMax = 99999", "FarResolution = 100", "FarCacheMargin = 1" }, warnings);
+            ShadowSettings auto = ShadowSettings.Parse(new[] { "[Shadow]", "FarShadow = auto", "ReceiverBatchDistance = 40" }, warnings);
+
+            Assert.Empty(warnings);
+            Assert.False(off.FarShadowEnabled);
+            Assert.True(float.IsPositiveInfinity(off.ReceiverBatchDistance));
+            Assert.True(meters.FarShadowEnabled);
+            Assert.Equal(800f, meters.FarShadowDistance);
+            Assert.Equal(3000f, meters.FarShadowMax);
+            Assert.Equal(512, meters.FarResolution);
+            Assert.Equal(1.05f, meters.FarCacheMargin);
+            Assert.True(auto.FarShadowEnabled);
+            Assert.Equal(0f, auto.FarShadowDistance);
+            Assert.Equal(40f, auto.ReceiverBatchDistance);
         }
 
         [Fact]
@@ -480,6 +511,8 @@ namespace BveShadow.Tests
             Assert.Equal(medium.ReceiverMinPixels, defaults.ReceiverMinPixels);
             Assert.Equal(medium.AoDistance, defaults.AoDistance);
             Assert.Equal(medium.StaticCacheMargin, defaults.StaticCacheMargin);
+            Assert.Equal(medium.FarCacheMargin, defaults.FarCacheMargin);
+            Assert.Equal(medium.ReceiverBatchDistance, defaults.ReceiverBatchDistance);
         }
 
         [Fact]

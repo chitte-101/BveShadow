@@ -2,13 +2,23 @@
 // 出力は「影の部分の明るさ ÷ 日なたの明るさ」で、ブレンドは Dest × Src です。
 // HAS_NORMAL: 頂点に法線があるときに定義します。
 // HAS_UV: 頂点にテクスチャ座標があるときに定義します。
+// INSTANCED: 同じモデルを何か所もまとめて描く (インスタンス) ときに定義します。モデル座標からカメラ空間への変換は置き場所ごとの頂点
+//   (TEXCOORD4〜6、変換の 1〜3 列目) で、受け手の重みは TEXCOORD7 の x で受け取り、c0〜c3 はカメラ空間からクリップ空間への変換 (投影) になります。
 
 // ---- 頂点シェーダー定数 ----
+#ifdef INSTANCED
+row_major float4x4 g_CameraToClip : register(c0);
+#else
 row_major float4x4 g_ModelToClip : register(c0);
 row_major float4x4 g_ModelToCamera : register(c4);
+#endif
 float4 g_BveLight : register(c8);   // xyz: BVE のライトが光源へ向かう方向 (カメラ空間)。BVE が自分で付けた陰影を求め直すのに使います
 float4 g_VertexBase : register(c9);    // rgb: 頭打ちする面だけ、g_BaseTerm と同じ値 (頂点ごとの明るさを BVE と同じく求めるため)
 float4 g_VertexDirect : register(c10); // rgb: 頭打ちする面だけ、g_DirectTerm と同じ値
+// 深度を手前へ寄せる量 (0〜1 の深度) は、距離 z [m] で min(x, max(y, z × z') × w ÷ z²) です (z' はこの z 成分)。
+// x: 寄せる上限 (|ReceiverDepthBias|。W バッファーのときは 0 にして、描画の設定の DepthBias を使います)、y: 2 cm、z: 0.001、w: カメラの near [m]
+float4 g_ReceiverBias : register(c11);
+float4 g_SizeWeight : register(c12);   // x: 受け手の重み (1 つずつ描くとき)。画面で小さい物ほど 0 に近く、影を薄く重ねます
 
 // ---- ピクセルシェーダー定数 ----
 // カメラ空間 → 影マップアトラスのテクスチャ座標 (カスケードごと)
@@ -37,18 +47,24 @@ float4 g_Forward : register(c25);         // x: カメラ空間で前方を指�
 float4 g_Debug : register(c26);           // x: 調査用表示 (0: 通常、1: カスケードと影の判定を色で表示)
 float4 g_DepthRange : register(c27);      // 各カスケードの影マップの深度 0〜1 が表す長さ [m]
 float4 g_SunColor : register(c29);        // rgb: 日なたに掛ける色、a: 強さ
-float4 g_Blend    : register(c32);        // x: カスケードの境界で混ぜる帯の割合
+float4 g_Blend    : register(c32);        // x: カスケードの境界で混ぜる帯の割合、y: 1 なら影の奥の薄め方をなめらか (smoothstep) にします (遠景の影マップを使うとき)
 float4 g_Cab      : register(c31);        // x: 暗いとみなす上限、y: 下限、z: いまの運転台の明るさ、w: 太陽の高さによる効き
 float4 g_Coverage : register(c30);        // x: アルファに掛ける傾き、y: 切片、z: 直射光の割合に掛ける補正、w: 日の差さない場所で残す暗化
 float4 g_Shadow : register(c28);          // x: 影をさらに暗くする割合、y: 日の当たらない向きの面を暗くする割合、z: 明るさの下限、w: 影の青み
 float4 g_Sunlit : register(c36);          // x, y: 地上らしさに重ねる路線の指定の Underground (K、C)。地上らしさ = saturate(smoothstep(0.1, 0.6, SunProbe) × K + C)
 float4 g_CascadeReady : register(c37);    // 各カスケードの影を引いてよいかどうか (1 で引く)。地下で省いた影マップを作り直している間は、まだ作っていないものが 0 です
+// 遠景の影マップ (最後のカスケードより遠くを、描画距離まで覆う 1 枚) です。
+row_major float4x4 g_CameraToFar : register(c38); // カメラ空間 → 遠景の影マップのテクスチャ座標 (xy) と深度 (z)
+float4 g_Far : register(c42);             // x: 遠景の影マップへ混ぜ始める距離 [m]、y: 最後のカスケードの奥 [m]、z: 解像度 [px]、w: 遠景の影の効き (ジャンプのあと 0.3 秒ほどで 0 から 1)
+float4 g_FarParams : register(c43);       // x: 深度の許容差、y: 法線方向のずらし量 [m]、z: 深度 0〜1 が表す長さ [m]、w: 1 なら遠景の影マップを引く
+// c44〜c45 はあとの段階のために空けておきます。
 
 sampler2D s_Diffuse : register(s0);
 sampler2D s_Shadow : register(s1);
 sampler2D s_Sunlit : register(s2);   // 1 画素。自列車から太陽が見えている割合です。
 sampler2D s_Glass : register(s3);    // 影マップと同じ配置で、ガラス越しに光が通る割合です。
 sampler2D s_GlassDepth : register(s4); // 同じ配置で、いちばん光源側にあるガラスの深度です。
+sampler2D s_Far : register(s5);       // 遠景の影マップです。
 
 struct VSInput
 {
@@ -58,6 +74,13 @@ struct VSInput
 #endif
 #ifdef HAS_UV
     float2 TexCoord : TEXCOORD0;
+#endif
+#ifdef INSTANCED
+    // モデル座標からカメラ空間への変換の 1〜3 列目と、受け手の重み (x) です。
+    float4 ModelToCamera0 : TEXCOORD4;
+    float4 ModelToCamera1 : TEXCOORD5;
+    float4 ModelToCamera2 : TEXCOORD6;
+    float4 Instance : TEXCOORD7;
 #endif
 };
 
@@ -69,6 +92,7 @@ struct VSOutput
     float3 CameraNormal : TEXCOORD2;
     float BveDirect : TEXCOORD3;
     float3 BveLit : TEXCOORD4;
+    float SizeWeight : TEXCOORD5;
 };
 
 struct PSInput
@@ -78,16 +102,36 @@ struct PSInput
     float3 CameraNormal : TEXCOORD2;
     float BveDirect : TEXCOORD3;
     float3 BveLit : TEXCOORD4;
+    float SizeWeight : TEXCOORD5;
 };
 
 VSOutput VSMain(VSInput input)
 {
     VSOutput output;
     float4 position = float4(input.Position.xyz, 1);
+#ifdef INSTANCED
+    float3 camera = float3(dot(position, input.ModelToCamera0), dot(position, input.ModelToCamera1), dot(position, input.ModelToCamera2));
+    output.Position = mul(float4(camera, 1), g_CameraToClip);
+    output.CameraPosition = camera;
+    output.SizeWeight = input.Instance.x;
+#else
     output.Position = mul(position, g_ModelToClip);
     output.CameraPosition = mul(position, g_ModelToCamera).xyz;
+    output.SizeWeight = g_SizeWeight.x;
+#endif
+
+    // 深度を手前へ少し寄せ、BVE が描いた同じ面より奥にならないようにします。寄せすぎると、その分だけ奥にある隠れた面の影まで
+    // 手前の面に乗るので、寄せる量を距離で決めます (2 cm か距離の 0.1 % ぶん)。近くは今までの ReceiverDepthBias で頭打ちです。
+    float w = max(output.Position.w, 1e-3);
+    float depthBias = min(g_ReceiverBias.x, max(g_ReceiverBias.y, g_ReceiverBias.z * w) * g_ReceiverBias.w / (w * w));
+    output.Position.z -= depthBias * output.Position.w;
+
 #ifdef HAS_NORMAL
+#ifdef INSTANCED
+    output.CameraNormal = float3(dot(input.Normal, input.ModelToCamera0.xyz), dot(input.Normal, input.ModelToCamera1.xyz), dot(input.Normal, input.ModelToCamera2.xyz));
+#else
     output.CameraNormal = mul(input.Normal, (float3x3)g_ModelToCamera);
+#endif
     // BVE がこの頂点に当てた直射光の割合です。BVE の固定機能ライティングと同じく、モデルの法線と BVE のライトの向きで
     // 頂点ごとに求めて補間します (グーローシェーディング)。日陰でこの分を取り除くのに使います。
     // 長さ 0 の法線を正規化すると NaN になるので、ごく小さな値で割り止めます。
@@ -290,6 +334,47 @@ float SampleCascade(float index, float3 cameraPosition, float3 normal, float slo
     return SampleShadow(shadowCoord, index, bias, nearestOccluder) * glass;
 }
 
+/// 遠景の影マップで影を引きます。4×4 テクセルを双線形の重みで比べます (カスケードのぼかし半径 1 と同じ形)。範囲外のときは日なたとして 1 を返します。
+/// 遠景の影マップには動かない物だけを描き、ガラスは描きません。
+float SampleFar(float3 cameraPosition, float3 normal, float slope, out float3 coord, out bool outside, out float nearestOccluder)
+{
+    float cosTheta = max(1 - slope, 1e-3);
+    float sinTheta = sqrt(saturate(1 - cosTheta * cosTheta) + 1e-8);
+    float3 position = cameraPosition + normal * (g_FarParams.y * sinTheta);
+    coord = mul(float4(position, 1), g_CameraToFar).xyz;
+    outside = any(coord.xy < 0) || any(coord.xy > 1) || coord.z < 0 || coord.z > 1;
+    nearestOccluder = 1;
+    if (outside) return 1;
+
+    float size = g_Far.z;
+    float2 texel = coord.xy * size - 0.5;
+    float2 base = floor(texel);
+    float2 f = texel - base;
+    float receiverDepth = coord.z - g_FarParams.x;
+    float sum = 0;
+    float weightSum = 0;
+    [loop]
+    for (int y = -1; y <= 2; y++)
+    {
+        float wy = (y <= -1) ? 1 - f.y : ((y > 1) ? f.y : 1);
+
+        [unroll]
+        for (int x = -1; x <= 2; x++)
+        {
+            float wx = (x <= -1) ? 1 - f.x : ((x > 1) ? f.x : 1);
+            // 端からはみ出したタップは、サンプラーの Clamp で端のテクセルを引きます (位置を抑えたのと同じです)。
+            float2 p = base + float2(x, y);
+            float occluderDepth = tex2Dlod(s_Far, float4((p + 0.5) / size, 0, 0)).r;
+            float weight = wx * wy;
+            sum += weight * step(receiverDepth, occluderDepth);
+            weightSum += weight;
+            if (occluderDepth < receiverDepth) nearestOccluder = min(nearestOccluder, occluderDepth);
+        }
+    }
+    // ジャンプのあとは、描き上がった遠景の影を少しずつ濃くします (急に現れないように)。
+    return lerp(1, sum / max(weightSum, 1e-4), g_Far.w);
+}
+
 float4 PSMain(PSInput input) : COLOR0
 {
     // 三角形そのものの向きです。画素の位置の差から求めるので、モデルに書かれた法線には左右されません。
@@ -323,7 +408,8 @@ float4 PSMain(PSInput input) : COLOR0
     float alpha = blended > 0.5 ? surfaceAlpha : 1;
 
     // この面が画素をどれだけ覆っているかです。マスクはこの割合で元の値に混ざります。
-    float coverage = saturate(alpha * g_Coverage.x + g_Coverage.y);
+    // 画面で小さい物 (ReceiverMinPixels の近く) は、その大きさに応じた重みで薄く重ねます。小物の影が急に消えたり付いたりしないためです。
+    float coverage = saturate(alpha * g_Coverage.x + g_Coverage.y) * input.SizeWeight;
 
     // まったく覆っていない画素は書きません。混ぜても元のままなので、塗る手間だけ省きます。
     clip(coverage - 0.002);
@@ -401,10 +487,12 @@ float4 PSMain(PSInput input) : COLOR0
     bool debugView = g_Debug.x > 0.5;
     bool visibilityView = g_Debug.x > 1.5;
 
-    // 最後のカスケードの手前で、影も陰影の足しこみも徐々に消します。
+    // 影を出す範囲の奥 (遠景の影マップを使うときは描画距離の手前、使わないときは最後のカスケードの手前) で、影も陰影の足しこみも徐々に消します。
     // 消えきった画素もここでは返さず、最後に返します。画素ごとに分かれる分岐で先に返すと、fxc が先頭の
     // 微分 (ddx/ddy) をその分岐の中へ動かし、2×2 の組の一部しか動いていないところで差が不定になるためです。
     float fade = saturate((g_Params.z - depth) / max(g_Params.z - g_Params.y, 1e-3));
+    // 遠景の影マップを使うときは、描画距離の手前でなめらかに消します (両端で傾きが 0 なので、薄くなり始めと消える所に境目が見えません)。
+    if (g_Blend.y > 0.5) fade = smoothstep(0, 1, fade);
     bool faded = fade <= 0;
 
     float visibility = 1;
@@ -413,6 +501,9 @@ float4 PSMain(PSInput input) : COLOR0
     float3 shadowCoord = float3(0, 0, 0);
     bool outside = true;
 
+    // 遠景の影マップへ移る割合です。最後のカスケードの帯 (g_Far.x〜g_Far.y) で 0 から 1 へ増え、その奥は遠景の影マップだけを引きます。
+    float farWeight = g_FarParams.w > 0.5 ? saturate((depth - g_Far.x) / max(g_Far.y - g_Far.x, 1e-3)) : 0;
+
     // 光源に背を向けた面と、消えきった画素は、影マップを引く必要がありません。
     if (!turnedAway && !faded)
     {
@@ -420,6 +511,8 @@ float4 PSMain(PSInput input) : COLOR0
         // 許容差とずらし量を傾きに応じて増やし、自分自身への影 (縞) が出ないようにします。
         float slope = offsetSlope;
 
+        if (farWeight < 1)
+        {
         float lastIndex = g_Atlas.z - 1;
         float index = min(CascadeIndex(depth), lastIndex);
 
@@ -460,6 +553,30 @@ float4 PSMain(PSInput input) : COLOR0
                 outside = outside && nextOutside;
             }
         }
+        }
+
+        if (farWeight > 0)
+        {
+            float3 farCoord = float3(0, 0, 0);
+            bool farOutside = true;
+            float farOccluder = 1;
+            float farVisibility = SampleFar(input.CameraPosition, offsetNormal, slope, farCoord, farOutside, farOccluder);
+
+            // カスケードから外れている画素と、カスケードを引かなかった画素は、遠景の影マップの結果をそのまま使います。
+            float weight = outside ? 1 : farWeight;
+            visibility = lerp(visibility, farVisibility, weight);
+            if (weight > 0.5)
+            {
+                tileIndex = 4;
+                shadowCoord = farCoord;
+                outside = farOutside;
+                nearestOccluder = farOccluder;
+            }
+            else
+            {
+                outside = outside && farOutside;
+            }
+        }
     }
     else if (!meshNormals)
     {
@@ -481,7 +598,7 @@ float4 PSMain(PSInput input) : COLOR0
 
         // 影のときは、遮っている物体が受け手から光源の向きに何 m 離れているかを色で表します。
         // 赤 0.2 m 未満 (自分自身)、橙 2 m 未満、緑 10 m 未満、水色 50 m 未満、黄 50 m 以上。
-        float range = (tileIndex < 0.5) ? g_DepthRange.x : ((tileIndex < 1.5) ? g_DepthRange.y : ((tileIndex < 2.5) ? g_DepthRange.z : g_DepthRange.w));
+        float range = (tileIndex > 3.5) ? g_FarParams.z : (tileIndex < 0.5) ? g_DepthRange.x : ((tileIndex < 1.5) ? g_DepthRange.y : ((tileIndex < 2.5) ? g_DepthRange.z : g_DepthRange.w));
         float gap = (shadowCoord.z - nearestOccluder) * range;
         if (gap < 0.2) return float4(1, 0, 0, 1);
         if (gap < 2) return float4(1, 0.6, 0, 1);
@@ -492,12 +609,12 @@ float4 PSMain(PSInput input) : COLOR0
 
     if (debugView)
     {
-        // 赤・緑・青・黄でカスケードを、明るさで影の判定 (暗い = 影) を表します。
+        // 赤・緑・青・黄でカスケードを、水色で遠景の影マップを、明るさで影の判定 (暗い = 影) を表します。
         // 光源に背を向けた面は紫、影マップの範囲外は白黒の縞で表します。
         if (turnedAway) return float4(0.6, 0.3, 0.8, 1);
         if (outside) return float4(frac(depth * 0.5) < 0.5 ? float3(1, 1, 1) : float3(0.2, 0.2, 0.2), 1);
 
-        float3 tint = (tileIndex < 0.5) ? float3(1, 0.45, 0.45)
+        float3 tint = (tileIndex > 3.5) ? float3(0.45, 1, 1) : (tileIndex < 0.5) ? float3(1, 0.45, 0.45)
             : ((tileIndex < 1.5) ? float3(0.45, 1, 0.45)
             : ((tileIndex < 2.5) ? float3(0.45, 0.45, 1) : float3(1, 1, 0.45)));
         return float4(tint * (0.25 + 0.75 * visibility), 1);

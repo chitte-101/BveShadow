@@ -117,6 +117,14 @@ namespace BveShadow.Rendering
             Count++;
         }
 
+        /// <summary>置き場所を 1 つ足し、予備の値の 1 つ目 (シェーダーの TEXCOORD7.x) に extra を入れます (重ね描きの重みなど)。</summary>
+        public void Add(in NMatrix m, float extra)
+        {
+            int at = Count * FloatsPerInstance;
+            Add(in m);
+            Staging[at + 12] = extra;
+        }
+
         /// <summary>まだ送っていない置き場所を捨てます。</summary>
         public void ClearStaged() => Count = 0;
 

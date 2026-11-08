@@ -11,6 +11,7 @@ namespace BveShadow.Tests
             "; コメントはそのまま残ります",
             "Quality = low",
             "Cascades = 10, 30",
+            "ReceiverBatchDistance = 30",
             "AmbientOcclusion = 1.5",
             "weather = clear",
         };
@@ -39,6 +40,8 @@ namespace BveShadow.Tests
             Assert.Equal("high", settings.Quality);
             Assert.Equal(4, settings.CascadeDistances.Count);
             Assert.Equal(450f, settings.CascadeDistances[3]);
+            // まとめて描き始める距離も段階が決める項目なので、ファイルの値は外れます。
+            Assert.Equal(120f, settings.ReceiverBatchDistance);
         }
 
         [Fact]

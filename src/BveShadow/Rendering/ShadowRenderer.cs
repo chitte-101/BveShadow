@@ -122,6 +122,7 @@ namespace BveShadow.Rendering
             Array.Clear(StaticStale, 0, StaticStale.Length);
             Array.Clear(StaleLinks, 0, StaleLinks.Length);
             Array.Clear(SliceTracked, 0, SliceTracked.Length);
+            InvalidateFar();
         }
 
         // ---- 地下で省く処理 (仕様 6.8) ----
@@ -917,6 +918,8 @@ namespace BveShadow.Rendering
                 RefreshCascade[i] = refresh;
             }
             if (StaticCacheActive && !core && !resuming) RebuildAhead(scene);
+            // 遠景の影マップの範囲と、描き直しを始めるかどうかを決めます (ShadowRenderer.Far.cs)。
+            UpdateFar(device, scene, core, resuming, anchored);
             if (resuming)
             {
                 // このフレームで作るカスケードから、受け手が影を引けるようにします。
@@ -1434,6 +1437,10 @@ namespace BveShadow.Rendering
                 device.SetRenderState(RenderState.AlphaBlendEnable, false);
             }
 
+            // 遠景の影マップ (描き直しの続きと、新しいブロックの四角) です。時間は影マップの工程に数えます。
+            RenderFar(device, draws, scene);
+            drawCount += LastFarDraws;
+
             LastCasterDraws = drawCount;
             LastSkippedHighCasters = skipped / Math.Max(1, CascadeCount);
         }
@@ -1930,7 +1937,10 @@ namespace BveShadow.Rendering
             device.SetRenderState(RenderState.DestinationBlend, (int)Blend.InverseSourceAlpha);
             device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
             device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
-            device.SetRenderState(RenderState.DepthBias, Settings.ReceiverDepthBias);
+            // 深度を手前へ寄せる量は、Z バッファーでは頂点シェーダーが距離に応じて決めます (c11)。
+            // W バッファーでは深度が距離に比例するので、今までどおり描画の設定の DepthBias で寄せます。
+            bool wBuffer = scene.DepthMode == 2;
+            device.SetRenderState(RenderState.DepthBias, wBuffer ? Settings.ReceiverDepthBias : 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, Settings.ReceiverSlopeBias);
             SetModelTextureSampler(device);
             SetSampler(device, 1, TextureFilter.Point, TextureAddress.Clamp);
@@ -1941,8 +1951,17 @@ namespace BveShadow.Rendering
             device.SetTexture(3, GlassAtlas);
             SetSampler(device, 4, TextureFilter.Point, TextureAddress.Clamp);
             device.SetTexture(4, GlassDepthAtlas);
+            // 遠景の影マップです。端からはみ出したタップは Clamp で端のテクセルを引きます (シェーダーは位置を抑えません)。
+            SetSampler(device, 5, TextureFilter.Point, TextureAddress.Clamp);
+            device.SetTexture(5, FarActive && FarValid ? FarStaticTexture : null);
 
             UploadReceiverFrameConstants(device, scene, debugView);
+            float[] receiverBias = ReceiverBiasConstant;
+            receiverBias[0] = wBuffer ? 0f : Math.Abs(Settings.ReceiverDepthBias);
+            receiverBias[1] = 0.02f;
+            receiverBias[2] = 0.001f;
+            receiverBias[3] = scene.Projection.Near;
+            device.SetVertexShaderConstant(11, receiverBias);
 
             // BVE のライトが光源へ向かう方向 (カメラ空間) です。固定機能ライティングと同じくビュー変換を掛けた値で、
             // 太陽の向きを上書きしていても BVE が実際に使った向きです。
@@ -1955,15 +1974,17 @@ namespace BveShadow.Rendering
             bveLight[3] = 0f;
             device.SetVertexShaderConstant(8, bveLight);
 
-            float maxDistance = Settings.CascadeDistances[CascadeCount - 1];
-            Cull currentCull = (Cull)(-1);
-            int currentVariant = -1;
-            Texture currentTexture = null;
-            bool textureSet = false;
-            ModelInfo bound = null;
-            int drawCount = 0;
-            NVector3 vertexBase = new NVector3(float.NaN);
-            NVector3 vertexDirect = new NVector3(float.NaN);
+            float lastNear = Settings.CascadeDistances[CascadeCount - 1];
+            // 遠景の影マップを使うときは、描画距離 (Dfar) まで影を重ねます。半透明パスの記録は、今までどおり最後のカスケードまでです。
+            float maxDistance = FarActive ? FarDistance : lastNear;
+            var state = new ReceiverDrawState
+            {
+                Cull = (Cull)(-1),
+                Variant = -1,
+                VertexBase = new NVector3(float.NaN),
+                VertexDirect = new NVector3(float.NaN),
+                SizeWeight = float.NaN,
+            };
 
             // 半径 r [m] の物が距離 d [m] で何画素になるかは r × pixelScale / d です (pixelScale は画面の幅の半分 × 投影の倍率)。
             // 省いた物は影の中でも日なたの明るさのまま映るので、近くでは省きません (2 枚目のカスケードより遠くだけ)。
@@ -1971,120 +1992,215 @@ namespace BveShadow.Rendering
             float pixelScale = scene.Projection.XScale * Math.Max(1, ReceiverViewportWidth) * 0.5f;
             float minPixelsFrom = Settings.CascadeDistances[Math.Min(1, CascadeCount - 1)];
 
+            // ReceiverBatchDistance より遠い不透明な物は、あとで同じモデルをまとめて描きます (ShadowRenderer.Instancing.cs)。
+            // そのときは、半透明パスの記録をまとめた物のあとに描きます。off なら、今までどおりすべてを BVE の順に 1 つずつ描きます。
+            float batchFrom = Settings.ReceiverBatchDistance;
+            bool batching = !float.IsInfinity(batchFrom) && !ignoreDepth && BeginInstancing(device, Receiver);
+            BeginReceiverBatching(draws.Count);
+            DrawRecord[] records = FrameRecords;
+
             for (int drawIndex = 0; drawIndex < draws.Count; drawIndex++)
             {
-                DrawRecord draw = draws[drawIndex];
+                ref readonly DrawRecord draw = ref records[drawIndex];
                 ModelInfo model = draw.Model;
-                if (draw.TransparentPass && !model.HasLateSubset) continue;
-                // 影を受けない物でも、2 回目 (半透明の面) は下で「影を受けない面」として描きます。
-                if (model.MeshDisposed || !model.CanReceive && !draw.TransparentPass || draw.IsSignalGlare) continue;
-
-                // 現示を読み取れなくなると運転に差し支えるので、自列車の信号は前方のものを影から外します。
-                // 同じモデルを Structure[].Put で飾りに置いたもの (他線の信号) は、ふつうに影を受けます。
-                bool keepLit = IsSignalKeptLit(draw) && !model.ForceReceive;
+                if (draw.TransparentPass)
+                {
+                    // まとめて描くときは、半透明パスの記録を最後に記録の順で描きます (LateDraws)。
+                    if (batching || !model.HasLateSubset) continue;
+                    if (model.MeshDisposed || draw.IsSignalGlare) continue;
+                    DrawLateReceiver(device, in draw, drawIndex, scene, lastNear, minPixels, pixelScale, minPixelsFrom, ref state);
+                    continue;
+                }
+                if (model.MeshDisposed || !model.CanReceive || draw.IsSignalGlare) continue;
 
                 BoundingSphere bounds = DrawBounds[drawIndex];
                 if (!SceneView.Intersects(in bounds, maxDistance)) continue;
 
-                // 画面の上で数画素にしかならない物は、影を重ねても見分けがつきません。描く回数を減らすために省きます。
-                if (minPixels > 0)
+                // 画面の上で数画素にしかならない物は、影を重ねても見分けがつきません。描く回数を減らすために、大きさに応じて薄くし、0 なら省きます。
+                float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
+                float weight = FarShadowMath.ReceiverSizeWeight(bounds.Radius, distance, pixelScale, minPixels, minPixelsFrom);
+                if (!(weight > 0.001f)) continue;
+
+                // 自列車の信号は、遠くても BVE の順に 1 つずつ描きます (外す割合を記録ごとに決めるためです)。
+                if (batching && distance >= batchFrom && !draw.IsOwnSignal && Instances.Supports(device, model) && InstanceGrouping.IsAffine(in draw.ModelToCamera))
                 {
-                    float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
-                    if (distance > minPixelsFrom && bounds.Radius * pixelScale < minPixels * distance) continue;
+                    DeferReceiver(drawIndex, weight);
+                    continue;
                 }
+                DrawReceiverRecord(device, in draw, scene, weight, SignalKeepShare(in draw), ref state);
+            }
 
-                if (draw.CullMode != currentCull)
+            LastFarReceiverInstances = 0;
+            LastFarReceiverDraws = 0;
+            if (batching)
+            {
+                DrawReceiverGroups(device, scene, ref state);
+                // 半透明パスの記録 (ガラスなど) は、まとめて描いた物のあとに、記録の順で描きます。
+                for (int k = 0; k < LateDrawCount; k++)
                 {
-                    device.SetRenderState(RenderState.CullMode, (int)draw.CullMode);
-                    currentCull = draw.CullMode;
-                }
-
-                if (model.Variant != currentVariant)
-                {
-                    Receiver.Apply(device, model.Variant);
-                    currentVariant = model.Variant;
-                }
-                device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(draw.ModelToCamera * scene.ProjectionMatrix));
-                device.SetVertexShaderConstant(4, MatrixConvert.ToSlimDX(draw.ModelToCamera));
-                // BVE がこの物を描いたときの光です (路線の指定で、ブロックごとに違う光を当てています)。
-                DrawLight(in draw, in scene, out NVector3 drawAmbient, out NVector3 drawDiffuse);
-
-                foreach (SubsetInfo subset in model.Subsets)
-                {
-                    // 2 回目に描かれる面 (ガラスなど) は、BVE が実際に描いた 2 回目の記録でだけ重ねます。
-                    // 1 回目の記録でも重ねると、薄い面が 2 度合成されて濃くなります。
-                    if (subset.IsLate != draw.TransparentPass) continue;
-                    // ChangeAlpha で隠している面 (昼の夜間灯など) は、BVE が描かないので重ねません。
-                    if (subset.IsHidden) continue;
-
-                    // 影を受けない指定の面は、BVE の絵のままにします。
-                    // 1 回目の面は奥行きで奥の物を隠すので、描かなければ済みます。2 回目の面 (Transparent で移した光芒の板や、
-                    // 影を受けない指定のガラス) は奥行きを書かないので、描かないと奥の物の影が板の上に乗ります。
-                    // 影を受けない面として描き、板のアルファの分だけ奥の物の影を薄めます。
-                    bool unlit = !subset.CanReceive;
-                    if (unlit && !draw.TransparentPass) continue;
-                    bool forceReceive = model.ForceReceive || subset.ForceReceive;
-                    // 自列車の信号の除外は、面ごとの AlwaysReceiveShadow でも打ち消せます。
-                    bool subsetKeepLit = keepLit && !subset.ForceReceive || unlit;
-
-                    // 半透明の面も影を受けます。薄くする割合はマテリアルとテクスチャのアルファから求めます。
-                    // 抜けのあるテクスチャの板は、設定によって影を受けません。
-                    if (!unlit && !forceReceive && IsCutoutDraw(subset, draw) && (Settings.CutoutShadow == CutoutShadowMode.None || Settings.CutoutShadow == CutoutShadowMode.CastOnly)) continue;
-
-                    NVector3 baseTerm = LightingModel.BaseTerm(subset.Emissive, subset.Ambient, scene.GlobalAmbient, drawAmbient);
-                    NVector3 directTerm = LightingModel.DirectTerm(subset.Diffuse, drawDiffuse);
-
-                    Texture texture = subset.UsableTexture;
-                    if (!textureSet || !ReferenceEquals(texture, currentTexture))
-                    {
-                        device.SetTexture(0, texture);
-                        currentTexture = texture;
-                        textureSet = true;
-                    }
-
-                    // 環境光と直射光の和が 1 を超える面は、BVE が頂点ごとに頭打ちします。
-                    // そういう面だけ、頂点シェーダーにも同じ値を渡して、BVE と同じ順で明るさを求めます。
-                    NVector3 fullTerm = baseTerm + directTerm;
-                    bool clamps = fullTerm.X > 1 || fullTerm.Y > 1 || fullTerm.Z > 1;
-                    if (clamps && (baseTerm != vertexBase || directTerm != vertexDirect))
-                    {
-                        float[] v = VertexLitConstants;
-                        v[0] = baseTerm.X; v[1] = baseTerm.Y; v[2] = baseTerm.Z; v[3] = 0;
-                        v[4] = directTerm.X; v[5] = directTerm.Y; v[6] = directTerm.Z; v[7] = 0;
-                        device.SetVertexShaderConstant(9, v);
-                        vertexBase = baseTerm;
-                        vertexDirect = directTerm;
-                    }
-
-                    // 面ごとの値は c20〜c23 に並べてあるので、1 回の呼び出しで送ります。
-                    float[] k = SubsetConstants;
-                    k[0] = baseTerm.X; k[1] = baseTerm.Y; k[2] = baseTerm.Z; k[3] = subset.Alpha;
-                    k[4] = directTerm.X; k[5] = directTerm.Y; k[6] = directTerm.Z; k[7] = texture is null ? 0 : 1;
-                    k[8] = scene.FogEnabled ? 1 : 0; k[9] = scene.FogStart; k[10] = scene.FogEnd; k[11] = CutoutTerm(draw, subset, texture);
-                    // 自己発光物 (光源: 自己発光が最大の面か、LightSource と指定した面) は影を受けません。影は落とし、AO も周りに出します。
-                    // 自己発光が最大でない面 (写真の板の旅客など) は、普通の物として影を受けます。自列車の信号は全体を外します。
-                    // ルールで「必ず影を受ける」「光源ではない」と指定した物 (AlwaysReceiveShadow / NotLightSource) は、
-                    // 自己発光が最大でも普通の物として影を受けます。板ごと自己発光 1 にした信号機の支柱のように、
-                    // 光源ではない物を作者に代わって指定するためです。
-                    bool notLight = model.ForceReceive || subset.NotLightSource;
-                    bool lightSource = !model.ForceReceive && subset.IsLightSource;
-                    float glowShare = subsetKeepLit || lightSource && (subset.Rules & ShadowFlags.LightSource) != 0 ? 1
-                        : LightingModel.GlowShare(subset.Emissive, baseTerm + directTerm, Settings.GlowThreshold) * Settings.GlowKeepsLight;
-                    bool partialGlow = !subsetKeepLit && glowShare > 0 && !lightSource;
-                    if (partialGlow)
-                    {
-                        SetPixelConstant(device, 35, subset.Emissive.X, subset.Emissive.Y, subset.Emissive.Z, notLight ? 1 : 0);
-                        glowShare = 0;
-                    }
-                    k[12] = glowShare;
-                    k[13] = subset.IsLate ? 0 : 1; k[14] = clamps ? 1 : 0; k[15] = partialGlow ? 1 : 0;
-                    device.SetPixelShaderConstant(20, k);
-                    model.Draw(device, subset, ref bound);
-                    drawCount++;
+                    int drawIndex = LateDraws[k];
+                    ref readonly DrawRecord draw = ref records[drawIndex];
+                    if (draw.Model.MeshDisposed || draw.IsSignalGlare) continue;
+                    DrawLateReceiver(device, in draw, drawIndex, scene, lastNear, minPixels, pixelScale, minPixelsFrom, ref state);
                 }
             }
 
-            LastReceiverDraws = drawCount;
+            LastReceiverDraws = state.Draws;
+        }
+
+        /// <summary>半透明パスの記録 (2 回目の面を持つ物) を、最後のカスケードまで 1 つずつ描きます。</summary>
+        private void DrawLateReceiver(Device device, in DrawRecord draw, int drawIndex, in SceneState scene, float lastNear,
+            float minPixels, float pixelScale, float minPixelsFrom, ref ReceiverDrawState state)
+        {
+            BoundingSphere bounds = DrawBounds[drawIndex];
+            if (!SceneView.Intersects(in bounds, lastNear)) return;
+            float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
+            float weight = FarShadowMath.ReceiverSizeWeight(bounds.Radius, distance, pixelScale, minPixels, minPixelsFrom);
+            if (!(weight > 0.001f)) return;
+            DrawReceiverRecord(device, in draw, scene, weight, SignalKeepShare(in draw), ref state);
+        }
+
+        /// <summary>重ね描きを 1 つずつ描くときの、いま装置に設定してある物です。同じ設定を送り直さないために覚えます。</summary>
+        private struct ReceiverDrawState
+        {
+            public Cull Cull;
+            public int Variant;
+            public Texture Texture;
+            public bool TextureSet;
+            public ModelInfo Bound;
+            public NVector3 VertexBase;
+            public NVector3 VertexDirect;
+            public float SizeWeight;
+            public int Draws;
+        }
+
+        /// <summary>受け手の頂点シェーダーに渡す、深度を手前へ寄せる量の値 (c11) と重み (c12) です。描くたびに配列を作らないよう使い回します。</summary>
+        private readonly float[] ReceiverBiasConstant = new float[4];
+        private readonly float[] SizeWeightConstant = new float[4];
+
+        /// <summary>
+        /// 自列車の信号を影から外す割合です (0〜1)。現示を読み取れなくなると運転に差し支えるので、自列車の信号は前方のものを影から外します。
+        /// 同じモデルを Structure[].Put で飾りに置いたもの (他線の信号) は、ふつうに影を受けます。
+        /// SignalRange の手前 1 割で 0 へなめらかに減らし、影を出す範囲が SignalRange より遠くなっても、そこで急に影が付かないようにします。
+        /// </summary>
+        private float SignalKeepShare(in DrawRecord draw)
+        {
+            if (!draw.IsOwnSignal || Settings.SignalReceivesShadow || draw.Model.ForceReceive) return 0;
+            float distance = (float)Math.Sqrt(draw.ModelToCamera.M41 * draw.ModelToCamera.M41 + draw.ModelToCamera.M42 * draw.ModelToCamera.M42 + draw.ModelToCamera.M43 * draw.ModelToCamera.M43);
+            return FarShadowMath.SignalKeepShare(distance, Settings.SignalRange);
+        }
+
+        /// <summary>重ね描きを 1 つ描きます (BVE の順で描く物)。weight は画面での大きさによる重み、keepShare は自列車の信号を影から外す割合です。</summary>
+        private void DrawReceiverRecord(Device device, in DrawRecord draw, in SceneState scene, float weight, float keepShare, ref ReceiverDrawState state)
+        {
+            ModelInfo model = draw.Model;
+            if (draw.CullMode != state.Cull)
+            {
+                device.SetRenderState(RenderState.CullMode, (int)draw.CullMode);
+                state.Cull = draw.CullMode;
+            }
+            if (model.Variant != state.Variant)
+            {
+                Receiver.Apply(device, model.Variant);
+                state.Variant = model.Variant;
+            }
+            device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(draw.ModelToCamera * scene.ProjectionMatrix));
+            device.SetVertexShaderConstant(4, MatrixConvert.ToSlimDX(draw.ModelToCamera));
+            if (weight != state.SizeWeight)
+            {
+                SizeWeightConstant[0] = weight;
+                device.SetVertexShaderConstant(12, SizeWeightConstant);
+                state.SizeWeight = weight;
+            }
+            DrawReceiverSubsets(device, model, in draw, scene, keepShare, false, ref state);
+        }
+
+        /// <summary>
+        /// 重ね描きの記録の面を描きます。instanced なら、置き場所を設定した組の代表の記録で、面ごとに 1 回ずつインスタンスで描きます。
+        /// 面ごとの条件と定数は、記録の光・アルファの基準値・描き方で決まります (まとめる組は、これが同じ記録だけです)。
+        /// </summary>
+        private void DrawReceiverSubsets(Device device, ModelInfo model, in DrawRecord draw, in SceneState scene, float keepShare, bool instanced, ref ReceiverDrawState state)
+        {
+            // BVE がこの物を描いたときの光です (路線の指定で、ブロックごとに違う光を当てています)。
+            DrawLight(in draw, in scene, out NVector3 drawAmbient, out NVector3 drawDiffuse);
+
+            foreach (SubsetInfo subset in model.Subsets)
+            {
+                // 2 回目に描かれる面 (ガラスなど) は、BVE が実際に描いた 2 回目の記録でだけ重ねます。
+                // 1 回目の記録でも重ねると、薄い面が 2 度合成されて濃くなります。
+                if (subset.IsLate != draw.TransparentPass) continue;
+                // ChangeAlpha で隠している面 (昼の夜間灯など) は、BVE が描かないので重ねません。
+                if (subset.IsHidden) continue;
+
+                // 影を受けない指定の面は、BVE の絵のままにします。
+                // 1 回目の面は奥行きで奥の物を隠すので、描かなければ済みます。2 回目の面 (Transparent で移した光芒の板や、
+                // 影を受けない指定のガラス) は奥行きを書かないので、描かないと奥の物の影が板の上に乗ります。
+                // 影を受けない面として描き、板のアルファの分だけ奥の物の影を薄めます。
+                bool unlit = !subset.CanReceive;
+                if (unlit && !draw.TransparentPass) continue;
+                bool forceReceive = model.ForceReceive || subset.ForceReceive;
+                // 自列車の信号の除外は、面ごとの AlwaysReceiveShadow でも打ち消せます。
+                float subsetKeep = unlit ? 1 : subset.ForceReceive ? 0 : keepShare;
+                bool subsetKeepLit = subsetKeep >= 1;
+
+                // 半透明の面も影を受けます。薄くする割合はマテリアルとテクスチャのアルファから求めます。
+                // 抜けのあるテクスチャの板は、設定によって影を受けません。
+                if (!unlit && !forceReceive && IsCutoutDraw(subset, draw) && (Settings.CutoutShadow == CutoutShadowMode.None || Settings.CutoutShadow == CutoutShadowMode.CastOnly)) continue;
+
+                NVector3 baseTerm = LightingModel.BaseTerm(subset.Emissive, subset.Ambient, scene.GlobalAmbient, drawAmbient);
+                NVector3 directTerm = LightingModel.DirectTerm(subset.Diffuse, drawDiffuse);
+
+                Texture texture = subset.UsableTexture;
+                if (!state.TextureSet || !ReferenceEquals(texture, state.Texture))
+                {
+                    device.SetTexture(0, texture);
+                    state.Texture = texture;
+                    state.TextureSet = true;
+                }
+
+                // 環境光と直射光の和が 1 を超える面は、BVE が頂点ごとに頭打ちします。
+                // そういう面だけ、頂点シェーダーにも同じ値を渡して、BVE と同じ順で明るさを求めます。
+                NVector3 fullTerm = baseTerm + directTerm;
+                bool clamps = fullTerm.X > 1 || fullTerm.Y > 1 || fullTerm.Z > 1;
+                if (clamps && (baseTerm != state.VertexBase || directTerm != state.VertexDirect))
+                {
+                    float[] v = VertexLitConstants;
+                    v[0] = baseTerm.X; v[1] = baseTerm.Y; v[2] = baseTerm.Z; v[3] = 0;
+                    v[4] = directTerm.X; v[5] = directTerm.Y; v[6] = directTerm.Z; v[7] = 0;
+                    device.SetVertexShaderConstant(9, v);
+                    state.VertexBase = baseTerm;
+                    state.VertexDirect = directTerm;
+                }
+
+                // 面ごとの値は c20〜c23 に並べてあるので、1 回の呼び出しで送ります。
+                float[] k = SubsetConstants;
+                k[0] = baseTerm.X; k[1] = baseTerm.Y; k[2] = baseTerm.Z; k[3] = subset.Alpha;
+                k[4] = directTerm.X; k[5] = directTerm.Y; k[6] = directTerm.Z; k[7] = texture is null ? 0 : 1;
+                k[8] = scene.FogEnabled ? 1 : 0; k[9] = scene.FogStart; k[10] = scene.FogEnd; k[11] = CutoutTerm(draw, subset, texture);
+                // 自己発光物 (光源: 自己発光が最大の面か、LightSource と指定した面) は影を受けません。影は落とし、AO も周りに出します。
+                // 自己発光が最大でない面 (写真の板の旅客など) は、普通の物として影を受けます。自列車の信号は全体を外します。
+                // ルールで「必ず影を受ける」「光源ではない」と指定した物 (AlwaysReceiveShadow / NotLightSource) は、
+                // 自己発光が最大でも普通の物として影を受けます。板ごと自己発光 1 にした信号機の支柱のように、
+                // 光源ではない物を作者に代わって指定するためです。
+                bool notLight = model.ForceReceive || subset.NotLightSource;
+                bool lightSource = !model.ForceReceive && subset.IsLightSource;
+                float glowShare = subsetKeepLit || lightSource && (subset.Rules & ShadowFlags.LightSource) != 0 ? 1
+                    : LightingModel.GlowShare(subset.Emissive, baseTerm + directTerm, Settings.GlowThreshold) * Settings.GlowKeepsLight;
+                bool partialGlow = !subsetKeepLit && glowShare > 0 && !lightSource;
+                if (partialGlow)
+                {
+                    SetPixelConstant(device, 35, subset.Emissive.X, subset.Emissive.Y, subset.Emissive.Z, notLight ? 1 : 0);
+                    glowShare = 0;
+                }
+                // SignalRange の手前 1 割では、影から外す割合を途中の値にします。
+                if (subsetKeep > 0 && !subsetKeepLit) glowShare += (1 - glowShare) * subsetKeep;
+                k[12] = glowShare;
+                k[13] = subset.IsLate ? 0 : 1; k[14] = clamps ? 1 : 0; k[15] = partialGlow ? 1 : 0;
+                device.SetPixelShaderConstant(20, k);
+                if (instanced) model.DrawInstanced(device, subset);
+                else model.Draw(device, subset, ref state.Bound);
+                state.Draws++;
+            }
         }
 
         /// <summary>受け側の頂点シェーダーに渡す、BVE のライトが光源へ向かう方向 (c8) です。描くたびに配列を作らないよう使い回します。</summary>
@@ -2812,8 +2928,8 @@ namespace BveShadow.Rendering
             SetPixelConstant(device, 18, normalOffset[0], normalOffset[1], normalOffset[2], normalOffset[3]);
             SetPixelConstant(device, 19, scene.TowardLight.X, scene.TowardLight.Y, scene.TowardLight.Z, 0);
 
-            float fadeEnd = Settings.CascadeDistances[count - 1];
-            float fadeStart = fadeEnd * (1 - Settings.FadeRange);
+            // 遠景の影マップの値 (c38〜c43) と、影を薄めていく範囲です (遠景の影マップを使うときは描画距離の手前、使わないときは最後のカスケードの手前)。
+            UploadFarConstants(device, count, out float fadeStart, out float fadeEnd);
             // 駅のホームの範囲では、影を StationShadow の倍率まで薄くします (屋根の下の構内が暗くなりすぎないように)。
             // 区間の StrengthScale も掛けます。影マップを省く芯では 0 です (TrainFrame.ShadowStrength)。
             float strength = Frame.ShadowStrength;
@@ -2845,7 +2961,7 @@ namespace BveShadow.Rendering
             float dark = Settings.CabIlluminanceDark;
             // 太陽が地平線に近づいたら影を弱め、沈んだら出しません。夜のシナリオ向けです。
             SetPixelConstant(device, 31, dark, dark * 0.2f, cab, DaylightFactor(scene));
-            SetPixelConstant(device, 32, Settings.CascadeBlend, 0, 0, 0);
+            SetPixelConstant(device, 32, Settings.CascadeBlend, FarActive ? 1 : 0, 0, 0);
             // 地上らしさに重ねる区間の Underground (K_U、C_U) です。区間の外は 1 と 0 で、SunProbe の判定のままです。
             SetPixelConstant(device, 36, Frame.SunlitK, Frame.SunlitC, 0, 0);
             // カスケードごとの、影を引いてよいかどうかです。芯を出て作り直している間は、まだ作っていないカスケードで影を出しません。
@@ -3512,6 +3628,7 @@ namespace BveShadow.Rendering
                 extents[i] = $"半幅 {Fits[i].HalfExtent:0.#} m・1px {Fits[i].TexelSize(Resolution) * 100:0.##} cm";
             }
             Log.Write($"フレーム {FrameCount}: 記録 {frame.Draws.Count} 件、影マップの描画 {LastCasterDraws} 回、影の重ね描き {LastReceiverDraws} 回、カスケード [{string.Join(" / ", extents)}]。");
+            Log.Write(DescribeFar());
         }
 
         private struct OverlayVertex
@@ -3607,6 +3724,8 @@ namespace BveShadow.Rendering
             ReleaseAtlasResources(dispose);
             ReleaseCoverResources(dispose);
             Instances.Release(dispose);
+            // 装置を作り直したら、遠景の影マップを作れなかったことも、もう一度試します。
+            FarUnavailable = false;
             if (dispose) SavedState?.Dispose();
             SavedState = null;
         }
@@ -3638,6 +3757,8 @@ namespace BveShadow.Rendering
             GlassDepthSurface = null;
             GlassDepthAtlas = null;
             GlassZ = null;
+            // 遠景の影マップは、いつもの影マップの深度バッファーを借りていることがあるので、一緒に手放します。
+            ReleaseFarResources(dispose);
             InvalidateCascadeCache();
             // 芯の中なら、作り直した影マップも「全部が影」に消し直します。
             CoreAtlasCleared = false;

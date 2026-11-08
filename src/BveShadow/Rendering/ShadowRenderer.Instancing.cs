@@ -19,7 +19,9 @@ namespace BveShadow.Rendering
     /// - 影マップ・地図・ガラスの深度と AO の奥行きは、深度テストでいちばん手前の面が残るので、描く順を変えても同じ絵になります
     ///   (同じ深さの面どうしと、行列を 2 回に分けて掛ける丸めの差を除きます)。ガラスの光は掛け算で重ねるので、順によりません (8 ビットの丸めの差を除きます)。
     ///   AO の奥行きで深度を書かない記録は順に意味があるので、それより前の組を描いてから、その記録をその場で 1 つずつ描きます。
-    /// - 重ね描き (受け手) は BVE の深度と混ぜて最後に描いた物が勝つので、まとめません。取っておいた影に描き足す動く物も 1 つずつ描きます。
+    /// - 重ね描き (受け手) は BVE の深度と混ぜて最後に描いた物が勝つので、近く (ReceiverBatchDistance より手前) は BVE の順に 1 つずつ描きます。
+    ///   それより遠い不透明な物だけをまとめます。遠くで順が効くのは、違うモデルが同じ面に重なって BVE と違う順で描かれた所だけで、そこは数画素です。
+    ///   取っておいた影に描き足す動く物も 1 つずつ描きます。
     /// - インスタンスで描けないモデル (D3DX に任せるモデル、頂点の形式が合わないモデル) と、インスタンスが使えない装置では、今までどおり 1 つずつ描きます。
     ///   置き場所が 1 つだけの組も、まとめても描画の回数が減らないので 1 つずつ描きます。
     /// 毎フレームの経路では確保しません (配列は足りなくなったときだけ広げます)。
@@ -247,7 +249,9 @@ namespace BveShadow.Rendering
 
         private void AddInstance(int record)
         {
-            Instances.Add(in FrameRecords[record].ModelToCamera);
+            // 重ね描きをまとめるときは、置き場所の予備の値に、画面での大きさによる重みを入れます。
+            if (BatchWithWeights) Instances.Add(in FrameRecords[record].ModelToCamera, ReceiverWeights[record]);
+            else Instances.Add(in FrameRecords[record].ModelToCamera);
             if (BatchRecordCount >= BatchRecords.Length) Array.Resize(ref BatchRecords, BatchRecords.Length * 2);
             BatchRecords[BatchRecordCount++] = record;
         }
@@ -666,6 +670,135 @@ namespace BveShadow.Rendering
                 Instances.End(device);
                 // 1 つずつ描く物は、頂点とインデックスと頂点の形式を設定し直します。
                 state.Bound = null;
+            }
+        }
+
+        // ---- 重ね描き (受け手) の遠い物 ----
+
+        private const int KeyBlendsByAlpha = 16;
+
+        /// <summary>組の置き場所に、重ね描きの重み (ReceiverWeights) を入れるかどうかです。重ね描きの組を作る間だけ真です。</summary>
+        private bool BatchWithWeights;
+
+        /// <summary>記録ごとの、あとでまとめて描く印 (ReceiverStampValue と同じなら、このフレームでまとめる記録) と、画面での大きさによる重みです。</summary>
+        private int[] ReceiverDeferred = new int[256];
+        private float[] ReceiverWeights = new float[256];
+        private int ReceiverStampValue;
+        private int ReceiverDeferredCount;
+
+        /// <summary>重ね描きの記録を見る前に呼びます。count は記録の数です。</summary>
+        private void BeginReceiverBatching(int count)
+        {
+            if (ReceiverDeferred.Length < count)
+            {
+                int size = Math.Max(count, ReceiverDeferred.Length * 2);
+                ReceiverDeferred = new int[size];
+                ReceiverWeights = new float[size];
+            }
+            // 印は前のフレームの値と重ならないよう進めます (配列を消さずに済みます)。
+            ReceiverStampValue++;
+            if (ReceiverStampValue == 0) ReceiverStampValue = 1;
+            ReceiverDeferredCount = 0;
+        }
+
+        /// <summary>記録 drawIndex を、あとでまとめて描く物に入れます。</summary>
+        private void DeferReceiver(int drawIndex, float weight)
+        {
+            ReceiverDeferred[drawIndex] = ReceiverStampValue;
+            ReceiverWeights[drawIndex] = weight;
+            ReceiverDeferredCount++;
+        }
+
+        /// <summary>
+        /// あとでまとめて描く物 (ReceiverBatchDistance より遠い不透明な物) を、同じモデルで、面ごとの条件と定数が同じ物ごとに組にして描きます。
+        /// 組は、モデルが記録に最初に出てきた順です。鍵は、裏表の向き、アルファの描き方と基準値、記録の光 (完全に同じ値) です。
+        /// 置き場所が 1 つだけの組と、設定できなかった組は、最後に 1 つずつ描きます。
+        /// </summary>
+        private void DrawReceiverGroups(Device device, in SceneState scene, ref ReceiverDrawState state)
+        {
+            if (ReceiverDeferredCount == 0) return;
+
+            BeginBatches();
+            BatchWithWeights = true;
+            try
+            {
+                for (int g = 0; g < GroupCount; g++)
+                {
+                    ModelInfo model = GroupModels[g];
+                    int end = GroupStarts[g + 1];
+                    for (int k = GroupStarts[g]; k < end; k++)
+                    {
+                        int drawIndex = GroupRecords[k];
+                        if (ReceiverDeferred[drawIndex] != ReceiverStampValue) continue;
+                        ref readonly DrawRecord draw = ref FrameRecords[drawIndex];
+                        var key = new DrawKey
+                        {
+                            Flags = ((int)draw.CullMode & KeyCullMask) | (draw.AlphaBlend ? KeyAoAlphaBlend : 0) | (draw.BlendsByAlpha ? KeyBlendsByAlpha : 0),
+                            AlphaRef = draw.AlphaRef,
+                        };
+                        DrawLight(in draw, in scene, out key.Ambient, out key.Diffuse);
+                        AddCandidate(drawIndex, in key);
+                    }
+                    CloseCandidates(model);
+                }
+                SinglesToPerDraw();
+                int baseIndex = UploadBatches(device);
+                if (BatchCount > 0) DrawReceiverBatches(device, scene, baseIndex, ref state);
+            }
+            finally
+            {
+                BatchWithWeights = false;
+            }
+
+            // まとめられなかった記録です。遠くの物どうしなので、順は気にしません。
+            for (int p = 0; p < PerDrawCount; p++)
+            {
+                int drawIndex = PerDrawRecords[p];
+                ref readonly DrawRecord draw = ref FrameRecords[drawIndex];
+                DrawReceiverRecord(device, in draw, scene, ReceiverWeights[drawIndex], 0, ref state);
+            }
+        }
+
+        private void DrawReceiverBatches(Device device, in SceneState scene, int baseIndex, ref ReceiverDrawState state)
+        {
+            // c0〜c3 は、カメラ空間からクリップ空間への変換 (投影) です。1 つずつ描く物が書き換えるので、組を描く前に送ります。
+            device.SetVertexShaderConstant(0, MatrixConvert.ToSlimDX(scene.ProjectionMatrix));
+            int draws = state.Draws;
+            try
+            {
+                for (int b = 0; b < BatchCount; b++)
+                {
+                    InstanceBatch batch = Batches[b];
+                    ModelInfo model = batch.Model;
+                    if (!Instances.Bind(device, model, baseIndex + batch.First, batch.Count))
+                    {
+                        // 設定できなかった組は、あとで 1 つずつ描きます。
+                        BatchToPerDraw(b);
+                        continue;
+                    }
+                    var cull = (Cull)(batch.Key.Flags & KeyCullMask);
+                    if (cull != state.Cull)
+                    {
+                        device.SetRenderState(RenderState.CullMode, (int)cull);
+                        state.Cull = cull;
+                    }
+                    int variant = model.Variant | ShaderSet.Instanced;
+                    if (variant != state.Variant)
+                    {
+                        Receiver.Apply(device, variant);
+                        state.Variant = variant;
+                    }
+                    ref readonly DrawRecord draw = ref FrameRecords[batch.Record];
+                    DrawReceiverSubsets(device, model, in draw, scene, 0, true, ref state);
+                    LastFarReceiverInstances += batch.Count;
+                }
+            }
+            finally
+            {
+                Instances.End(device);
+                // 1 つずつ描く物は、頂点とインデックスと頂点の形式を設定し直します。
+                state.Bound = null;
+                LastFarReceiverDraws += state.Draws - draws;
             }
         }
 

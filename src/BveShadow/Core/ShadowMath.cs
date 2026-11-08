@@ -9,18 +9,34 @@ namespace BveShadow.Core
     public readonly struct CameraProjection
     {
         public CameraProjection(float xScale, float yScale, float near, float far, float forward)
+            : this(xScale, yScale, near, far, forward, 0, 0)
+        {
+        }
+
+        /// <param name="shiftX">投影の中心のずれ (行列の M31 × forward) です。0 なら左右対称です。</param>
+        /// <param name="shiftY">同じく上下のずれ (M32 × forward) です。</param>
+        public CameraProjection(float xScale, float yScale, float near, float far, float forward, float shiftX, float shiftY)
         {
             XScale = xScale;
             YScale = yScale;
             Near = near;
             Far = far;
             Forward = forward;
+            ShiftX = shiftX;
+            ShiftY = shiftY;
         }
 
         public float XScale { get; }
         public float YScale { get; }
         public float Near { get; }
         public float Far { get; }
+
+        /// <summary>
+        /// 投影の中心のずれです (画面の中心が視線からずれた投影)。前方距離 d の点は、x_clip = x × XScale + d × ShiftX、w = d で画面に移ります。
+        /// BVE の運転台の視点は上下 (と少し左右) にずれた投影を使うので、視野の判定はこのずれを入れて行います。
+        /// </summary>
+        public float ShiftX { get; }
+        public float ShiftY { get; }
 
         /// <summary>カメラ空間で前方を指す Z の符号です。左手系なら +1、右手系なら -1 です。</summary>
         public float Forward { get; }
@@ -40,7 +56,10 @@ namespace BveShadow.Core
             float far = p.M43 / (p.M34 - p.M33) * forward;
             if (!(near > 0) || !(far > near) || !IsFinite(near) || !IsFinite(far)) return false;
 
-            result = new CameraProjection(p.M11, p.M22, near, far, forward);
+            // 中心のずれは、前方距離 d = z × forward で表すと M31 × forward になります (z × M31 = d × forward × M31)。
+            float shiftX = IsFinite(p.M31) ? p.M31 * forward : 0;
+            float shiftY = IsFinite(p.M32) ? p.M32 * forward : 0;
+            result = new CameraProjection(p.M11, p.M22, near, far, forward, shiftX, shiftY);
             return true;
         }
 
@@ -162,10 +181,13 @@ namespace BveShadow.Core
     /// </summary>
     public readonly struct ViewCull
     {
-        private readonly float XScale, YScale, Near, Forward;
+        private readonly float XScale, YScale, Near, Forward, ShiftX, ShiftY;
 
         /// <summary>視野の左右と上下の面までの距離を求めるときに割る値 (√(XScale² + 1)、√(YScale² + 1)) です。</summary>
         private readonly float XNorm, YNorm;
+
+        /// <summary>中心がずれた投影で、右 (上) と左 (下) の面までの距離を求めるときに割る値 (√(XScale² + (1 ∓ ShiftX)²) など) です。</summary>
+        private readonly float RightNorm, LeftNorm, TopNorm, BottomNorm;
 
         public ViewCull(CameraProjection projection)
         {
@@ -173,8 +195,14 @@ namespace BveShadow.Core
             YScale = projection.YScale;
             Near = projection.Near;
             Forward = projection.Forward;
+            ShiftX = projection.ShiftX;
+            ShiftY = projection.ShiftY;
             XNorm = (float)Math.Sqrt(XScale * XScale + 1);
             YNorm = (float)Math.Sqrt(YScale * YScale + 1);
+            RightNorm = ShadowMath.PlaneNorm(XScale, ShiftX - 1);
+            LeftNorm = ShadowMath.PlaneNorm(XScale, ShiftX + 1);
+            TopNorm = ShadowMath.PlaneNorm(YScale, ShiftY - 1);
+            BottomNorm = ShadowMath.PlaneNorm(YScale, ShiftY + 1);
         }
 
         /// <summary>球がカメラの視野内かつ指定距離以内にあるかを返します (IntersectsView と同じです)。</summary>
@@ -186,8 +214,24 @@ namespace BveShadow.Core
 
             if (depth + r < Near) return false;
             if (depth - r > maxDistance) return false;
-            if ((Math.Abs(c.X) * XScale - depth) / XNorm > r) return false;
-            if ((Math.Abs(c.Y) * YScale - depth) / YNorm > r) return false;
+            if (ShiftX == 0)
+            {
+                if ((Math.Abs(c.X) * XScale - depth) / XNorm > r) return false;
+            }
+            else
+            {
+                if ((c.X * XScale + depth * (ShiftX - 1)) / RightNorm > r) return false;
+                if ((-c.X * XScale - depth * (ShiftX + 1)) / LeftNorm > r) return false;
+            }
+            if (ShiftY == 0)
+            {
+                if ((Math.Abs(c.Y) * YScale - depth) / YNorm > r) return false;
+            }
+            else
+            {
+                if ((c.Y * YScale + depth * (ShiftY - 1)) / TopNorm > r) return false;
+                if ((-c.Y * YScale - depth * (ShiftY + 1)) / BottomNorm > r) return false;
+            }
             return true;
         }
     }
@@ -445,11 +489,33 @@ namespace BveShadow.Core
 
             float xs = projection.XScale;
             float ys = projection.YScale;
-            if ((Math.Abs(c.X) * xs - depth) / (float)Math.Sqrt(xs * xs + 1) > r) return false;
-            if ((Math.Abs(c.Y) * ys - depth) / (float)Math.Sqrt(ys * ys + 1) > r) return false;
+            // 中心がずれた投影 (BVE の運転台の視点) では、左右と上下の面を別々に見ます。ずれが 0 なら今までと同じ式です。
+            float sx = projection.ShiftX;
+            float sy = projection.ShiftY;
+            if (sx == 0)
+            {
+                if ((Math.Abs(c.X) * xs - depth) / (float)Math.Sqrt(xs * xs + 1) > r) return false;
+            }
+            else
+            {
+                if ((c.X * xs + depth * (sx - 1)) / PlaneNorm(xs, sx - 1) > r) return false;
+                if ((-c.X * xs - depth * (sx + 1)) / PlaneNorm(xs, sx + 1) > r) return false;
+            }
+            if (sy == 0)
+            {
+                if ((Math.Abs(c.Y) * ys - depth) / (float)Math.Sqrt(ys * ys + 1) > r) return false;
+            }
+            else
+            {
+                if ((c.Y * ys + depth * (sy - 1)) / PlaneNorm(ys, sy - 1) > r) return false;
+                if ((-c.Y * ys - depth * (sy + 1)) / PlaneNorm(ys, sy + 1) > r) return false;
+            }
 
             return true;
         }
+
+        /// <summary>視野の横 (縦) の面 x × scale + d × tilt = 0 の法線の長さ √(scale² + tilt²) です。</summary>
+        internal static float PlaneNorm(float scale, float tilt) => (float)Math.Sqrt(scale * scale + tilt * tilt);
 
         /// <summary>
         /// 距離帯の球を、カメラの後ろ方向へ広げます。足元から後ろにかけて影が落ちるようにします。

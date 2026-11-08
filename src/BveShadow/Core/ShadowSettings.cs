@@ -164,6 +164,33 @@ namespace BveShadow.Core
         /// </summary>
         public IReadOnlyList<float> StaticCacheMargin { get; private set; } = Array.AsReadOnly(new[] { 1.1f, 1.2f, 1.25f });
 
+        /// <summary>
+        /// カスケード (Cascades) より遠くを、描画距離まで 1 枚の影マップ (遠景の影マップ) で覆うかどうかです。
+        /// 偽 (FarShadow = off) なら今までどおり、最後のカスケードの奥で影が消えます。
+        /// </summary>
+        public bool FarShadowEnabled { get; private set; } = true;
+
+        /// <summary>
+        /// 遠景の影マップの奥の距離 [m] です。0 (FarShadow = auto) なら、BVE の前の描画距離・フォグの終わり・FarShadowMax の短いほうです。
+        /// 値を書いたときも、描画距離とフォグの終わりより奥へは出しません。
+        /// </summary>
+        public float FarShadowDistance { get; private set; } = 0f;
+
+        /// <summary>遠景の影マップの奥の距離の上限 [m] です (300〜3000)。</summary>
+        public float FarShadowMax { get; private set; } = 1500f;
+
+        /// <summary>遠景の影マップの解像度 [px] です (512〜4096)。Quality では変わりません。</summary>
+        public int FarResolution { get; private set; } = 2048;
+
+        /// <summary>遠景の影マップを、いま要る範囲の何倍の広さで描くかです (1.05〜2)。広いほど描き直しが減り、影が粗くなります。</summary>
+        public float FarCacheMargin { get; private set; } = 1.15f;
+
+        /// <summary>
+        /// これより遠い物 (包み球の手前の端までの距離 [m]) は、影を重ねるときに同じモデルをまとめて描きます (BVE が描いた順ではなくなります)。
+        /// 無限大 (ReceiverBatchDistance = off) なら、すべて 1 つずつ BVE の順に描きます (見比べるためです)。
+        /// </summary>
+        public float ReceiverBatchDistance { get; private set; } = 120f;
+
         public float Strength { get; private set; } = 0.9f;
 
         /// <summary>影の部分を、BVE の陰影よりさらに暗くする割合です。0〜1。</summary>
@@ -1051,7 +1078,7 @@ namespace BveShadow.Core
         }
 
         /// <summary>Quality がまとめて決める個別の項目のキーです。</summary>
-        private static readonly string[] QualityKeys = { "Cascades", "CascadeUpdateInterval", "ReceiverMinPixels", "AoDistance", "StaticCacheMargin" };
+        private static readonly string[] QualityKeys = { "Cascades", "CascadeUpdateInterval", "ReceiverMinPixels", "AoDistance", "StaticCacheMargin", "FarCacheMargin", "ReceiverBatchDistance" };
 
         /// <summary>天候の次の候補です (route → clear → overcast → route)。</summary>
         public static WeatherKind NextWeather(WeatherKind weather)
@@ -1405,22 +1432,24 @@ namespace BveShadow.Core
 
             switch (quality.ToLowerInvariant())
             {
+                // どの段階も、カスケードより遠くは遠景の影マップで描画距離まで影を出します。段階で変わるのは、
+                // 手前のカスケードの分け方、小物を省く大きさ、AO の距離、取っておく影マップの広さと、まとめて描き始める距離です。
                 case "low":
-                    // 影は 120 m まで。遠くの小物を大きく省き、AO も近くだけにします。
-                    SetQuality(new[] { 15f, 45f, 120f }, new[] { 1, 2, 4 }, 3f, 40f, new[] { 1.15f, 1.25f, 1.3f });
+                    // カスケードは medium と同じ分け方です (120 m で切ると、遠景の影マップとの細かさの差が 6〜8 倍になり、ぼけが目に付くため)。
+                    // 小物を大きく省き、AO は近くだけにし、60 m より遠い物はまとめて描きます。
+                    SetQuality(new[] { 20f, 60f, 200f }, new[] { 1, 2, 4 }, 3f, 40f, new[] { 1.15f, 1.25f, 1.3f }, 1.2f, 60f);
                     break;
                 case "medium":
-                    // 既定です。影は 200 m まで。遠くの建物の影は出ませんが、線路まわりは high と同じです。
-                    // 値を変えるときは、各項目の初期値もそろえてください。
-                    SetQuality(new[] { 20f, 60f, 200f }, new[] { 1, 1, 2 }, 2f, 60f, new[] { 1.1f, 1.2f, 1.25f });
+                    // 既定です。値を変えるときは、各項目の初期値もそろえてください。
+                    SetQuality(new[] { 20f, 60f, 200f }, new[] { 1, 1, 2 }, 2f, 60f, new[] { 1.1f, 1.2f, 1.25f }, 1.15f, 120f);
                     break;
                 case "high":
-                    // 影は 450 m まで。
-                    SetQuality(new[] { 20f, 60f, 180f, 450f }, new[] { 1, 1, 2, 4 }, 1.5f, 80f, new[] { 1.1f, 1.2f, 1.25f, 1.25f });
+                    SetQuality(new[] { 20f, 60f, 180f, 450f }, new[] { 1, 1, 2, 4 }, 1.5f, 80f, new[] { 1.1f, 1.2f, 1.25f, 1.25f }, 1.15f, 120f);
                     break;
                 case "ultra":
-                    // 影は 600 m まで。小物もほとんど省かず、取っておく影マップも細かく保ちます。
-                    SetQuality(new[] { 20f, 60f, 200f, 600f }, new[] { 1, 1, 1, 2 }, 0.75f, 100f, new[] { 1.05f, 1.1f, 1.15f, 1.2f });
+                    // 4 枚目は 450 m までにして、3 枚目との細かさの差を小さくします (600 m では 3.1 倍、450 m で 2.2 倍)。
+                    // 小物もほとんど省かず、取っておく影マップも細かく保ち、200 m までは BVE の順に 1 つずつ描きます。
+                    SetQuality(new[] { 20f, 60f, 200f, 450f }, new[] { 1, 1, 1, 2 }, 0.75f, 100f, new[] { 1.05f, 1.1f, 1.15f, 1.2f }, 1.1f, 200f);
                     break;
                 default:
                     warnings?.Add($"Quality の「{quality}」は分かりません。low、medium、high、ultra のいずれかです。");
@@ -1430,13 +1459,16 @@ namespace BveShadow.Core
             return true;
         }
 
-        private void SetQuality(float[] cascades, int[] intervals, float receiverMinPixels, float aoDistance, float[] staticMargins)
+        private void SetQuality(float[] cascades, int[] intervals, float receiverMinPixels, float aoDistance, float[] staticMargins,
+            float farCacheMargin, float receiverBatchDistance)
         {
             CascadeDistances = Array.AsReadOnly(cascades);
             CascadeUpdateInterval = Array.AsReadOnly(intervals);
             ReceiverMinPixels = receiverMinPixels;
             AoDistance = aoDistance;
             StaticCacheMargin = Array.AsReadOnly(staticMargins);
+            FarCacheMargin = farCacheMargin;
+            ReceiverBatchDistance = receiverBatchDistance;
         }
 
         private bool ApplyPreset(string preset, ICollection<string> warnings)
@@ -1678,6 +1710,11 @@ namespace BveShadow.Core
                 case "receiverminpixels": ReceiverMinPixels = Clamp(ParseFloat(value), 0, 16); return true;
                 case "staticshadowcache": StaticShadowCache = ParseBool(value); return true;
                 case "staticcachemargin": StaticCacheMargin = ParseMargins(value); return true;
+                case "farshadow": SetFarShadow(value); return true;
+                case "farshadowmax": FarShadowMax = Clamp(ParseFloat(value), 300, 3000); return true;
+                case "farresolution": FarResolution = Clamp(ParseInt(value), 512, 4096); return true;
+                case "farcachemargin": FarCacheMargin = Clamp(ParseFloat(value), 1.05f, 2); return true;
+                case "receiverbatchdistance": ReceiverBatchDistance = IsOff(value) ? float.PositiveInfinity : Clamp(ParseFloat(value), 0, 3000); return true;
                 case "strength": Strength = Clamp(ParseFloat(value), 0, 1); return true;
                 case "darkness": Darkness = Clamp(ParseFloat(value), 0, 1); return true;
                 case "ambientdarkness": AmbientDarkness = Clamp(ParseFloat(value), 0, 1); return true;
@@ -1830,6 +1867,34 @@ namespace BveShadow.Core
                 case "routedebug": RouteDebug = ParseBool(value); return true;
                 default: return false;
             }
+        }
+
+        /// <summary>FarShadow の値 (auto、off、距離 [m]) を読みます。</summary>
+        private void SetFarShadow(string value)
+        {
+            string text = value.Trim();
+            if (text.Equals("auto", StringComparison.OrdinalIgnoreCase))
+            {
+                FarShadowEnabled = true;
+                FarShadowDistance = 0;
+            }
+            else if (IsOff(text))
+            {
+                FarShadowEnabled = false;
+                FarShadowDistance = 0;
+            }
+            else
+            {
+                FarShadowDistance = Clamp(ParseFloat(text), 100, 3000);
+                FarShadowEnabled = true;
+            }
+        }
+
+        private static bool IsOff(string value)
+        {
+            string text = value.Trim();
+            return text.Equals("off", StringComparison.OrdinalIgnoreCase) || text.Equals("false", StringComparison.OrdinalIgnoreCase)
+                || text.Equals("none", StringComparison.OrdinalIgnoreCase);
         }
 
         private static IReadOnlyList<int> ParseIntervals(string value)

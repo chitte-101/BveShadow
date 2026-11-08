@@ -1623,6 +1623,8 @@ namespace BveShadow
             try
             {
                 DrawDistanceManager distances = ObjectDrawer.FromSource(objectDrawerSource).DrawDistanceManager;
+                // 遠景の影マップは、BVE の前の描画距離まで影を出します。投影の奥の距離は ITV などが一時的に変えるので、こちらを渡します。
+                Renderer.FrontDrawDistance = (float)distances.FrontDrawDistance;
                 if (!ReferenceEquals(distances.Src, BackDrawDistanceOwner))
                 {
                     // シナリオを読み直すと別の物になります。前の物は元に戻す必要がありません。
