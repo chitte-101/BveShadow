@@ -9,7 +9,8 @@ namespace BveShadow.Rendering
 {
     // 取っておいた影マップ (動かない物の影) の描き直しを、フレームどうしで散らす所です。
     // 範囲をカメラの進む向きへずらして長く使い、遠いカスケードは余白が尽きる少し前の空いたフレームで先に描き直し、
-    // 遅れて読み込まれたテクスチャや ChangeAlpha の変化では、その物が範囲にかかるカスケードだけを近い順に描き直します。
+    // 遅れて読み込まれたテクスチャや ChangeAlpha の変化では、その物が範囲にかかるカスケードだけを近い順に描き直します
+    // (1 つの物が何枚ものカスケードにかかるときは、その組をいっしょに描き直します)。
     internal sealed partial class ShadowRenderer
     {
         // ---- 描き直しを散らす ----
@@ -49,8 +50,15 @@ namespace BveShadow.Rendering
         /// <summary>
         /// カスケードごとの、取っておいた影マップに古い形 (遅れて読み込まれたテクスチャの物や、ChangeAlpha で影を落とすかどうかが変わった物) が
         /// 残っていて、描き直しを待っているかどうかです。いちばん手前はすぐに、ほかは近い順に 1 フレームに 1 枚ずつ描き直します。
+        /// 同じ物が範囲にかかるカスケード (StaleLinks) は、いっしょに描き直します。
         /// </summary>
         private readonly bool[] StaticStale = new bool[MaxCascades];
+
+        /// <summary>
+        /// カスケードごとの、古い形の残る同じ物が範囲にかかる、ほかのカスケードの bit です (StaleCascades.Link で足します)。
+        /// 片方だけ描き直すと、その物の影がカスケードの境で数フレーム新しい形と古い形に分かれるので、つながったカスケードは同じフレームで描き直します。
+        /// </summary>
+        private readonly int[] StaleLinks = new int[MaxCascades];
 
         /// <summary>取っておいた影マップの範囲を、このフレームのカメラから見た判定です (MarkStaleCascades で使います)。</summary>
         private readonly CascadeCull[] StaleCulls = new CascadeCull[MaxCascades];
@@ -86,6 +94,7 @@ namespace BveShadow.Rendering
             StaticAge[i] = state == 4 ? -i * StaticMaxAge / MaxCascades : 0;
             StaticValid[i] = true;
             StaticStale[i] = false;
+            StaleLinks[i] = 0;
             StaticTravel[i] = scene.TravelStable;
         }
 
@@ -138,6 +147,7 @@ namespace BveShadow.Rendering
         /// 前のフレームのあとで遅れて読み込まれたテクスチャを持つモデル (ModelInfo.ResolvedStamp が SeenTexturesResolved より新しい物) や、
         /// ChangeAlpha で影を落とすかどうかの境をまたいだ面を持つモデルの記録を探し、その包み球が、取っておいた影マップの範囲にかかるカスケードに
         /// 印 (StaticStale) を付けます。影マップに描く物の選び方 (PassesCasterBounds) と同じ包み球と判定を使います (高さの上限などは見ないので、多めに印を付けます)。
+        /// 1 つの物が 2 枚以上のカスケードにかかるときは、その組を StaleLinks に覚え、あとでいっしょに描き直します。
         /// テクスチャもアルファも変わっていないフレームでは、何もしません。
         /// テクスチャは BVE がそのモデルを描くときに読み直す (ModelInfo.RefreshTextures) ので、変わったモデルはこのフレームの記録にあります。
         /// </summary>
@@ -147,10 +157,11 @@ namespace BveShadow.Rendering
 
             int texturesSince = SeenTexturesResolved;
             int alphaSince = SeenAlphaCrossings;
+            // すでに古い印の付いたカスケードも判定します。新しく印を付けるカスケードとのつながりを覚えるためです。
             int candidates = 0;
             for (int c = 0; c < CascadeCount; c++)
             {
-                if (!StaticValid[c] || StaticStale[c]) continue;
+                if (!StaticValid[c]) continue;
                 StaleCulls[c] = new CascadeCull(StaticFits[c].Rebase(scene.StableFromCamera));
                 candidates++;
             }
@@ -166,33 +177,41 @@ namespace BveShadow.Rendering
                 if (!changed) continue;
 
                 BoundingSphere bounds = DrawBounds[i];
+                int mask = 0;
                 for (int c = 0; c < CascadeCount; c++)
                 {
-                    if (!StaticValid[c] || StaticStale[c]) continue;
+                    if (!StaticValid[c]) continue;
                     if (!StaleCulls[c].Intersects(in bounds)) continue;
                     StaticStale[c] = true;
-                    if (--candidates == 0) return;
+                    mask |= 1 << c;
                 }
+                if ((mask & (mask - 1)) != 0) StaleCascades.Link(StaleLinks, mask);
             }
         }
 
         /// <summary>
         /// 古い形が残っているカスケード (StaticStale) を描き直す番にします。いちばん手前 (描く物が少ない) はすぐに、
         /// ほかは近い順に 1 フレームに 1 枚までにし、遅れて読み込まれたテクスチャで全部のカスケードを 1 フレームで描き直さないようにします。
+        /// ただし、同じ物がかかるカスケード (StaleLinks) は同じフレームでいっしょに描き直し、その物の影がカスケードの境で
+        /// 新しい形と古い形に分かれて見えないようにします (StaleCascades.Pick)。
         /// </summary>
         private void ApplyStaleCascades()
         {
-            if (StaticStale[0])
+            int stale = 0;
+            for (int c = 0; c < CascadeCount; c++)
             {
-                StaticStale[0] = false;
-                StaticValid[0] = false;
+                if (StaticStale[c]) stale |= 1 << c;
             }
-            for (int c = 1; c < CascadeCount; c++)
+            if (stale == 0) return;
+
+            int pick = StaleCascades.Pick(stale, StaleLinks, CascadeCount);
+            for (int c = 0; c < CascadeCount; c++)
             {
-                if (!StaticStale[c]) continue;
+                StaleLinks[c] &= ~pick;
+                if ((pick & (1 << c)) == 0) continue;
                 StaticStale[c] = false;
                 StaticValid[c] = false;
-                break;
+                StaleLinks[c] = 0;
             }
         }
     }

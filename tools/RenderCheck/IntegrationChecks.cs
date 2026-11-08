@@ -15,6 +15,7 @@ internal static class IntegrationChecks
 {
     public static void Run(Device device, string output, Action<string, bool, string> record)
     {
+        ShaderCacheChecks.Run(device, record);
         RunMode(device, output, MultisampleType.None, record);
         // Unsupported MSAA is a failed check so a machine cannot silently report complete rendering coverage.
         RunMode(device, output, MultisampleType.FourSamples, record);

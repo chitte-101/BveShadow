@@ -104,6 +104,8 @@ namespace BveShadow
             Recorder = new FrameRecorder(Cache);
             Capture = new DiagnosticsCapture(directory, Settings.AutoCapture);
             Renderer = new ShadowRenderer(Settings, Capture);
+            // 重いシェーダーは、シナリオを読み込んでいる間に裏でコンパイルしておきます。
+            if (IsEnabled) ShadowRenderer.PrepareShaders();
             // 調査データ (scene.txt と保存のログ) に、路線の指定の様子を添えます (仕様 13.4)。
             Renderer.ProfileReport = DescribeProfileForCapture;
             Renderer.ProfileSummary = DescribeProfileSummary;

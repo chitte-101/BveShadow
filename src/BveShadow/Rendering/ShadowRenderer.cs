@@ -120,6 +120,7 @@ namespace BveShadow.Rendering
             Array.Clear(StaticValid, 0, StaticValid.Length);
             Array.Clear(ShadowTileSynced, 0, ShadowTileSynced.Length);
             Array.Clear(StaticStale, 0, StaticStale.Length);
+            Array.Clear(StaleLinks, 0, StaleLinks.Length);
             Array.Clear(SliceTracked, 0, SliceTracked.Length);
         }
 
@@ -530,6 +531,20 @@ namespace BveShadow.Rendering
         private bool GlassDirty = true;
         private ShaderSet GlassCaster;
         private StateBlock SavedState;
+
+        /// <summary>
+        /// 最初のフレームで作る重いシェーダーを、裏のスレッドで先にコンパイルし始めます。拡張機能を読み込んだときに呼びます。
+        /// シナリオを読み込んでいる間に終わるので、最初のフレームと、ガラスやインスタンスを初めて使うフレームで、コンパイルを待ちません。
+        /// AoDepth は、描画先を 2 枚同時に使える装置の物 (定義なし) だけです。古い装置の物 (AO_PACKED) は、使うときにコンパイルします。
+        /// </summary>
+        public static void PrepareShaders()
+        {
+            ShaderSet.PrepareInBackground(
+                new ShaderSet.Request("ShadowCaster.hlsl", null, true),
+                new ShaderSet.Request("GlassCaster.hlsl", null, true),
+                new ShaderSet.Request("ShadowReceiver.hlsl", null, false),
+                new ShaderSet.Request("AoDepth.hlsl", null, true));
+        }
 
         public ShadowRenderer(ShadowSettings settings, DiagnosticsCapture capture)
         {
@@ -2333,6 +2348,7 @@ namespace BveShadow.Rendering
                     AoBlurShader = ShaderSet.CompilePixelShader(device, "AoBlur.hlsl", "ps_3_0");
                 }
                 AoUnlitShader = ShaderSet.Compile(device, "AoUnlit.hlsl");
+                BeginInstancing(device, AoDepthShader);
             }
             if (AoTexture != null) return true;
 
@@ -3068,8 +3084,18 @@ namespace BveShadow.Rendering
                 ExtraTargets = new SurfaceLease[Math.Max(0, DeviceCaps.SimultaneousRTCount - 1)];
             }
 
-            if (Caster is null) Caster = ShaderSet.Compile(device, "ShadowCaster.hlsl");
-            if (GlassCaster is null) GlassCaster = ShaderSet.Compile(device, "GlassCaster.hlsl");
+            // インスタンスで描く頂点シェーダーも、ここで作っておきます。ガラスは走っている途中で初めて描くことがあり、
+            // そのフレームで作ると止まるからです (装置がインスタンスに対応していなければ、何もしません)。
+            if (Caster is null)
+            {
+                Caster = ShaderSet.Compile(device, "ShadowCaster.hlsl");
+                BeginInstancing(device, Caster);
+            }
+            if (GlassCaster is null)
+            {
+                GlassCaster = ShaderSet.Compile(device, "GlassCaster.hlsl");
+                BeginInstancing(device, GlassCaster);
+            }
             if (Receiver is null) Receiver = ShaderSet.Compile(device, "ShadowReceiver.hlsl");
             if (Overlay is null && Settings.ShowShadowMap) Overlay = ShaderSet.CompilePixelShader(device, "ShadowOverlay.hlsl");
 
