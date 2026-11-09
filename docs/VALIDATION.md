@@ -42,10 +42,12 @@ BVEを起動せずに、本体のCore、Rendering、シェーダーを実GPUのD
 
 ```powershell
 dotnet build tools/ShadowBench/ShadowBench.csproj -c Release
-tools/ShadowBench/bin/Release/net48/BveShadow.Bench.exe --output <保存先> [--modes timing,look,motion] [--qualities medium] [--draw 800] [--size 1920x1080] [--gpu-load 24] [--reorigin 200] [--set Key=Value]
+tools/ShadowBench/bin/Release/net48/BveShadow.Bench.exe --output <保存先> [--modes timing,look,motion] [--qualities medium] [--draw 800] [--size 1920x1080] [--gpu-load 24] [--reorigin 200] [--set Key=Value] [--time 18.5] [--switch 300:Quality=low]
 ```
 
 窓が開きます。4段階すべてで、時間だけ(`--modes timing`)なら約1.5分、見た目と走行中の変化を含めると約7分かかります。設定は利用者のini(Quality = medium)の写しの`bench.ini`を使い、`--set`で上書きします。
+
+`--time <時>`は場面の時刻(`SceneTimeHours`)を書きます。`--switch <フレーム>:<キー>=<値>[;<キー>=<値>…]`(何度でも書けます)は、速さの走行と走行中の変化のそのフレームで、運転中の切り替え(一時停止の画面やTS HUD)と同じく、iniに上書きを重ねて読み直し、描画の部品が持つ設定へ写し、影マップに関わるキーのときだけ影マップを描き直させます。当てた切り替えと、描き直したかどうか(`redraw`、`none`)はreport.jsonの`switches`に書きます。どちらも、その仕組みが無い版では何もしません(選んで描き直す仕組みの無い版の`--switch`は、その版の切り替えと同じく毎回すべて描き直します)。時間のCSVには、日の入りの前後の暗さを見るための`ProbeAbove`、`Probe.AboveGround`、`Probe.CoveredAbove`、`UndergroundFactor`、`SceneNightFactor`、`LastSunElevation`の列があります(無い版ではNaN)。
 
 変更の前後を比べるときは`ab.ps1`を使います。
 

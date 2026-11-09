@@ -63,6 +63,12 @@ namespace ShadowBench
         public double Reorigin;
         public List<KeyValuePair<string, string>> Overrides = new List<KeyValuePair<string, string>>();
 
+        /// <summary>--time: 場面の時刻 [時] です (ShadowRenderer.SceneTimeHours)。NaN なら書きません (本体の BVE の時刻が無いときと同じです)。</summary>
+        public double TimeHours = double.NaN;
+
+        /// <summary>--switch: 走行のフレームを決めて、運転中の切り替えと同じように設定を変えます (速さの走行と、走行中の変化)。</summary>
+        public List<RuntimeSwitch> Switches = new List<RuntimeSwitch>();
+
         public const double FrameSeconds = 1.0 / 60;
 
         public static Options Parse(string[] args)
@@ -127,6 +133,8 @@ namespace ShadowBench
                         int eq = pair.IndexOf('=');
                         o.Overrides.Add(new KeyValuePair<string, string>(pair.Substring(0, eq).Trim(), pair.Substring(eq + 1).Trim()));
                         break;
+                    case "--time": o.TimeHours = D(Next()); break;
+                    case "--switch": o.Switches.Add(RuntimeSwitch.Parse(Next())); break;
                     default: throw new ArgumentException("分からない引数です: " + a);
                 }
             }
@@ -141,6 +149,32 @@ namespace ShadowBench
         }
 
         private static double D(string s) => double.Parse(s, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>--switch &lt;フレーム&gt;:&lt;キー&gt;=&lt;値&gt;[;&lt;キー&gt;=&lt;値&gt;…] の 1 つです。</summary>
+    internal sealed class RuntimeSwitch
+    {
+        public int Frame;
+        public List<KeyValuePair<string, string>> Changes = new List<KeyValuePair<string, string>>();
+
+        public static RuntimeSwitch Parse(string text)
+        {
+            int colon = text.IndexOf(':');
+            if (colon <= 0) throw new ArgumentException("--switch は「フレーム:キー=値」と書きます: " + text);
+            var result = new RuntimeSwitch { Frame = int.Parse(text.Substring(0, colon).Trim(), CultureInfo.InvariantCulture) };
+            foreach (string part in text.Substring(colon + 1).Split(';'))
+            {
+                if (part.Trim().Length == 0) continue;
+                int eq = part.IndexOf('=');
+                if (eq <= 0) throw new ArgumentException("--switch の「キー=値」を読めません: " + part);
+                result.Changes.Add(new KeyValuePair<string, string>(part.Substring(0, eq).Trim(), part.Substring(eq + 1).Trim()));
+            }
+            if (result.Changes.Count == 0) throw new ArgumentException("--switch に変える値がありません: " + text);
+            return result;
+        }
+
+        public override string ToString()
+            => Frame.ToString(CultureInfo.InvariantCulture) + ":" + string.Join(";", Changes.Select(c => c.Key + "=" + c.Value));
     }
 
     internal static class Program
@@ -193,6 +227,9 @@ namespace ShadowBench
                 O.ResetFrames, O.PrewarmFrames, O.SettleFrames, O.MotionFrames, O.MotionStart, O.Speed, O.Stops, O.SunPitch, O.SunYaw, O.LightDiffuse, O.LightAmbient,
                 O.XScale, O.ShiftX, O.ShiftY, O.Seed, O.Density, O.ReferenceResolution, O.GpuLoad, qualities = O.Qualities, modes = O.Modes.ToArray(),
                 overrides = O.Overrides.Select(p => p.Key + "=" + p.Value).ToArray(),
+                // JSON に NaN は書けないので、--time が無いときは null にします。
+                timeHours = double.IsNaN(O.TimeHours) ? (object)null : O.TimeHours,
+                switches = O.Switches.Select(s => s.ToString()).ToArray(),
             };
             try
             {
@@ -228,6 +265,7 @@ namespace ShadowBench
                 Report["fatal"] = ex.ToString();
                 Failures++;
             }
+            if (O.Switches.Count > 0) Report["switches"] = SwitchLog;
             Report["settingsWarnings"] = SettingsWarnings.ToArray();
             Report["accessNotes"] = BenchAccess.Notes.ToArray();
             var serializer = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
@@ -245,6 +283,10 @@ namespace ShadowBench
 
         /// <summary>ini の行に、段階と測定用の上書きを重ねて設定を作ります (運転中に GUI で変えたときと同じ重ね方です)。</summary>
         private static ShadowSettings MakeSettings(string quality, params string[] extra)
+            => ParseSettings(ShadowSettings.Overlay(IniLines, BasePairs(quality, extra)), "設定: ");
+
+        /// <summary>ini の行に重ねる、段階と測定用の上書きです (MakeSettings と --switch の元の行で同じものを使います)。</summary>
+        private static List<KeyValuePair<string, string>> BasePairs(string quality, string[] extra)
         {
             var pairs = new List<KeyValuePair<string, string>>();
             if (quality != null) pairs.Add(new KeyValuePair<string, string>("Quality", quality));
@@ -256,18 +298,90 @@ namespace ShadowBench
                 int eq = e.IndexOf('=');
                 pairs.Add(new KeyValuePair<string, string>(e.Substring(0, eq), e.Substring(eq + 1)));
             }
+            return pairs;
+        }
+
+        private static ShadowSettings ParseSettings(List<string> lines, string logPrefix)
+        {
             var warnings = new List<string>();
-            ShadowSettings settings = ShadowSettings.Parse(ShadowSettings.Overlay(IniLines, pairs), warnings);
+            ShadowSettings settings = ShadowSettings.Parse(lines, warnings);
             foreach (string w in warnings)
             {
-                BveShadow.Log.Write("設定: " + w);
+                BveShadow.Log.Write(logPrefix + w);
                 SettingsWarnings.Add(w);
             }
             return settings;
         }
 
         private static ShadowRenderer CreateRenderer(ShadowSettings settings)
-            => new ShadowRenderer(settings, new DiagnosticsCapture(O.Output, false)) { CanSeparateDynamic = true };
+        {
+            var renderer = new ShadowRenderer(settings, new DiagnosticsCapture(O.Output, false)) { CanSeparateDynamic = true };
+            if (!double.IsNaN(O.TimeHours)) BenchAccess.SetSceneTime(renderer, O.TimeHours);
+            return renderer;
+        }
+
+        // ---- 運転中の切り替え (--switch) ----
+
+        /// <summary>--switch で当てた切り替えの記録です (report.json の switches)。</summary>
+        private static readonly List<object> SwitchLog = new List<object>();
+
+        /// <summary>--switch があれば、描画の部品が持つ設定 target へ切り替えを当てる物を作ります。無ければ null です。</summary>
+        private static Switcher MakeSwitcher(string mode, string quality, ShadowSettings target, params string[] extra)
+            => O.Switches.Count == 0 ? null : new Switcher(mode, quality, ShadowSettings.Overlay(IniLines, BasePairs(quality, extra)), target);
+
+        /// <summary>
+        /// RuntimeControls.ApplyRuntimeChanges と同じ手順で、運転中の切り替えを当てます。
+        /// 変えたキーを運転中の上書きの表へ入れ (同じキーは置き換え)、設定ファイルの行 (ここでは ini と測定用の上書き) に Overlay で重ねて Parse し、
+        /// 描画の部品が持つ設定へ CopyFrom で写し、影マップに関わるキーのときだけ描き直させます (BenchAccess.ApplyRuntimeChange)。
+        /// </summary>
+        private sealed class Switcher
+        {
+            private readonly string Mode, Quality;
+            private readonly List<string> FileLines;
+            private readonly ShadowSettings Target;
+            private readonly List<KeyValuePair<string, string>> Runtime = new List<KeyValuePair<string, string>>();
+
+            public Switcher(string mode, string quality, List<string> fileLines, ShadowSettings target)
+            {
+                Mode = mode;
+                Quality = quality;
+                FileLines = fileLines;
+                Target = target;
+            }
+
+            /// <summary>フレーム frame に当てる切り替えがあれば当てます。無いフレームでは割り当てをしません。</summary>
+            public void Apply(int frame, ShadowRenderer renderer)
+            {
+                for (int i = 0; i < O.Switches.Count; i++)
+                {
+                    RuntimeSwitch s = O.Switches[i];
+                    if (s.Frame != frame) continue;
+                    var keys = new List<string>();
+                    foreach (KeyValuePair<string, string> pair in s.Changes)
+                    {
+                        Runtime.RemoveAll(e => e.Key.Equals(pair.Key, StringComparison.OrdinalIgnoreCase));
+                        Runtime.Add(pair);
+                        keys.Add(pair.Key);
+                    }
+                    string action;
+                    string error = null;
+                    try
+                    {
+                        ShadowSettings changed = ParseSettings(ShadowSettings.Overlay(FileLines, Runtime), "運転中の切り替え: ");
+                        action = BenchAccess.ApplyRuntimeChange(renderer, Target, changed, keys);
+                    }
+                    catch (Exception ex)
+                    {
+                        Exception inner = ex is System.Reflection.TargetInvocationException && ex.InnerException != null ? ex.InnerException : ex;
+                        action = "error";
+                        error = inner.GetType().Name + ": " + inner.Message;
+                        Failures++;
+                    }
+                    SwitchLog.Add(new { mode = Mode, quality = Quality, frame, change = s.ToString(), action, error, cascades = Describe(Target) });
+                    Console.WriteLine($"{Quality,-7} 切り替え ({Mode}) フレーム {frame}: {s} → {action}{(error is null ? "" : " " + error)}");
+                }
+            }
+        }
 
         private static string Describe(ShadowSettings s)
             => string.Join("/", s.CascadeDistances.Select(c => c.ToString("0", CultureInfo.InvariantCulture))) + " m, " + s.Resolution + " px";
@@ -334,13 +448,17 @@ namespace ShadowBench
                 double stopS = runStart + O.RunFrames * step;
                 try
                 {
-                    renderer = CreateRenderer(settings);
+                    // --switch は走行の間だけ当てます。設定を書き換えるので、停車からあとの ShadowRenderer とは別の設定を持たせます。
+                    ShadowSettings runSettings = O.Switches.Count == 0 ? settings : MakeSettings(quality);
+                    Switcher switcher = MakeSwitcher("timing", quality, runSettings);
+                    renderer = CreateRenderer(runSettings);
                     driver.ResetAnchor();
                     double meetTime = 10, meetS = runStart + O.Speed * meetTime;
                     for (int f = -O.WarmupFrames; f < O.RunFrames; f++)
                     {
                         double time = f * Options.FrameSeconds;
                         driver.OtherTrainHead = meetS + 20 * (meetTime - time);
+                        if (switcher != null && f >= 0) switcher.Apply(f, renderer);
                         Frame(runStart + f * step, false, f < 0 ? "warmup" : "run", f);
                     }
                     driver.OtherTrainHead = double.NaN;
@@ -734,7 +852,10 @@ namespace ShadowBench
                     // --reorigin: 原点を移したフレームの、60 m より遠くで急に変わった区画の数です。
                     var reoriginPops = new List<int>();
                     // 自列車の影は自列車と一緒に動くので (正しい変化)、ここでは描きません。
-                    using (ShadowRenderer renderer = CreateRenderer(MakeSettings(quality, "Preset=off", "OwnTrainShadow=false")))
+                    string[] motionKeys = { "Preset=off", "OwnTrainShadow=false" };
+                    ShadowSettings motionSettings = MakeSettings(quality, motionKeys);
+                    Switcher switcher = MakeSwitcher("motion", quality, motionSettings, motionKeys);
+                    using (ShadowRenderer renderer = CreateRenderer(motionSettings))
                     {
                         driver.OtherTrainHead = double.NaN;
                         driver.ResetAnchor();
@@ -744,6 +865,7 @@ namespace ShadowBench
                         for (int f = -lead; f < O.MotionFrames; f++)
                         {
                             double s = O.MotionStart + f * step;
+                            if (switcher != null && f >= 0) switcher.Apply(f, renderer);
                             driver.RenderFrame(renderer, s, f == -lead, f >= -1 ? grabber : null);
                             Pump(form);
                             if (f < -1) continue;

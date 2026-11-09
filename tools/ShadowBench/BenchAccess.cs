@@ -8,6 +8,7 @@ using SlimDX.Direct3D9;
 using BveShadow.Rendering;
 
 using BoundingSphere = BveShadow.Core.BoundingSphere;
+using ShadowSettings = BveShadow.Core.ShadowSettings;
 using NVector3 = System.Numerics.Vector3;
 
 namespace ShadowBench
@@ -165,8 +166,12 @@ namespace ShadowBench
         /// <summary>
         /// Last で始まる数のほかに、記録したい ShadowRenderer の数の名前です。「Probe.ReadCount」のように点でたどれます。
         /// あとの版で増えた数を測るときは、ここに名前を足します (無い版では NaN になります)。
+        /// 日の入りの前後の暗さを確かめるため、SunProbe の地上の割合と、地下・夜の度合いと、求めた太陽の高さを記録します。
         /// </summary>
-        private static readonly string[] ExtraCounterNames = { };
+        private static readonly string[] ExtraCounterNames =
+        {
+            "ProbeAbove", "Probe.AboveGround", "Probe.CoveredAbove", "UndergroundFactor", "SceneNightFactor", "LastSunElevation",
+        };
 
         /// <summary>
         /// ShadowRenderer の、名前が Last で始まる数 (int、long、float、double、bool) と ExtraCounterNames を、名前の順に並べて返します。
@@ -265,6 +270,65 @@ namespace ShadowBench
         }
 
         private static readonly PropertyInfo FixedFrameSeconds = typeof(ShadowRenderer).GetProperty("FixedFrameSeconds", AnyInstance);
+
+        // ---- 場面の時刻と、運転中の切り替え ----
+
+        private static readonly PropertyInfo SceneTimeHoursProperty = typeof(ShadowRenderer).GetProperty("SceneTimeHours", AnyInstance);
+
+        /// <summary>
+        /// --time: 場面の時刻 [時] を ShadowRenderer.SceneTimeHours に書きます (本体では BVE の時刻から毎フレーム書く値です)。
+        /// 無い版では何もせず、そのことを Notes に書きます。
+        /// </summary>
+        public static void SetSceneTime(ShadowRenderer renderer, double hours)
+        {
+            if (SceneTimeHoursProperty is null || !SceneTimeHoursProperty.CanWrite || SceneTimeHoursProperty.PropertyType != typeof(double))
+            {
+                Note("ShadowRenderer.SceneTimeHours が見つからないので、--time は使いません。");
+                return;
+            }
+            SceneTimeHoursProperty.SetValue(renderer, hours);
+        }
+
+        private static readonly MethodInfo CopyFromMethod = typeof(ShadowSettings).GetMethod("CopyFrom", AnyInstance, null, new[] { typeof(ShadowSettings) }, null);
+        private static readonly MethodInfo RedrawShadowMapsMethod = typeof(ShadowRenderer).GetMethod("RedrawShadowMaps", AnyInstance, null, Type.EmptyTypes, null);
+        private static readonly MethodInfo InvalidateCascadeCacheMethod = typeof(ShadowRenderer).GetMethod("InvalidateCascadeCache", AnyInstance, null, Type.EmptyTypes, null);
+        private static readonly MethodInfo TouchesShadowMapsMethod = FindTouchesShadowMaps();
+
+        private static MethodInfo FindTouchesShadowMaps()
+        {
+            Type catalog = typeof(ShadowSettings).Assembly.GetType("BveShadow.Core.RuntimeItemCatalog");
+            return catalog?.GetMethod("TouchesShadowMaps", AnyStatic, null, new[] { typeof(IEnumerable<string>) }, null);
+        }
+
+        /// <summary>
+        /// --switch: 運転中の切り替え (RuntimeControls.ApplyRuntimeChanges) と同じく、組み直した設定 changed を、描画の部品が持つ設定 target へ
+        /// CopyFrom で写し、変えたキーが影マップに関わるときだけ ShadowRenderer.RedrawShadowMaps を呼びます。
+        /// 何をしたかを返します: "redraw" (描き直し)、"none" (描き直さない)、"invalidate" (選んで描き直す仕組みの無い版。その版の
+        /// ApplyRuntimeChanges と同じく、いつも InvalidateCascadeCache)、"skip" (CopyFrom の無い版。何もしません)。
+        /// </summary>
+        public static string ApplyRuntimeChange(ShadowRenderer renderer, ShadowSettings target, ShadowSettings changed, IEnumerable<string> keys)
+        {
+            if (CopyFromMethod is null)
+            {
+                Note("ShadowSettings.CopyFrom が見つからないので、--switch は使いません。");
+                return "skip";
+            }
+            CopyFromMethod.Invoke(target, new object[] { changed });
+            if (TouchesShadowMapsMethod is null || RedrawShadowMapsMethod is null)
+            {
+                Note("RuntimeItemCatalog.TouchesShadowMaps か ShadowRenderer.RedrawShadowMaps が見つからないので、--switch のたびに InvalidateCascadeCache を呼びます (その版の運転中の切り替えと同じです)。");
+                if (InvalidateCascadeCacheMethod is null)
+                {
+                    Note("ShadowRenderer.InvalidateCascadeCache も見つかりません。--switch では影マップを捨てません。");
+                    return "none";
+                }
+                InvalidateCascadeCacheMethod.Invoke(renderer, null);
+                return "invalidate";
+            }
+            if (!(bool)TouchesShadowMapsMethod.Invoke(null, new object[] { keys })) return "none";
+            RedrawShadowMapsMethod.Invoke(renderer, null);
+            return "redraw";
+        }
 
         private static Type MemberType(MemberInfo member) => member is PropertyInfo p ? p.PropertyType : ((FieldInfo)member).FieldType;
 
