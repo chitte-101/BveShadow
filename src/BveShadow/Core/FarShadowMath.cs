@@ -5,7 +5,7 @@ using System.Numerics;
 namespace BveShadow.Core
 {
     /// <summary>
-    /// 描画距離まで影を出す遠景の影マップ (ShadowRenderer.Far.cs) と、遠くまで影を重ねる受け手の計算です。
+    /// 描画距離まで影を出す遠景の影マップ (ShadowRenderer.Far.cs) と、その影マップを引く受け手の計算です。
     /// どれも確保しません。試験からも呼びます。
     /// </summary>
     public static class FarShadowMath

@@ -45,6 +45,24 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void QualityOverrideDropsTheFarAndBatchLines()
+        {
+            // 遠景の影マップの余白 (FarCacheMargin) とまとめて描き始める距離 (ReceiverBatchDistance) も、影の画質が決める項目です。
+            Assert.Contains("FarCacheMargin", ShadowSettings.QualityKeys);
+            Assert.Contains("ReceiverBatchDistance", ShadowSettings.QualityKeys);
+
+            string[] file = { "Quality = low", "FarCacheMargin = 1.4", "ReceiverBatchDistance = 30" };
+            List<string> lines = ShadowSettings.Overlay(file, new[] { new KeyValuePair<string, string>("Quality", "ultra") });
+            ShadowSettings settings = ShadowSettings.Parse(lines, null);
+            ShadowSettings ultra = ShadowSettings.Parse(new[] { "Quality = ultra" }, null);
+
+            Assert.DoesNotContain(lines, line => line.Contains("FarCacheMargin"));
+            Assert.DoesNotContain(lines, line => line.Contains("ReceiverBatchDistance"));
+            Assert.Equal(ultra.FarCacheMargin, settings.FarCacheMargin);
+            Assert.Equal(ultra.ReceiverBatchDistance, settings.ReceiverBatchDistance);
+        }
+
+        [Fact]
         public void WeatherKeyIsMatchedWithoutCase()
         {
             List<string> lines = ShadowSettings.Overlay(File, new[] { new KeyValuePair<string, string>("Weather", "overcast") });

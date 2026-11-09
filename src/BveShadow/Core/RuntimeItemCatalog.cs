@@ -113,6 +113,21 @@ namespace BveShadow.Core
         public string Help { get; internal set; }
     }
 
+    /// <summary>hub の組 (細かい調整の中のページ) です。</summary>
+    public sealed class RuntimeGroup
+    {
+        public RuntimeGroup(string id, string label, int order)
+        {
+            Id = id;
+            Label = label;
+            Order = order;
+        }
+
+        public string Id { get; }
+        public string Label { get; }
+        public int Order { get; }
+    }
+
     /// <summary>
     /// BVE Visual Tool の一時停止の画面と TS HUD のメニューに出す、BveShadow の項目の表です。
     /// 表示名・段・ini の値・範囲・刻み・条件をここに置き、RuntimeControls はこの表から hub に登録します。
@@ -128,6 +143,44 @@ namespace BveShadow.Core
         public const string LightsGroupLabel = "前照灯と灯り";
         public const int ShadowGroupOrder = 40;
         public const int LightsGroupOrder = 50;
+
+        /// <summary>
+        /// hub に登録する組です (RuntimeControls.RegisterVisualToolItems が、この順に RegisterGroup します)。
+        /// 並びの順は、BVE Visual Tool の組のモーションブラー (30) と音量 (60) の間です。組の id は古い hub も知っている bveshadow と lights のままにします。
+        /// </summary>
+        public static readonly RuntimeGroup[] Groups =
+        {
+            new RuntimeGroup(ShadowGroup, ShadowGroupLabel, ShadowGroupOrder),
+            new RuntimeGroup(LightsGroup, LightsGroupLabel, LightsGroupOrder),
+        };
+
+        /// <summary>
+        /// 運転中に変えると、取っておいた影マップを描き直すキーです。影マップの範囲・解像度・描く物・ずらし方を変えるキーで、
+        /// Quality と、Quality がまとめて決めるキー (ShadowSettings.QualityKeys) と、遠景の影マップのキー (Far で始まるもの) を含みます。
+        /// 色温度や前照灯の色のような、影マップに関わらないキーでは描き直しません (TS HUD で ←→ を押し続けても、遠くの影が描き直されないようにするため)。
+        /// </summary>
+        public static readonly string[] ShadowMapKeys =
+        {
+            "Quality", "Resolution", "Cascades", "CascadeUpdateInterval", "ReceiverMinPixels", "AoDistance", "StaticCacheMargin", "ReceiverBatchDistance",
+            "Softness", "DepthBiasTexels", "NormalOffset", "CasterBackDistance", "CasterMaxHeight",
+            "OwnTrainShadow", "OwnTrainLength", "OwnTrainWidth", "OwnTrainHeight", "OwnTrainNose",
+            "AlphaThreshold", "CutoutShadow", "CastFromTranslucent", "StaticShadowCache",
+            "FarShadow", "FarShadowMax", "FarResolution", "FarCacheMargin",
+        };
+
+        private static readonly HashSet<string> ShadowMapKeySet = new HashSet<string>(ShadowMapKeys, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>影マップを描き直すキー (<see cref="ShadowMapKeys"/>) かどうかです。大文字と小文字は区別しません。</summary>
+        public static bool TouchesShadowMap(string key) => key != null && ShadowMapKeySet.Contains(key);
+
+        /// <summary>変えたキーのどれかが、影マップを描き直すキー (<see cref="ShadowMapKeys"/>) かどうかです。</summary>
+        public static bool TouchesShadowMaps(IEnumerable<string> keys)
+        {
+            if (keys == null) return false;
+            foreach (string key in keys)
+                if (TouchesShadowMap(key)) return true;
+            return false;
+        }
 
         /// <summary>値を持つ項目は、どれも BVE を閉じると ini の値に戻ります。</summary>
         public const string Persist = "session";
@@ -195,7 +248,7 @@ namespace BveShadow.Core
                 "季節とシナリオの時刻から、太陽の高さと向きを決めます。"),
             Choice(ShadowGroup, LevelBasic, 40, Prefix + ".quality", "影の画質", "Quality",
                 new[] { "低", "中", "高", "最高" }, new[] { "low", "medium", "high", "ultra" }, "中", RuntimeCondition.Enabled,
-                "高いほど遠くまで影を出し、重くなります。"),
+                "高いほど近くの影が細かく、小さな物まで影が付き、重くなります。どの段も描画距離まで影を出します。"),
 
             // ---- 基本 (前照灯と灯り) ----
             // 「車両に合わせる」は車両の状態 (ATS のパネルの値など) に従います。状態の分からない車両では、今のビームのままです (車両の仕様 9.4)。
@@ -209,6 +262,9 @@ namespace BveShadow.Core
                 "物の隅や根元、軒下をやわらかく暗くします (AO)。"),
             Switch(ShadowGroup, 120, Prefix + ".behind", "後ろの建物の影も出す", "ShadowBackDistance", 0f, 150f,
                 "少し重くなります。"),
+            Choice(ShadowGroup, LevelDetail, 125, Prefix + ".far", "遠くの影", "FarShadow",
+                new[] { "描画距離まで", "出さない" }, new[] { "auto", "off" }, "描画距離まで", RuntimeCondition.Enabled,
+                "近くの影の先も、描画距離まで影を出します。出さないと少し軽くなります。"),
             Switch(ShadowGroup, 130, Prefix + ".station", "駅では影を薄くする", "StationShadow", 1f, 0.5f,
                 "屋根のある駅が暗くなりすぎないよう、ホームでは影を薄くします。"),
             Choice(ShadowGroup, LevelDetail, 140, Prefix + ".fake", "床下の疑似影", "FakeShadows",
@@ -352,6 +408,9 @@ namespace BveShadow.Core
         {
             if (key == HeadlightFollowKey) return settings.HeadlightControlByBveShadow ? "false" : "true";
             if (key == VehicleLampChoiceKey) return "vehicle";
+            // FarShadow は 2 つの値 (使うかどうかと奥の距離) で持つので、ini に書く形 (auto、off、距離) に戻します。
+            if (key == "FarShadow")
+                return !settings.FarShadowEnabled ? "off" : settings.FarShadowDistance > 0 ? Text(settings.FarShadowDistance) : "auto";
             return Readers.GetOrAdd(key, k => new TrialSetting(k, k, null, null)).Read(settings);
         }
 

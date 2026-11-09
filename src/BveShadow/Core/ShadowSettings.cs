@@ -1142,8 +1142,8 @@ namespace BveShadow.Core
             return result;
         }
 
-        /// <summary>Quality がまとめて決める個別の項目のキーです。</summary>
-        private static readonly string[] QualityKeys = { "Cascades", "CascadeUpdateInterval", "ReceiverMinPixels", "AoDistance", "StaticCacheMargin", "FarCacheMargin", "ReceiverBatchDistance" };
+        /// <summary>Quality がまとめて決める個別の項目のキーです。運転中に影の画質を選ぶと、これらの行を設定ファイルから外して読みます (Overlay)。</summary>
+        internal static readonly string[] QualityKeys = { "Cascades", "CascadeUpdateInterval", "ReceiverMinPixels", "AoDistance", "StaticCacheMargin", "FarCacheMargin", "ReceiverBatchDistance" };
 
         /// <summary>天候の次の候補です (route → clear → overcast → route)。</summary>
         public static WeatherKind NextWeather(WeatherKind weather)

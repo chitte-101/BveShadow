@@ -107,8 +107,9 @@ namespace BveShadow
             VisualToolV2 = VisualToolBridge.IsV2;
             if (VisualToolV2)
             {
-                VisualToolBridge.RegisterGroup(RuntimeItemCatalog.ShadowGroup, RuntimeItemCatalog.ShadowGroupLabel, RuntimeItemCatalog.ShadowGroupOrder);
-                VisualToolBridge.RegisterGroup(RuntimeItemCatalog.LightsGroup, RuntimeItemCatalog.LightsGroupLabel, RuntimeItemCatalog.LightsGroupOrder);
+                // 組は項目より先に登録します。登録しないと、新しい hub では組のページの題が id のままになり、並びも変わります。
+                foreach (RuntimeGroup group in RuntimeItemCatalog.Groups)
+                    VisualToolBridge.RegisterGroup(group.Id, group.Label, group.Order);
             }
 
             int count = 0;
@@ -285,10 +286,14 @@ namespace BveShadow
             if (PendingReset)
             {
                 PendingReset = false;
+                // 戻すのは運転中に変えたキーだけなので、その中に影マップに関わるキーがあるときだけ影マップを描き直します。
+                bool redraw = false;
+                foreach (KeyValuePair<string, string> pair in RuntimeOverrides)
+                    if (RuntimeItemCatalog.TouchesShadowMap(pair.Key)) redraw = true;
                 RuntimeOverrides.Clear();
                 Settings.CopyFrom(FileSettings);
                 RuntimeBase = FileBase;
-                Renderer.InvalidateCascadeCache();
+                if (redraw) Renderer.RedrawShadowMaps();
                 UpdateProfileActivation();
                 Log.Write("運転中に変えた値を、設定ファイルの値に戻しました。");
             }
@@ -317,6 +322,7 @@ namespace BveShadow
             if (PendingOverrides.Count == 0) { PublishTrialSettings(); return; }
 
             var changes = new List<string>();
+            bool redrawMaps = RuntimeItemCatalog.TouchesShadowMaps(PendingOverrides.Keys);
             foreach (KeyValuePair<string, string> pair in PendingOverrides)
             {
                 RuntimeOverrides.RemoveAll(e => e.Key.Equals(pair.Key, StringComparison.OrdinalIgnoreCase));
@@ -331,8 +337,9 @@ namespace BveShadow
             foreach (string warning in warnings) Log.Write("運転中の切り替え: " + warning);
             Settings.CopyFrom(changed);
             RuntimeBase = ShadowSettings.Parse(lines, null, "route");
-            // カスケードの数やぼかしの幅が変わると影マップの範囲も変わるので、取っておいた影を描き直します。
-            Renderer.InvalidateCascadeCache();
+            // カスケードの数やぼかしの幅など、影マップに関わるキー (RuntimeItemCatalog.ShadowMapKeys) を変えたときだけ、取っておいた影を描き直します。
+            // 色温度や前照灯の色のようなキーでは描き直しません。遠景の影マップは、描き直す間も今の 1 枚を出したままにします。
+            if (redrawMaps) Renderer.RedrawShadowMaps();
             Log.Write("運転中に切り替えました: " + string.Join("、", changes));
             // 路線の指定 (RouteProfile) の入り切りです。区間の状態は設定とは別に持つので、ほかの切り替えでは消えません。
             UpdateProfileActivation();

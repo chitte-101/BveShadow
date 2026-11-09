@@ -154,10 +154,24 @@ namespace BveShadow.Rendering
         {
             FarValid = false;
             FarBuilding = false;
+            FarRedrawPending = false;
             FarTracked = false;
             FarRadius = 0;
             Array.Clear(FarTileStale, 0, FarTileCount);
             Array.Clear(FarBuildStale, 0, FarTileCount);
+        }
+
+        /// <summary>設定を変えたので、描き上がった 1 枚 (FarStatic) を出したまま、次に描けるフレームで描き直しを始めるかどうかです。</summary>
+        private bool FarRedrawPending;
+
+        /// <summary>
+        /// 遠景の影マップを、今の 1 枚 (FarStatic) を出したまま描き直します (もう 1 枚へ描き、描き終えたら入れ替えます)。
+        /// 描き上がった 1 枚が無ければ、捨てて描き直すのと同じです。
+        /// </summary>
+        private void RequestFarRedraw()
+        {
+            if (FarValid) FarRedrawPending = true;
+            else InvalidateFar();
         }
 
         /// <summary>
@@ -251,9 +265,9 @@ namespace BveShadow.Rendering
             if (FarBuilding)
             {
                 // 描いている間にズームや描画距離で要る半径が変わったら、描き直しをやり直します。
-                if (radius != FarBuildRadius) start = true;
+                if (radius != FarBuildRadius || FarRedrawPending) start = true;
             }
-            else if (!FarValid || radius != FarRadius)
+            else if (!FarValid || radius != FarRadius || FarRedrawPending)
             {
                 start = true;
             }
@@ -280,6 +294,7 @@ namespace BveShadow.Rendering
                 FarBuildFrames = 0;
                 Array.Clear(FarBuildStale, 0, FarTileCount);
                 FarBuilding = true;
+                FarRedrawPending = false;
                 FarRebuildsSinceLog++;
             }
 

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using BveShadow.Core;
+using BveShadow.Core.Profile;
 using Xunit;
 
 namespace BveShadow.Tests
@@ -59,7 +60,7 @@ namespace BveShadow.Tests
             {
                 // Unregister("bveshadow") でまとめて消せるように、id の頭はどれも bveshadow です。
                 Assert.True(item.Id == RuntimeItemCatalog.Prefix || item.Id.StartsWith(RuntimeItemCatalog.Prefix + ".", StringComparison.Ordinal), item.Id);
-                Assert.Contains(item.Group, new[] { RuntimeItemCatalog.ShadowGroup, RuntimeItemCatalog.LightsGroup });
+                Assert.Contains(item.Group, RuntimeItemCatalog.Groups.Select(g => g.Id));
                 Assert.InRange(item.Level, RuntimeItemCatalog.LevelBasic, RuntimeItemCatalog.LevelNumbers);
                 Assert.False(string.IsNullOrWhiteSpace(item.Label), item.Id);
             }
@@ -80,17 +81,17 @@ namespace BveShadow.Tests
         [Fact]
         public void PagesHaveTheDesignedRows()
         {
-            // 細かい調整 > 影と光 は 12 項目と「設定ファイルの値に戻す」、前照灯と灯り は 4 項目です (設定の設計 6.7。急行灯・尾灯の光と車両の灯火の指定は、車両に指定があるときだけ出ます)。
-            Assert.Equal(12, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelDetail && x.Kind != RuntimeItemKind.Action));
+            // 細かい調整 > 影と光 は 13 項目 (遠くの影を含む) と「設定ファイルの値に戻す」、前照灯と灯り は 4 項目です (設定の設計 6.7。急行灯・尾灯の光と車両の灯火の指定は、車両に指定があるときだけ出ます)。
+            Assert.Equal(13, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelDetail && x.Kind != RuntimeItemKind.Action));
             Assert.Equal(RuntimeItemKind.Action, RuntimeItemCatalog.Find(RuntimeItemCatalog.ResetId).Kind);
             Assert.Equal(new[] { "bveshadow.lights", "bveshadow.headcolor", "bveshadow.marker", "bveshadow.vehicle" },
                 Items.Where(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelDetail).OrderBy(x => x.Order).Select(x => x.Id).ToArray());
             // 数値で調整は、影と光が 27 行、前照灯と灯りが 5 行です。
             Assert.Equal(27, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
             Assert.Equal(5, Items.Count(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
-            // 古い hub (版 1) に渡す項目は、今までの 20 項目から運転台の 2 項目を 1 つにした 19 項目です。
+            // 古い hub (版 1) に渡す項目は、今までの 20 項目から運転台の 2 項目を 1 つにした 19 項目に、遠くの影を足した 20 項目です。
             // 車両に指定があるときだけの 2 行は、版 1 の hub では隠せないので渡しません (RuntimeControls.RegisterVisualToolItems)。
-            Assert.Equal(19, Items.Count(x => x.Level <= RuntimeItemCatalog.LevelDetail
+            Assert.Equal(20, Items.Count(x => x.Level <= RuntimeItemCatalog.LevelDetail
                 && (x.Kind == RuntimeItemKind.Toggle || x.Kind == RuntimeItemKind.Choice)
                 && x.Condition != RuntimeCondition.VehicleRead && x.Condition != RuntimeCondition.VehicleLampsRead));
         }
@@ -543,6 +544,74 @@ namespace BveShadow.Tests
             foreach (RuntimeItem item in Items.Where(x => x.Kind != RuntimeItemKind.Action))
                 Assert.Equal(RuntimeItemCatalog.Persist, RuntimeItemCatalog.PersistOf(item));
             Assert.Equal("session", RuntimeItemCatalog.Persist);
+        }
+
+        [Fact]
+        public void GroupsAreRegisteredBetweenMotionBlurAndVolume()
+        {
+            // 組は bveshadow (影と光) と lights (前照灯と灯り) の 2 つで、どの項目もそのどちらかに入ります。
+            Assert.Equal(new[] { "bveshadow", "lights" }, RuntimeItemCatalog.Groups.Select(g => g.Id).ToArray());
+            Assert.Equal(new[] { "影と光", "前照灯と灯り" }, RuntimeItemCatalog.Groups.Select(g => g.Label).ToArray());
+            foreach (RuntimeItem item in Items)
+                Assert.Contains(item.Group, RuntimeItemCatalog.Groups.Select(g => g.Id));
+            // 並びの順は、BVE Visual Tool のモーションブラー (30) と音量 (60) の間で、表の順に大きくなります。
+            int previous = 30;
+            foreach (RuntimeGroup group in RuntimeItemCatalog.Groups)
+            {
+                Assert.True(group.Order > previous, group.Id);
+                previous = group.Order;
+            }
+            Assert.True(previous < 60);
+        }
+
+        [Fact]
+        public void FarShadowRowSitsBetweenBehindAndStation()
+        {
+            RuntimeItem far = RuntimeItemCatalog.Find("bveshadow.far");
+            Assert.Equal("遠くの影", far.Label);
+            Assert.Equal("FarShadow", far.Key);
+            Assert.Equal(RuntimeItemCatalog.LevelDetail, far.Level);
+            Assert.Equal(125, far.Order);
+            Assert.True(RuntimeItemCatalog.Find("bveshadow.behind").Order < far.Order && far.Order < RuntimeItemCatalog.Find("bveshadow.station").Order);
+            Assert.Equal(new[] { "描画距離まで", "出さない" }, far.Steps);
+
+            Assert.Equal(0, RuntimeItemCatalog.ChoiceIndex(far, Reader(ShadowSettings.Default)));
+            Assert.Equal(1, RuntimeItemCatalog.ChoiceIndex(far, Reader(new[] { "FarShadow = off" })));
+            // 距離で書いたときは、どの段にも当たりません (hub は「—」と出します)。
+            Assert.Equal("800", RuntimeItemCatalog.ReadValue(ShadowSettings.Parse(new[] { "FarShadow = 800" }, null), "FarShadow"));
+            Assert.Equal(-1, RuntimeItemCatalog.ChoiceIndex(far, Reader(new[] { "FarShadow = 800" })));
+
+            List<KeyValuePair<string, string>> off = RuntimeItemCatalog.ChoiceChanges(far, 1, Reader(ShadowSettings.Default));
+            Assert.False(ShadowSettings.Parse(Lines(off), null).FarShadowEnabled);
+            List<KeyValuePair<string, string>> on = RuntimeItemCatalog.ChoiceChanges(far, 0, Reader(new[] { "FarShadow = off" }));
+            Assert.True(ShadowSettings.Parse(Lines(on), null).FarShadowEnabled);
+        }
+
+        [Fact]
+        public void QualityHelpSaysEveryLevelReachesTheDrawDistance()
+        {
+            string help = RuntimeItemCatalog.Find("bveshadow.quality").Help;
+            Assert.Contains("描画距離まで", help);
+            Assert.DoesNotContain("遠くまで", help);
+        }
+
+        [Fact]
+        public void ShadowMapKeysCoverQualityAndFarKeys()
+        {
+            // 影の画質がまとめて決めるキーと、遠景の影マップのキー (Far で始まるもの) を変えたら、影マップを描き直します。
+            foreach (string key in ShadowSettings.QualityKeys)
+                Assert.True(RuntimeItemCatalog.TouchesShadowMap(key), key);
+            foreach (string key in IniKeyCatalog.All.Select(k => k.Name).Where(n => n.StartsWith("Far", StringComparison.Ordinal) || n.StartsWith("OwnTrain", StringComparison.Ordinal)))
+                Assert.True(RuntimeItemCatalog.TouchesShadowMap(key), key);
+            Assert.True(RuntimeItemCatalog.TouchesShadowMap("Quality"));
+            Assert.True(RuntimeItemCatalog.TouchesShadowMap("softness"));
+            // どれも設定のキーです。
+            foreach (string key in RuntimeItemCatalog.ShadowMapKeys)
+                Assert.True(IniKeyCatalog.Contains(key), key);
+            // 影マップに関わらないキーでは描き直しません (TS HUD で色温度を変えても、遠くの影は描き直されません)。
+            Assert.False(RuntimeItemCatalog.TouchesShadowMaps(new[] { "Temperature", "HeadlightColor", "Weather", "SunSeason", "Bloom", RuntimeItemCatalog.HeadlightFollowKey }));
+            Assert.True(RuntimeItemCatalog.TouchesShadowMaps(new[] { "Temperature", "Resolution" }));
+            Assert.False(RuntimeItemCatalog.TouchesShadowMaps(null));
         }
     }
 }

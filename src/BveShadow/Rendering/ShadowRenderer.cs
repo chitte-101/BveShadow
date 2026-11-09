@@ -116,13 +116,31 @@ namespace BveShadow.Rendering
         /// <summary>取っておいた影マップと、間引くための影マップの範囲を捨て、次のフレームですべて描き直します。</summary>
         public void InvalidateCascadeCache()
         {
+            ClearNearCache();
+            InvalidateFar();
+        }
+
+        /// <summary>
+        /// 運転中に影マップに関わる設定を変えたときに呼びます。手前のカスケードは捨てて次のフレームで描き直し、
+        /// 遠景の影マップは描き上がった 1 枚 (FarStatic) を出したまま、もう 1 枚 (FarBuild) へ描き直して入れ替えます。
+        /// 遠くの影が消えたり、薄い所から濃くなったりしないようにするためです。
+        /// 解像度やカスケードの数を変えて影マップの面を作り直すときは、遠景の影マップも面ごと作り直します (描き上がるまで遠くの影は出ません)。
+        /// </summary>
+        public void RedrawShadowMaps()
+        {
+            ClearNearCache();
+            RequestFarRedraw();
+        }
+
+        /// <summary>手前のカスケードの、取っておいた影マップと間引くための範囲を捨てます。</summary>
+        private void ClearNearCache()
+        {
             Array.Clear(CachedFitValid, 0, CachedFitValid.Length);
             Array.Clear(StaticValid, 0, StaticValid.Length);
             Array.Clear(ShadowTileSynced, 0, ShadowTileSynced.Length);
             Array.Clear(StaticStale, 0, StaticStale.Length);
             Array.Clear(StaleLinks, 0, StaleLinks.Length);
             Array.Clear(SliceTracked, 0, SliceTracked.Length);
-            InvalidateFar();
         }
 
         // ---- 地下で省く処理 (仕様 6.8) ----

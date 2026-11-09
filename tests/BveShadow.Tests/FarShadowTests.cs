@@ -7,7 +7,7 @@ using Xunit;
 
 namespace BveShadow.Tests
 {
-    /// <summary>遠景の影マップと、遠くまで影を重ねる受け手の計算 (FarShadowMath) と、中心のずれた投影の視野の判定の試験です。</summary>
+    /// <summary>遠景の影マップと、その影マップを引く受け手の計算 (FarShadowMath) と、中心のずれた投影の視野の判定の試験です。</summary>
     public class FarShadowTests
     {
         // 利用者の運転台の投影 (2026-10 の調査データ) です。横 2、縦 2.7119、中心のずれ M31 0.139、M32 0.4545。
