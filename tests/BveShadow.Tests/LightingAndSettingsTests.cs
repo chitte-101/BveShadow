@@ -376,7 +376,7 @@ namespace BveShadow.Tests
         [InlineData("low", 3, 200f, 1.2f, 60f)]
         [InlineData("medium", 3, 200f, 1.15f, 120f)]
         [InlineData("high", 4, 450f, 1.15f, 120f)]
-        [InlineData("ultra", 4, 450f, 1.1f, 200f)]
+        [InlineData("ultra", 4, 600f, 1.1f, 200f)]
         public void QualityLevelsSetPerformanceKnobs(string quality, int cascades, float farthest, float farMargin, float batchDistance)
         {
             var warnings = new List<string>();
@@ -392,6 +392,26 @@ namespace BveShadow.Tests
             Assert.True(settings.FarShadowEnabled);
             Assert.Equal(farMargin, settings.FarCacheMargin);
             Assert.Equal(batchDistance, settings.ReceiverBatchDistance);
+        }
+
+        /// <summary>
+        /// どの段階も、いちばん手前のカスケード (線路や自列車の影) が 37c3106 の同じ段階より広く (粗く) ならず、
+        /// カスケードで細かく出す範囲が 37c3106 より短くならないことを確かめます。
+        /// 37c3106 の分け方は low 15・45・120、medium 20・60・200、high 20・60・180・450、ultra 20・60・200・600 m です。
+        /// </summary>
+        [Theory]
+        [InlineData("low", 15f, 120f)]
+        [InlineData("medium", 20f, 200f)]
+        [InlineData("high", 20f, 450f)]
+        [InlineData("ultra", 20f, 600f)]
+        public void QualityCascadesAreNotCoarserThanBefore(string quality, float nearBefore, float lastBefore)
+        {
+            var warnings = new List<string>();
+            ShadowSettings settings = ShadowSettings.Parse(new[] { "[Shadow]", "Quality = " + quality }, warnings);
+
+            Assert.Empty(warnings);
+            Assert.True(settings.CascadeDistances[0] <= nearBefore);
+            Assert.True(settings.CascadeDistances[settings.CascadeDistances.Count - 1] >= lastBefore);
         }
 
         [Fact]

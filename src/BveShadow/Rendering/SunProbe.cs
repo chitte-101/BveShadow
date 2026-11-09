@@ -67,11 +67,13 @@ namespace BveShadow.Rendering
         /// <summary>判定結果を読み戻せた回数です。新しい値が来たかを見分けるのに使います。</summary>
         public int ReadCount { get; private set; }
 
-        // GPU を待たずに読むため、書き出した直後に、結果を読み戻し用の面 (システムメモリ) へ写す処理 (GetRenderTargetData) を積み、
-        // そのすぐあとに印 (イベントのクエリ) を置きます。印が終わっていれば写しも終わっているので、そのときだけ面を開いて読みます。
-        // 前は印を先に置いて、写しは次のフレームの初めに積んでいました。それだと写しが、そのフレームまでに積んだ GPU の処理を
+        // GPU を待たずに読むため、書き出した直後に、結果を読み戻し用の 1 画素の面へ写す処理を積み、そのすぐあとに印 (イベントのクエリ) を置きます。
+        // 印が終わっていれば写しも終わっているので、そのときだけ面を開いて読みます。
+        // 37c3106 は印を先に置いて、写しは次のフレームの初めに積んでいました。それだと写しが、そのフレームまでに積んだ GPU の処理を
         // すべて待つので、6 フレームに 1 回 1 ms ほど CPU が止まっていました。
-        // 写しを書き出しの直後に積むのは、写しの中で CPU を待たせる装置があっても、待つのがこのフレームの判定までで済むようにするためです。
+        // 写しは、開ける描画先 (lockable の render target) への StretchRect で、GPU の中だけで済みます。システムメモリの面への
+        // GetRenderTargetData は、写しのところで GPU の描画を止めました (計測では 6 フレームに 1 回 0.3〜1 ms)。
+        // 開ける描画先を作れない装置や、StretchRect が通らない装置では、GetRenderTargetData に戻します (PollViaTarget)。
         private Query PollQuery;
         private bool PollIssued;
 
@@ -99,6 +101,17 @@ namespace BveShadow.Rendering
         }
 
         private const int LockReadOnly = 0x10;
+        private const int LockDoNotWait = 0x4000;
+        private const int WasStillDrawing = unchecked((int)0x8876021C);
+
+        /// <summary>読み戻し用の面が、開ける描画先 (StretchRect で写す) かどうかです。偽ならシステムメモリの面 (GetRenderTargetData で写す) です。</summary>
+        private bool PollViaTarget = true;
+
+        /// <summary>印が終わったのに、開ける描画先がまだ使用中 (D3DERR_WASSTILLDRAWING) と言われ続けたフレーム数です。</summary>
+        private int PollBusyFrames;
+
+        /// <summary>この数のフレームのあいだ使用中と言われ続けたら、待って開きます (判定が止まったままにならないように)。</summary>
+        private const int PollBusyLimit = 30;
         private LockRectDelegate PollLock;
         private UnlockRectDelegate PollUnlock;
         private IntPtr PollSurfacePointer;
@@ -140,6 +153,8 @@ namespace BveShadow.Rendering
             // 積んだ写しは、前の装置の物なので捨てます。
             PollIssued = false;
             PollUnsupported = false;
+            PollViaTarget = true;
+            PollBusyFrames = 0;
             if (dispose) Shader?.Dispose();
             Shader = null;
         }
@@ -156,9 +171,21 @@ namespace BveShadow.Rendering
             try
             {
                 if (!PollQuery.CheckStatus(false)) return;
+                if (PollSurfacePointer == IntPtr.Zero || PollLock is null)
+                {
+                    PollIssued = false;
+                    return;
+                }
+                // 開ける描画先は、印が終わっていても装置が使用中と言うことがあります。そのときは待たずに次のフレームでもう一度開きます。
+                bool wait = !PollViaTarget || PollBusyFrames >= PollBusyLimit;
+                int result = PollLock(PollSurfacePointer, out LockedRect locked, IntPtr.Zero, wait ? LockReadOnly : LockReadOnly | LockDoNotWait);
+                if (result == WasStillDrawing)
+                {
+                    PollBusyFrames++;
+                    return;
+                }
+                PollBusyFrames = 0;
                 PollIssued = false;
-                if (PollSurfacePointer == IntPtr.Zero || PollLock is null) return;
-                int result = PollLock(PollSurfacePointer, out LockedRect locked, IntPtr.Zero, LockReadOnly);
                 if (result < 0) Marshal.ThrowExceptionForHR(result);
                 try
                 {
@@ -177,15 +204,24 @@ namespace BveShadow.Rendering
             }
             catch (Exception)
             {
-                // 読めないときは、地上として扱い続けます (局所光は夜だけ点きます)。運転台は日なた、覆いは無しとみなします。
-                PollUnsupported = true;
-                AboveGround = 1f;
-                Open = 1f;
-                CabSun = 1f;
-                CoveredAbove = 0f;
-                // 覆いの判定にも「覆い無し」を 1 回渡し、地下とみなしたまま残らないようにします。
-                ReadCount++;
+                GiveUpPoll();
             }
+        }
+
+        /// <summary>
+        /// 読み戻しができないときに、以後は読み戻さず、地上として扱い続けます (局所光は夜だけ点きます)。運転台は日なた、覆いは無しとみなします。
+        /// 写しを積むとき (IssuePoll) と読むとき (Poll) のどちらで失敗しても同じにします。最後に読んだ値 (トンネルの中なら地下) のまま残さないためです。
+        /// </summary>
+        private void GiveUpPoll()
+        {
+            PollUnsupported = true;
+            PollIssued = false;
+            AboveGround = 1f;
+            Open = 1f;
+            CabSun = 1f;
+            CoveredAbove = 0f;
+            // 覆いの判定にも「覆い無し」を 1 回渡し、地下とみなしたまま残らないようにします。
+            ReadCount++;
         }
 
         /// <summary>
@@ -202,22 +238,55 @@ namespace BveShadow.Rendering
             {
                 Surface source = ProbeSurfaces[Current];
                 if (source is null) return;
-                if (PollSurface is null) CreatePollSurface(device);
-                device.GetRenderTargetData(source, PollSurface);
+                if (PollViaTarget)
+                {
+                    try
+                    {
+                        if (PollSurface is null) CreatePollSurface(device);
+                        device.StretchRectangle(source, PollSurface, TextureFilter.None);
+                    }
+                    catch (SlimDXException)
+                    {
+                        // 開ける描画先を作れないか、StretchRect が通らない装置です。システムメモリの面と GetRenderTargetData に戻します。
+                        ReleasePollSurface();
+                        PollViaTarget = false;
+                    }
+                }
+                if (!PollViaTarget)
+                {
+                    if (PollSurface is null) CreatePollSurface(device);
+                    device.GetRenderTargetData(source, PollSurface);
+                }
+                PollBusyFrames = 0;
                 if (PollQuery is null) PollQuery = new Query(device, QueryType.Event);
                 PollQuery.Issue(Issue.End);
                 PollIssued = true;
             }
             catch (Exception)
             {
-                PollUnsupported = true;
+                GiveUpPoll();
             }
         }
 
-        /// <summary>読み戻し用の 1 画素の面 (システムメモリ) と、それを開く口を用意します。最初の読み戻しの前に 1 回だけ作ります。</summary>
+        /// <summary>読み戻し用の面を手放します (開ける描画先からシステムメモリの面へ切り替えるとき)。</summary>
+        private void ReleasePollSurface()
+        {
+            PollSurface?.Dispose();
+            PollSurface = null;
+            PollSurfacePointer = IntPtr.Zero;
+            PollLock = null;
+            PollUnlock = null;
+        }
+
+        /// <summary>
+        /// 読み戻し用の 1 画素の面と、それを開く口を用意します。最初の読み戻しの前に 1 回だけ作ります。
+        /// PollViaTarget なら開ける描画先 (既定のプールなので、装置を失ったときに手放します)、そうでなければシステムメモリの面です。
+        /// </summary>
         private void CreatePollSurface(Device device)
         {
-            Surface surface = Surface.CreateOffscreenPlain(device, 1, 1, Format.A8R8G8B8, Pool.SystemMemory);
+            Surface surface = PollViaTarget
+                ? Surface.CreateRenderTarget(device, 1, 1, Format.A8R8G8B8, MultisampleType.None, 0, true)
+                : Surface.CreateOffscreenPlain(device, 1, 1, Format.A8R8G8B8, Pool.SystemMemory);
             try
             {
                 IntPtr pointer = surface.ComPointer;

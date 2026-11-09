@@ -1963,7 +1963,7 @@ namespace BveShadow.Rendering
             device.SetTexture(4, GlassDepthAtlas);
             // 遠景の影マップです。端からはみ出したタップは Clamp で端のテクセルを引きます (シェーダーは位置を抑えません)。
             SetSampler(device, 5, TextureFilter.Point, TextureAddress.Clamp);
-            device.SetTexture(5, FarActive && FarValid ? FarStaticTexture : null);
+            device.SetTexture(5, FarSampling ? FarStaticTexture : null);
 
             UploadReceiverFrameConstants(device, scene, debugView);
             float[] receiverBias = ReceiverBiasConstant;
@@ -1985,8 +1985,10 @@ namespace BveShadow.Rendering
             device.SetVertexShaderConstant(8, bveLight);
 
             float lastNear = Settings.CascadeDistances[CascadeCount - 1];
-            // 遠景の影マップを使うときは、描画距離 (Dfar) まで影を重ねます。半透明パスの記録は、今までどおり最後のカスケードまでです。
-            float maxDistance = FarActive ? FarDistance : lastNear;
+            // 遠景の影マップを引くときは、描画距離 (Dfar) まで影を重ねます。半透明パスの記録 (ガラスなど) も同じ距離までです
+            // (枠だけ暗くなってガラスが明るく残り、最後のカスケードをまたいだときにガラスにだけ急に影が付かないように)。
+            // 遠景の影マップが描き上がるまでの間と地下の芯では、影は最後のカスケードの手前で消えるので、そこまでしか描きません。
+            float maxDistance = FarSampling ? FarDistance : lastNear;
             var state = new ReceiverDrawState
             {
                 Cull = (Cull)(-1),
@@ -2018,7 +2020,7 @@ namespace BveShadow.Rendering
                     // まとめて描くときは、半透明パスの記録を最後に記録の順で描きます (LateDraws)。
                     if (batching || !model.HasLateSubset) continue;
                     if (model.MeshDisposed || draw.IsSignalGlare) continue;
-                    DrawLateReceiver(device, in draw, drawIndex, scene, lastNear, minPixels, pixelScale, minPixelsFrom, ref state);
+                    DrawLateReceiver(device, in draw, drawIndex, scene, maxDistance, minPixels, pixelScale, minPixelsFrom, ref state);
                     continue;
                 }
                 if (model.MeshDisposed || !model.CanReceive || draw.IsSignalGlare) continue;
@@ -2051,19 +2053,19 @@ namespace BveShadow.Rendering
                     int drawIndex = LateDraws[k];
                     ref readonly DrawRecord draw = ref records[drawIndex];
                     if (draw.Model.MeshDisposed || draw.IsSignalGlare) continue;
-                    DrawLateReceiver(device, in draw, drawIndex, scene, lastNear, minPixels, pixelScale, minPixelsFrom, ref state);
+                    DrawLateReceiver(device, in draw, drawIndex, scene, maxDistance, minPixels, pixelScale, minPixelsFrom, ref state);
                 }
             }
 
             LastReceiverDraws = state.Draws;
         }
 
-        /// <summary>半透明パスの記録 (2 回目の面を持つ物) を、最後のカスケードまで 1 つずつ描きます。</summary>
-        private void DrawLateReceiver(Device device, in DrawRecord draw, int drawIndex, in SceneState scene, float lastNear,
+        /// <summary>半透明パスの記録 (2 回目の面を持つ物) を、影を重ねる距離 (maxDistance) まで 1 つずつ描きます。</summary>
+        private void DrawLateReceiver(Device device, in DrawRecord draw, int drawIndex, in SceneState scene, float maxDistance,
             float minPixels, float pixelScale, float minPixelsFrom, ref ReceiverDrawState state)
         {
             BoundingSphere bounds = DrawBounds[drawIndex];
-            if (!SceneView.Intersects(in bounds, lastNear)) return;
+            if (!SceneView.Intersects(in bounds, maxDistance)) return;
             float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
             float weight = FarShadowMath.ReceiverSizeWeight(bounds.Radius, distance, pixelScale, minPixels, minPixelsFrom);
             if (!(weight > 0.001f)) return;
@@ -2675,8 +2677,8 @@ namespace BveShadow.Rendering
             }
             SetPixelConstant(device, 0, p.M11, p.M22, p.M31 * p.M34, p.M32 * p.M34);
             float radius = Settings.AoRadius;
-            // 0.35 倍から AoDistance まで、なめらかに薄めます (カメラからのまっすぐな距離で)。
-            SetPixelConstant(device, 1, radius, radius * 0.05f, Settings.AoDistance * 0.35f, Settings.AoDistance);
+            // AoFadeStartShare 倍から AoDistance まで、なめらかに薄めます (カメラからのまっすぐな距離で)。
+            SetPixelConstant(device, 1, radius, radius * 0.05f, Settings.AoDistance * AoFadeStartShare, Settings.AoDistance);
             SetPixelConstant(device, 2, 1f / MaskWidth, 1f / MaskHeight, MaskWidth, MaskHeight);
             // 画面のテクスチャ座標から、奥行きの画像の座標への変換です。画面の画素 i が、奥行きの画像の画素
             // i - ビューポートの左端 + 広げた幅 に重なります。
@@ -2724,6 +2726,13 @@ namespace BveShadow.Rendering
 
         /// <summary>AO の奥行きで、小さい物 (ReceiverMinPixels より小さく映る物) も省かない距離の、AoDistance に対する割合です。</summary>
         private const float AoKeepSmallShare = 0.6f;
+
+        /// <summary>
+        /// AO を薄め始める距離の、AoDistance に対する割合です。そこから AoDistance まで smoothstep で薄めます。
+        /// 0.6 倍から一様に薄めていた 37c3106 と比べて、0.6 倍の所で 9 割、0.75 倍の所で 5 割の濃さです (0.35 倍からにすると、中ほどの AO が 3〜7 割に弱まりました)。
+        /// 帯の中のいちばん急な所の傾きは AoDistance あたり 3 で、37c3106 の一様な薄め方 (2.5、ただし両端で折れます) と同じくらいです。
+        /// </summary>
+        private const float AoFadeStartShare = 0.5f;
 
         /// <summary><see cref="PassesAoRecord"/> のうち、包み球の条件です。記録そのものは読まず、DrawBounds で見ます。</summary>
         private bool PassesAoBounds(int drawIndex, in SceneState scene, in ViewCull guardView, float minPixels, float pixelScale)
@@ -2973,7 +2982,7 @@ namespace BveShadow.Rendering
             // 遠景の影マップの値 (c38〜c43) と、影を薄めていく範囲です (遠景の影マップを使うときは描画距離の手前、使わないときは最後のカスケードの手前)。
             // 深度の許容差を、カスケードの中で距離とともに次のカスケード (最後は遠景の影マップ) の値へ寄せるのは、シェーダーが c17、c27、c42、c43 から求めます
             // (CascadeBands.NextBias と同じ式です)。境界で値が跳ばないので、朝夕の低い太陽でも、影の先や接地する所が境界で跳びません。
-            UploadFarConstants(device, count, out float fadeStart, out float fadeEnd);
+            UploadFarConstants(device, count, out float fadeStart, out float fadeEnd, out float fadeMode);
             // 駅のホームの範囲では、影を StationShadow の倍率まで薄くします (屋根の下の構内が暗くなりすぎないように)。
             // 区間の StrengthScale も掛けます。影マップを省く芯では 0 です (TrainFrame.ShadowStrength)。
             float strength = Frame.ShadowStrength;
@@ -3005,9 +3014,9 @@ namespace BveShadow.Rendering
             float dark = Settings.CabIlluminanceDark;
             // 太陽が地平線に近づいたら影を弱め、沈んだら出しません。夜のシナリオ向けです。
             SetPixelConstant(device, 31, dark, dark * 0.2f, cab, DaylightFactor(scene));
-            // y: 遠景の影マップを使うときは 1、その奥が描画距離かフォグの終わりなら 2 です。2 のときは、その奥に物は無いので、奥で薄めるのは落ちた影だけにします。
-            // 太陽に背を向けた面の暗化と照らし直しは、重ね描きする所まで同じ強さです。
-            SetPixelConstant(device, 32, Settings.CascadeBlend, FarActive ? (FarSceneEdge ? 2 : 1) : 0, 0, 0);
+            // y: 遠景の影マップを引くときは 1、その奥が描画距離かフォグの終わりなら 2 です (UploadFarConstants が決めます)。2 のときは、その奥に物は無いので、
+            // 奥で薄めるのは落ちた影だけにします。太陽に背を向けた面の暗化と照らし直しは、重ね描きする所まで同じ強さです。
+            SetPixelConstant(device, 32, Settings.CascadeBlend, fadeMode, 0, 0);
             // 地上らしさに重ねる区間の Underground (K_U、C_U) です。区間の外は 1 と 0 で、SunProbe の判定のままです。
             SetPixelConstant(device, 36, Frame.SunlitK, Frame.SunlitC, 0, 0);
             // カスケードごとの、影を引いてよいかどうかです。芯を出て作り直している間は、まだ作っていないカスケードで影を出しません。

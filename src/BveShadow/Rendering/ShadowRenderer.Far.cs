@@ -21,10 +21,12 @@ namespace BveShadow.Rendering
     // - 描き直すときは、もう 1 枚 (FarBuild) へ 4 × 4 の小さな四角ずつ、1 フレームに FarBuildDraws 回の描画まで描き、描き終えたら入れ替えます。
     //   受け手はいつも描き上がった 1 枚 (FarStatic) を引くので、描きかけの影は見えません。
     // - 描き直しは、カメラが範囲の余白を使い切る少し前 (進む速さから見積もります)、光の向きが半テクセルぶん動いたとき、
-    //   描画距離やズームで要る半径が刻みを超えたとき、遅れて読み込まれたテクスチャがあったときに始めます。
+    //   描画距離やズームで要る半径が刻みを超えたときに始めます。
+    // - 遅れて読み込まれたテクスチャや、ChangeAlpha で影を落とすかどうかの境をまたいだ面を持つ物は、その物がかかる小さな四角だけを描き直します
+    //   (カスケードの MarkStaleCascades と同じ見分け方です)。1 枚まるごとは描き直しません。
     // - BVE が遠くに新しいブロックを描き始めると、その物がかかる小さな四角の印 (物の数とモデルの和) が変わります。
     //   2 フレーム続けて違っていたら、その四角だけを FarStatic にその場で描き直し、新しい建物にもすぐ影が付くようにします。
-    // - 地面に固定した座標系 (StableAnchor) が要ります。無ければ使わず、ログに 1 行書きます。地下の芯では描かず、芯を出て作り直し終えてから描きます。
+    // - 地面に固定した座標系 (StableAnchor) と、ほかの列車を動く物として見分けられること (CanSeparateDynamic) が要ります。無ければ使わず、ログに 1 行書きます。地下の芯では描かず、芯を出て作り直し終えてから描きます。
     // - ジャンプのあとは、描き上がった影を 0.3 秒ほどかけて濃くします。
     internal sealed partial class ShadowRenderer
     {
@@ -71,6 +73,7 @@ namespace BveShadow.Rendering
         /// <summary>遠景の影マップを作れなかったかどうかです。装置を作り直すまで使いません。</summary>
         private bool FarUnavailable;
         private bool FarLoggedNoAnchor;
+        private bool FarLoggedNoSeparation;
 
         /// <summary>このフレームで、受け手を Dfar まで描き、影の奥の薄め方を Dfar に合わせるかどうかです。</summary>
         private bool FarActive;
@@ -100,9 +103,6 @@ namespace BveShadow.Rendering
         private int FarBuildNext;
         private int FarBuildFrames;
 
-        /// <summary>描いている間に、もう一度描き直す理由 (テクスチャなど) ができたかどうかです。描き終えたらすぐ描き直します。</summary>
-        private bool FarRedrawAfterBuild;
-
         /// <summary>前に 1 枚を描き上げるのにかかったフレーム数です。描き直しを始める時機の見積もりに使います。</summary>
         private int LastFarBuildFrames = FarTileCount;
 
@@ -111,8 +111,15 @@ namespace BveShadow.Rendering
         private NVector3 FarVelocity;
         private bool FarTracked;
 
+        // 前に見た、遅れて読み込まれたテクスチャの数と、ChangeAlpha で境をまたいだ数です。増えたら、変わった物がかかる小さな四角だけに印を付けます。
         private int SeenFarTextures = -1;
         private int SeenFarAlphas = -1;
+
+        /// <summary>描き上がった 1 枚 (FarStatic) で、テクスチャやアルファが変わった物がかかるので描き直す小さな四角です。</summary>
+        private readonly bool[] FarTileStale = new bool[FarTileCount];
+
+        /// <summary>描きかけの 1 枚で、描いたあとに変わった物がかかる小さな四角です。入れ替えるときに FarTileStale へ移します。</summary>
+        private readonly bool[] FarBuildStale = new bool[FarTileCount];
 
         // 小さな四角ごとの印です。描いたときの印 (Drawn)、前のフレームの印 (Previous)、このフレームの印 (count と sum) です。
         private readonly int[] FarDrawnCount = new int[FarTileCount];
@@ -149,7 +156,15 @@ namespace BveShadow.Rendering
             FarBuilding = false;
             FarTracked = false;
             FarRadius = 0;
+            Array.Clear(FarTileStale, 0, FarTileCount);
+            Array.Clear(FarBuildStale, 0, FarTileCount);
         }
+
+        /// <summary>
+        /// このフレームで受け手が遠景の影マップを引くかどうかです。描き上がるまでの間と地下の芯では偽で、そのときは今までどおり、
+        /// 受け手を最後のカスケードまで描き、影を最後のカスケードの手前で薄めます。
+        /// </summary>
+        private bool FarSampling => FarActive && FarValid && !InSunlessCore;
 
         /// <summary>
         /// このフレームの遠景の影マップの範囲を決め、描き直しを始めるかどうかを決めます。カスケードの位置合わせのあとに呼びます。
@@ -170,6 +185,17 @@ namespace BveShadow.Rendering
                 {
                     FarLoggedNoAnchor = true;
                     Log.Write("地面に固定した座標系が取れない (StableAnchor = false か、原点から遠すぎる) ので、遠景の影マップ (FarShadow) を使いません。影は最後のカスケードまでです。");
+                }
+                if (FarValid || FarBuilding) InvalidateFar();
+                return;
+            }
+            if (!CanSeparateDynamic)
+            {
+                // ほかの列車を見分けられないと、走る列車が動かない物として焼き付き、通り過ぎたあとも影が残ります (取っておくカスケードと同じ条件です)。
+                if (!FarLoggedNoSeparation)
+                {
+                    FarLoggedNoSeparation = true;
+                    Log.Write("ほかの列車を動く物として見分けられないので、遠景の影マップ (FarShadow) を使いません。影は最後のカスケードまでです。");
                 }
                 if (FarValid || FarBuilding) InvalidateFar();
                 return;
@@ -219,12 +245,6 @@ namespace BveShadow.Rendering
             FarCenterStable = center;
             FarTracked = true;
 
-            int textures = ModelInfo.TexturesResolved;
-            int alphas = MaterialOverrides.AlphaCrossings;
-            bool materialsChanged = textures != SeenFarTextures || alphas != SeenFarAlphas;
-            SeenFarTextures = textures;
-            SeenFarAlphas = alphas;
-
             float required = sphere.Radius * Settings.FarCacheMargin;
             float radius = FarShadowMath.KeepRadius(FarBuilding ? FarBuildRadius : FarRadius, required);
             bool start = false;
@@ -232,9 +252,8 @@ namespace BveShadow.Rendering
             {
                 // 描いている間にズームや描画距離で要る半径が変わったら、描き直しをやり直します。
                 if (radius != FarBuildRadius) start = true;
-                else if (materialsChanged) FarRedrawAfterBuild = true;
             }
-            else if (!FarValid || radius != FarRadius || materialsChanged || FarRedrawAfterBuild)
+            else if (!FarValid || radius != FarRadius)
             {
                 start = true;
             }
@@ -252,7 +271,6 @@ namespace BveShadow.Rendering
 
             if (start)
             {
-                FarRedrawAfterBuild = false;
                 var fitSphere = new BoundingSphere(sphere.Center, radius);
                 NVector3 lead = ShadowMath.FitLead(FarVelocity, scene.LightRotation, sphere.Radius, radius, FitLeadFrames * 4);
                 FarBuildFit = ShadowMath.FitCascade(fitSphere, lead, scene.StableFromCamera, scene.LightRotation, FarSize, Settings.CasterBackDistance, 1, SeenOrigin);
@@ -260,6 +278,7 @@ namespace BveShadow.Rendering
                 FarBuildTravel = scene.TravelStable;
                 FarBuildNext = 0;
                 FarBuildFrames = 0;
+                Array.Clear(FarBuildStale, 0, FarTileCount);
                 FarBuilding = true;
                 FarRebuildsSinceLog++;
             }
@@ -294,29 +313,42 @@ namespace BveShadow.Rendering
             device.SetRenderState(RenderState.ColorWriteEnable, (int)ColorWriteEnable.Red);
 
             int drawCount = 0;
+            CascadeFit build = FarBuilding ? FarBuildFit.Rebase(scene.StableFromCamera) : default(CascadeFit);
+            MarkStaleFarTiles(draws, in build);
 
             // 1. 新しく描かれ始めたブロック (や、描かれなくなったブロック) のある小さな四角を、描き上がった 1 枚にその場で描き直します。
             // 印は 4 フレームに 1 回だけ求めます (記録を全部見るので)。2 回続けて同じ違いが出た四角を描き直すので、新しいブロックには 4〜8 フレームで影が付きます。
-            if (FarValid && (++FarCheckFrame & 3) == 0)
+            // テクスチャやアルファが変わった物のかかる四角 (FarTileStale) は、印を求めないフレームでも描き直します。
+            if (FarValid)
             {
-                ComputeFarSignatures(draws, in FarFitNow);
+                bool check = (++FarCheckFrame & 3) == 0;
+                if (check) ComputeFarSignatures(draws, in FarFitNow);
                 int patches = 0;
                 bool targetSet = false;
                 for (int k = 0; k < FarTileCount; k++)
                 {
-                    bool changed = FarSignatureCount[k] != FarDrawnCount[k] || FarSignatureSum[k] != FarDrawnSum[k];
-                    bool steady = FarSignatureCount[k] == FarPreviousCount[k] && FarSignatureSum[k] == FarPreviousSum[k];
-                    FarPreviousCount[k] = FarSignatureCount[k];
-                    FarPreviousSum[k] = FarSignatureSum[k];
-                    if (!changed || !steady || patches >= FarPatchesPerFrame) continue;
+                    bool redraw = FarTileStale[k];
+                    if (check)
+                    {
+                        bool changed = FarSignatureCount[k] != FarDrawnCount[k] || FarSignatureSum[k] != FarDrawnSum[k];
+                        bool steady = FarSignatureCount[k] == FarPreviousCount[k] && FarSignatureSum[k] == FarPreviousSum[k];
+                        FarPreviousCount[k] = FarSignatureCount[k];
+                        FarPreviousSum[k] = FarSignatureSum[k];
+                        redraw |= changed && steady;
+                    }
+                    if (!redraw || patches >= FarPatchesPerFrame) continue;
                     if (!targetSet)
                     {
                         SetTarget(device, FarStaticSurface, FarDepth, new Viewport(0, 0, FarSize, FarSize, 0, 1));
                         targetSet = true;
                     }
                     DrawFarTile(device, draws, in FarFitNow, k, ref drawCount);
-                    FarDrawnCount[k] = FarSignatureCount[k];
-                    FarDrawnSum[k] = FarSignatureSum[k];
+                    FarTileStale[k] = false;
+                    if (check)
+                    {
+                        FarDrawnCount[k] = FarSignatureCount[k];
+                        FarDrawnSum[k] = FarSignatureSum[k];
+                    }
                     patches++;
                     FarPatchesSinceLog++;
                 }
@@ -325,7 +357,6 @@ namespace BveShadow.Rendering
             // 2. 描き直しの続きを、もう 1 枚へ描きます。描き終えたら入れ替えます。
             if (FarBuilding)
             {
-                CascadeFit build = FarBuildFit.Rebase(scene.StableFromCamera);
                 if (FarBuildNext == 0)
                 {
                     // 描き始めのフレームの印を、描いた印として持ちます。描いている間に変わった四角は、入れ替えたあとにその場で描き直します。
@@ -373,6 +404,9 @@ namespace BveShadow.Rendering
             Array.Copy(FarBuildDrawnSum, FarDrawnSum, FarTileCount);
             Array.Copy(FarBuildDrawnCount, FarPreviousCount, FarTileCount);
             Array.Copy(FarBuildDrawnSum, FarPreviousSum, FarTileCount);
+            // 描いたあとに変わった物がかかる四角を、入れ替えた 1 枚でその場で描き直します。
+            Array.Copy(FarBuildStale, FarTileStale, FarTileCount);
+            Array.Clear(FarBuildStale, 0, FarTileCount);
 
             // 遠景の影が無かった所 (ジャンプのあとなど) へ出すときは、少しずつ濃くします。
             if (fresh)
@@ -405,6 +439,59 @@ namespace BveShadow.Rendering
             device.Clear(ClearFlags.Target | ClearFlags.ZBuffer, new Color4(1, 1, 1, 1), 1, 0);
             int skipped = 0;
             DrawCasterRecords(device, draws, tile, CasterSet.Static, ref drawCount, ref skipped, size);
+        }
+
+        /// <summary>
+        /// 前のフレームのあとで遅れて読み込まれたテクスチャを持つモデル (ModelInfo.ResolvedStamp) や、ChangeAlpha で影を落とすかどうかの境を
+        /// またいだ面を持つモデルの記録を探し、その包み球がかかる小さな四角に印を付けます (カスケードの MarkStaleCascades と同じ見分け方です)。
+        /// 描き上がった 1 枚には FarTileStale を、描きかけの 1 枚には、もう描いた四角だけに FarBuildStale を付けます (まだ描いていない四角は新しい形で描きます)。
+        /// テクスチャもアルファも変わっていないフレームでは、記録を見ません。
+        /// </summary>
+        private void MarkStaleFarTiles(IReadOnlyList<DrawRecord> draws, in CascadeFit build)
+        {
+            int textures = ModelInfo.TexturesResolved;
+            int alphas = MaterialOverrides.AlphaCrossings;
+            bool texturesChanged = textures != SeenFarTextures;
+            bool alphasChanged = alphas != SeenFarAlphas;
+            int texturesSince = SeenFarTextures;
+            int alphaSince = SeenFarAlphas;
+            SeenFarTextures = textures;
+            SeenFarAlphas = alphas;
+            if (!texturesChanged && !alphasChanged) return;
+            bool markStatic = FarValid;
+            bool markBuild = FarBuilding && FarBuildNext > 0;
+            if (!markStatic && !markBuild) return;
+
+            int tiles = FarShadowMath.SubTiles;
+            var staticCull = markStatic ? new SubTileCull(in FarFitNow, tiles) : default(SubTileCull);
+            var buildCull = markBuild ? new SubTileCull(in build, tiles) : default(SubTileCull);
+            DrawRecord[] records = FrameRecords;
+            int count = draws.Count;
+            for (int r = 0; r < count; r++)
+            {
+                if ((RecordBits[r] & (RecordTransparent | RecordSignalGlare | RecordDynamic)) != 0) continue;
+                ModelInfo model = records[r].Model;
+                bool changed = texturesChanged && model.ResolvedStamp > texturesSince || alphasChanged && model.AlphaCrossedSince(alphaSince);
+                if (!changed) continue;
+                BoundingSphere bounds = DrawBounds[r];
+                int x0, y0, x1, y1;
+                if (markStatic && staticCull.Range(in bounds, out x0, out y0, out x1, out y1)) MarkFarTiles(FarTileStale, x0, y0, x1, y1, FarTileCount);
+                if (markBuild && buildCull.Range(in bounds, out x0, out y0, out x1, out y1)) MarkFarTiles(FarBuildStale, x0, y0, x1, y1, FarBuildNext);
+            }
+        }
+
+        /// <summary>横 x0〜x1、縦 y0〜y1 の小さな四角のうち、番号が limit より小さい物に印を付けます。</summary>
+        private static void MarkFarTiles(bool[] stale, int x0, int y0, int x1, int y1, int limit)
+        {
+            int tiles = FarShadowMath.SubTiles;
+            for (int y = y0; y <= y1; y++)
+            {
+                for (int x = x0; x <= x1; x++)
+                {
+                    int k = y * tiles + x;
+                    if (k < limit) stale[k] = true;
+                }
+            }
         }
 
         /// <summary>
@@ -442,27 +529,33 @@ namespace BveShadow.Rendering
         }
 
         /// <summary>
-        /// 受け手のシェーダーへ、遠景の影マップの値 (c38〜c43) を送り、影の奥を薄める範囲を返します。
-        /// 遠景の影マップを使わないときは、引かない値を送り、今までどおり最後のカスケードの奥で薄めます。
+        /// 受け手のシェーダーへ、遠景の影マップの値 (c38〜c43) を送り、影の奥を薄める範囲と、奥で薄める方式 (c32.y) を返します。
+        /// 遠景の影マップを引かないとき (描き上がるまでの間や地下の芯) は、引かない値を送り、今までどおり最後のカスケードの奥で薄めます。
+        /// 描き上がって引き始めるときは、薄める範囲を、遠景の影を濃くしていくのと同じだけ (FarFade) 最後のカスケードの奥から Dfar へ寄せます。
+        /// 範囲だけを先に Dfar へ移すと、最後のカスケードの奥で影が線で切れ、その奥が明るく抜けます。
         /// </summary>
-        private void UploadFarConstants(Device device, int count, out float fadeStart, out float fadeEnd)
+        private void UploadFarConstants(Device device, int count, out float fadeStart, out float fadeEnd, out float fadeMode)
         {
             float lastNear = Settings.CascadeDistances[count - 1];
-            bool sample = FarActive && FarValid && !InSunlessCore;
-            if (FarActive)
+            bool sample = FarSampling;
+            fadeEnd = lastNear;
+            fadeStart = fadeEnd * (1 - Settings.FadeRange);
+            fadeMode = 0;
+
+            float fade = UpdateFarFade();
+            if (sample)
             {
                 // 遠景の影マップの範囲 (最後のカスケードの奥から Dfar まで) のうち、奥の FadeRange の割合で薄めます。
                 // Dfar が描画距離かフォグの終わりなら、その奥に物は無いので 50 m までにします。
-                fadeEnd = FarDistance;
-                fadeStart = FarDistance - FarShadowMath.FadeLength(FarDistance, lastNear, Settings.FadeRange, FarSceneEdge);
-            }
-            else
-            {
-                fadeEnd = lastNear;
-                fadeStart = fadeEnd * (1 - Settings.FadeRange);
+                float farEnd = FarDistance;
+                float farStart = FarDistance - FarShadowMath.FadeLength(FarDistance, lastNear, Settings.FadeRange, FarSceneEdge);
+                fadeEnd += (farEnd - fadeEnd) * fade;
+                fadeStart += (farStart - fadeStart) * fade;
+                // 奥で落ちた影だけを薄める方式 (2) へは、濃くし終えてから切り替えます。そのときは薄める範囲がもう Dfar の手前にあるので、
+                // 切り替わるのは奥の数十 m だけです。シェーダーは c32.y の値で作り分けられることがあるので、途中の値は送りません。
+                fadeMode = fade >= 1 && FarSceneEdge ? 2 : 1;
             }
 
-            float fade = UpdateFarFade();
             if (sample)
             {
                 CascadeFit fit = FarFitNow;
