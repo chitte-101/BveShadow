@@ -591,7 +591,7 @@ namespace BveShadow.Rendering
         /// <summary>覆いを調べる点です (SkyCover.TapCount 個。SkyCover.BuildTaps が書きます)。</summary>
         public System.Numerics.Vector4[] CoverTaps;
 
-        /// <summary>上から見て全部覆われたまま進んだ所 (SkyCoverJudge) で、太陽の向きによらず地下とみなすかどうかです。</summary>
+        /// <summary>上から見て全部覆われたまま進んだ所 (SkyCoverJudge) か、昼なのに背景が真っ黒な所 (BackgroundCue) で、太陽の向きによらず地下とみなすかどうかです。</summary>
         public bool ForceUnderground;
     }
 }

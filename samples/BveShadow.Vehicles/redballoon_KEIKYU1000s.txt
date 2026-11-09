@@ -1,0 +1,83 @@
+﻿// =====================================================================
+//  redballoon 京急新1000形 ステンレス車 (KEIKYU1000s_VehiclePac) の灯火
+//    前照灯: C-ATS の ats45 に合わせてハイとローを切り替える (0 キー = ATS L)
+//    運転台: BveShadow が前照灯を描いている間は、パネルの光の絵 (hdlight*.png) を隠す
+//  使い方: このファイルを <拡張>\BveShadow.Vehicles\ に写します。
+//  車両の作者が同梱するなら、パックの根 (Vehicle と Vehicle_M の 1 つ上) に
+//  BveShadow.Vehicle.txt という名前で置けます (Target はそのまま使います)。
+//  灯の位置は KTKH の他列車モデル (1000SUS の M2sc.x と faceS.png) から読んだ推定値です。
+//  実車の図面では確かめていません。
+// =====================================================================
+
+PluginHeader{
+    BveShadowVersion = 1.00;
+    PluginType = Vehicle;
+    PluginName = "京急新1000形 ステンレス車 (redballoon) の灯火";
+    Description = "前照灯のハイとローは C-ATS の ats45 (0 キー = ATS L) に合わせます。";
+    Description = "BveShadow が前照灯を描いている間は、運転台の光の絵 (hdlight*.png) を隠します。表示灯 z.png は残ります。";
+}
+
+// ---- 当てる車両 ------------------------------------------------------
+// 車両ファイルは Vehicle と Vehicle_M の 2 つのフォルダーにあります。
+Target{
+    Vehicle = "redballoon\KEIKYU1000s_VehiclePac\Vehicle\*.txt",
+              "redballoon\KEIKYU1000s_VehiclePac\Vehicle_M\*.txt";
+}
+
+// ---- 寸法 ------------------------------------------------------------
+Car{
+    Width = 2.80;      // 自車の影の箱の幅と高さ (推定)
+    Height = 3.70;
+    // EyeToFront と EyeOffset は書きません。BVE の [ViewPoint] (X -0.80、Z -1.20) から求めます。
+}
+
+// ---- 前照灯の状態 ----------------------------------------------------
+// C-ATS (ゆにこん氏) は ats45 が 0 ならロー (既定)、1 ならハイです。消灯の状態はありません。
+// 点けるかどうかは、今までどおり BveShadow が決めます (夜とトンネル)。
+HeadlightState{
+    Subject = ats45;
+    Low = 0;
+    High = 1;
+    BeamKey = L;       // ログに「ATS L (0 キー)」と出すためです。状態はパネルの値で決めます。
+}
+
+// ---- 灯 --------------------------------------------------------------
+// 位置は前の端の面・車体の中心線・レール面からの値 [m] です。x は運転士から見て右が + です。
+Lamp "前照灯"{
+    Type = Headlight;
+    Position = 1.05, 3.23, -0.62;   // 前面の上の角の灯 (推定)。運転士から見て右の灯で、左の灯は Mirror で足します。
+    Mirror = yes;
+    Color = hid;
+}
+
+// C-ATS は通過標識灯を扱わないので、BveShadow のスイッチにします。
+// 点けるには、一時停止の画面の「急行灯・尾灯の光」で「点ける」を選ぶか、BveShadow.user.txt に
+// 次のように Vehicle ブロックで車両を絞って書きます (Vehicle ブロックの外に書いた文は、車両には当てません)。
+//   Vehicle "redballoon\KEIKYU1000s_VehiclePac\*\*.txt"{ DefineSwitch "通過標識灯"{ Initial = "点灯"; } }
+DefineSwitch "通過標識灯"{
+    Entry = "消灯";
+    Entry = "点灯";
+}
+
+Lamp "通過標識灯"{
+    Type = Marker;
+    Position = 0.95, 1.38, -0.35;   // 下のライトケースの外側 (推定)
+    Mirror = yes;
+    Color = 6000;
+    Lit = "通過標識灯", "点灯";
+}
+
+Lamp "尾灯"{
+    Type = Tail;                    // 最後尾 (8 両 × 18 m = 144 m 後ろ) なので、運転台の視点では描きません。
+    Position = 0.80, 1.38, -0.33;   // 下のライトケースの内側 (推定)。後ろの端から外を向いて見た座標です。
+    Mirror = yes;
+    Color = #FF2A10;
+}
+
+// ---- 運転台の光の絵 --------------------------------------------------
+// panelA.txt は 116 行目が hdlight2.png、ほかの 17 枚のパネルは hdlight.png です。
+// 同じ ats45 の表示灯 z.png (panelA.txt の 123 行目) は名前が違うので当たらず、残ります。
+HidePanel "前照灯の光の絵"{
+    Subject = ats45;
+    Image = "hdlight*.png";
+}

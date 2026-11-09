@@ -99,80 +99,154 @@ namespace BveShadow.Tests
             ShadowSettings defaults = ShadowSettings.Default;
 
             Assert.Empty(warnings);
-            Assert.Equal(defaults.Enabled, settings.Enabled);
-            Assert.Equal(defaults.Resolution, settings.Resolution);
-            Assert.Equal(defaults.CascadeDistances, settings.CascadeDistances);
-            Assert.Equal(defaults.Strength, settings.Strength);
-            Assert.Equal(defaults.Darkness, settings.Darkness);
-            Assert.Equal(defaults.AmbientDarkness, settings.AmbientDarkness);
-            Assert.Equal(defaults.ShadowNormals, settings.ShadowNormals);
-            Assert.Equal(defaults.ShadowTint, settings.ShadowTint);
-            Assert.Equal(defaults.LightOverride, settings.LightOverride);
-            Assert.Equal(defaults.LightPitch, settings.LightPitch);
-            Assert.Equal(defaults.LightYaw, settings.LightYaw);
-            Assert.Equal(defaults.MinBrightness, settings.MinBrightness);
-            Assert.Equal(defaults.Softness, settings.Softness);
-            Assert.Equal(defaults.DepthBiasTexels, settings.DepthBiasTexels);
-            Assert.Equal(defaults.NormalOffset, settings.NormalOffset);
-            Assert.Equal(defaults.SignalReceivesShadow, settings.SignalReceivesShadow);
-            Assert.Equal(defaults.OwnTrainShadow, settings.OwnTrainShadow);
-            Assert.Equal(defaults.OwnTrainLength, settings.OwnTrainLength);
-            Assert.Equal(defaults.OwnTrainWidth, settings.OwnTrainWidth);
-            Assert.Equal(defaults.OwnTrainHeight, settings.OwnTrainHeight);
-            Assert.Equal(defaults.OwnTrainNose, settings.OwnTrainNose);
-            Assert.Equal(defaults.NearExtension, settings.NearExtension);
-            Assert.Equal(defaults.CasterBackDistance, settings.CasterBackDistance);
-            Assert.Equal(defaults.CasterMaxHeight, settings.CasterMaxHeight);
-            Assert.Equal(defaults.FadeRange, settings.FadeRange);
-            Assert.Equal(defaults.FarShadowEnabled, settings.FarShadowEnabled);
-            Assert.Equal(defaults.FarShadowDistance, settings.FarShadowDistance);
-            Assert.Equal(defaults.FarShadowMax, settings.FarShadowMax);
-            Assert.Equal(defaults.FarResolution, settings.FarResolution);
-            Assert.Equal(defaults.FarCacheMargin, settings.FarCacheMargin);
-            Assert.Equal(defaults.ReceiverBatchDistance, settings.ReceiverBatchDistance);
-            Assert.Equal(defaults.ReceiverDepthBias, settings.ReceiverDepthBias);
-            Assert.Equal(defaults.ReceiverSlopeBias, settings.ReceiverSlopeBias);
-            Assert.Equal(defaults.AlphaThreshold, settings.AlphaThreshold);
-            Assert.Equal(defaults.CutoutShadow, settings.CutoutShadow);
-            Assert.Equal(defaults.CutoutEdge, settings.CutoutEdge);
-            Assert.Equal(defaults.CutoutRender, settings.CutoutRender);
-            Assert.Equal(defaults.CutoutRenderAlpha, settings.CutoutRenderAlpha);
-            Assert.Equal(defaults.CutoutBleed, settings.CutoutBleed);
-            Assert.Equal(defaults.GlowKeepsLight, settings.GlowKeepsLight);
-            Assert.Equal(defaults.GlowThreshold, settings.GlowThreshold);
-            Assert.Equal(defaults.CastFromTranslucent, settings.CastFromTranslucent);
-            Assert.Equal(defaults.DebugView, settings.DebugView);
-            Assert.Equal(defaults.ShowShadowMap, settings.ShowShadowMap);
-            Assert.Equal(defaults.AutoCapture, settings.AutoCapture);
-            Assert.Equal(defaults.MetricsIntervalSeconds, settings.MetricsIntervalSeconds);
+            // 公開しているすべての値を突き合わせます。新しいキーの ini の値が既定とずれても、ここで分かります。
+            AssertSameValues(defaults, settings);
 
-            // [Sun] の既定は Preset = game と同じ値です。設定ファイルの説明と実装がずれないようにします。
-            Assert.Equal(defaults.SunGlare, settings.SunGlare);
-            Assert.Equal(defaults.Bloom, settings.Bloom);
-            Assert.Equal(defaults.BloomThreshold, settings.BloomThreshold);
-            Assert.Equal(defaults.BloomSize, settings.BloomSize);
-            Assert.Equal(defaults.ShadowCrush, settings.ShadowCrush);
-            Assert.Equal(defaults.GlareCrush, settings.GlareCrush);
-            Assert.Equal(defaults.GlareContrast, settings.GlareContrast);
-            Assert.Equal(defaults.Whiteout, settings.Whiteout);
-            Assert.Equal(defaults.WhiteoutAngle, settings.WhiteoutAngle);
-            Assert.Equal(defaults.WhiteoutColor, settings.WhiteoutColor);
-            Assert.Equal(defaults.SunDisc, settings.SunDisc);
-            Assert.Equal(defaults.SunDiscSize, settings.SunDiscSize);
-            Assert.Equal(defaults.StarRays, settings.StarRays);
-            Assert.Equal(defaults.StarIntensity, settings.StarIntensity);
-            Assert.Equal(defaults.StarLength, settings.StarLength);
-            Assert.Equal(defaults.StarSharpness, settings.StarSharpness);
-            Assert.Equal(defaults.StarAspect, settings.StarAspect);
-            Assert.Equal(defaults.LensFlare, settings.LensFlare);
-            Assert.Equal(defaults.LensFlareAngle, settings.LensFlareAngle);
-            Assert.Equal(defaults.Twinkle, settings.Twinkle);
-            Assert.Equal(defaults.Contrast, settings.Contrast);
-            Assert.Equal(defaults.Brightness, settings.Brightness);
-            Assert.Equal(defaults.Saturation, settings.Saturation);
-            Assert.Equal(defaults.Lift, settings.Lift);
-            Assert.Equal(defaults.WarmCool, settings.WarmCool);
-            Assert.Equal(defaults.Vignette, settings.Vignette);
+            // 書いてあるとおり (「; 」を付けたまま) に読んでも、既定と同じです。
+            ShadowSettings asWritten = ShadowSettings.Parse(lines, warnings);
+            Assert.Empty(warnings);
+            AssertSameValues(defaults, asWritten);
+
+            // 前照灯と車両の灯火 (車両の仕様 11.1) のキーは、配る ini に書いておきます。
+            foreach (string key in new[] { "HeadlightColor", "VehicleProfile", "VehiclePanelHide", "HeadlightControl", "VehicleLamps", "VehicleOrigin", "VehicleProfileKey", "VehicleDebug" })
+                Assert.Contains(key, settings.ExplicitKeys);
+            // 確かめるためだけの隠しキーは、配る ini に書きません。
+            Assert.DoesNotContain("VehiclePanelHideMethod", settings.ExplicitKeys);
+        }
+
+        [Fact]
+        public void MissingIniEqualsDefaults()
+        {
+            var warnings = new List<string>();
+            string path = Path.Combine(Path.GetTempPath(), "BveShadow-missing-" + Guid.NewGuid().ToString("N"), "BveShadow.ini");
+            ShadowSettings settings = ShadowSettings.Load(path, warnings);
+            Assert.Empty(warnings);
+            AssertSameValues(ShadowSettings.Default, settings);
+            Assert.Empty(settings.LegacyTemplateNotes);
+        }
+
+        /// <summary>
+        /// 公開している読み取りの値を、名前ごとに突き合わせます。読み込んだ行・書いてあったキー・古いひな形の注意・ini の版は、
+        /// ファイルがあるかどうかで変わって当然なので除きます。
+        /// </summary>
+        private static void AssertSameValues(ShadowSettings expected, ShadowSettings actual)
+        {
+            var skipped = new HashSet<string> { "SourceLines", "ExplicitKeys", "LegacyTemplateNotes", "IniVersion" };
+            int compared = 0;
+            foreach (PropertyInfo property in typeof(ShadowSettings).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            {
+                if (property.GetIndexParameters().Length > 0 || property.GetGetMethod() == null || property.GetSetMethod() != null) continue;
+                if (skipped.Contains(property.Name)) continue;
+                object want = property.GetValue(expected);
+                object got = property.GetValue(actual);
+                try { Assert.Equal(want, got); }
+                catch (Xunit.Sdk.XunitException ex) { throw new Xunit.Sdk.XunitException(property.Name + ": " + ex.Message); }
+                compared++;
+            }
+            Assert.True(compared > 100, "突き合わせた値が少なすぎます: " + compared);
+        }
+
+        [Fact]
+        public void VehicleLightKeysHaveTheirDefaults()
+        {
+            ShadowSettings defaults = ShadowSettings.Default;
+            Assert.Equal("on", defaults.VehicleProfile);
+            Assert.Equal("auto", defaults.VehiclePanelHide);
+            Assert.Equal("auto", defaults.HeadlightControl);
+            Assert.False(defaults.HeadlightControlByBveShadow);
+            Assert.True(defaults.VehicleLamps);
+            Assert.Equal("auto", defaults.VehicleOrigin);
+            Assert.Equal("none", defaults.VehicleProfileKey);
+            Assert.Equal(0, defaults.VehicleProfileKeyCode);
+            Assert.False(defaults.VehicleDebug);
+            Assert.Equal("hook", defaults.VehiclePanelHideMethod);
+            // 前照灯の色の既定は auto で、車両の指定に色が無ければハロゲン (3400 K) です。
+            Assert.Equal("auto", defaults.HeadlightColor);
+            Assert.True(defaults.HeadlightColorAuto);
+            Assert.Equal(3400f, defaults.HeadlightKelvin);
+        }
+
+        [Fact]
+        public void ParsesVehicleLightKeys()
+        {
+            var warnings = new List<string>();
+            ShadowSettings settings = ShadowSettings.Parse(new[]
+            {
+                "VehicleProfile = USER",
+                "VehiclePanelHide = Profile",
+                "HeadlightControl = BveShadow",
+                "VehicleLamps = false",
+                "VehicleOrigin = ViewPoint",
+                "VehicleProfileKey = Ctrl+Shift+V",
+                "VehicleDebug = true",
+                "VehiclePanelHideMethod = list",
+                "HeadlightColor = hid",
+            }, warnings);
+
+            Assert.Empty(warnings);
+            Assert.Equal("user", settings.VehicleProfile);
+            Assert.Equal("profile", settings.VehiclePanelHide);
+            Assert.Equal("bveshadow", settings.HeadlightControl);
+            Assert.True(settings.HeadlightControlByBveShadow);
+            Assert.False(settings.VehicleLamps);
+            Assert.Equal("viewpoint", settings.VehicleOrigin);
+            Assert.Equal("Ctrl+Shift+V", settings.VehicleProfileKey);
+            Assert.Equal((int)'V', settings.VehicleProfileKeyCode);
+            Assert.True(settings.VehicleProfileKeyCtrl && settings.VehicleProfileKeyShift && !settings.VehicleProfileKeyAlt);
+            Assert.True(settings.VehicleDebug);
+            Assert.Equal("list", settings.VehiclePanelHideMethod);
+            Assert.False(settings.HeadlightColorAuto);
+            Assert.Equal(4300f, settings.HeadlightKelvin);
+
+            // 値を書いていないキーの行 (VehicleProfileKey =) は none と同じです。
+            ShadowSettings empty = ShadowSettings.Parse(new[] { "VehicleProfileKey =" }, warnings);
+            Assert.Empty(warnings);
+            Assert.Equal("none", empty.VehicleProfileKey);
+            Assert.Equal(0, empty.VehicleProfileKeyCode);
+
+            // 古い ini の halogen はそのままハロゲンで、車両の色は使いません。
+            ShadowSettings halogen = ShadowSettings.Parse(new[] { "HeadlightColor = halogen" }, warnings);
+            Assert.False(halogen.HeadlightColorAuto);
+            Assert.Equal(3400f, halogen.HeadlightKelvin);
+            ShadowSettings auto = ShadowSettings.Parse(new[] { "HeadlightColor = led", "HeadlightColor = AUTO" }, warnings);
+            Assert.True(auto.HeadlightColorAuto);
+            Assert.Equal(3400f, auto.HeadlightKelvin);
+        }
+
+        [Theory]
+        [InlineData("VehicleProfile = maybe")]
+        [InlineData("VehiclePanelHide = on")]
+        [InlineData("HeadlightControl = plugin")]
+        [InlineData("VehicleLamps = sometimes")]
+        [InlineData("VehicleOrigin = eye")]
+        [InlineData("VehiclePanelHideMethod = patch")]
+        [InlineData("VehicleDebug = 2")]
+        public void UnknownVehicleLightValuesWarnAndKeepTheDefault(string line)
+        {
+            var warnings = new List<string>();
+            ShadowSettings settings = ShadowSettings.Parse(new[] { line }, warnings);
+            Assert.Single(warnings);
+            ShadowSettings defaults = ShadowSettings.Default;
+            Assert.Equal(defaults.VehicleProfile, settings.VehicleProfile);
+            Assert.Equal(defaults.VehiclePanelHide, settings.VehiclePanelHide);
+            Assert.Equal(defaults.HeadlightControl, settings.HeadlightControl);
+            Assert.Equal(defaults.VehicleLamps, settings.VehicleLamps);
+            Assert.Equal(defaults.VehicleOrigin, settings.VehicleOrigin);
+            Assert.Equal(defaults.VehiclePanelHideMethod, settings.VehiclePanelHideMethod);
+            Assert.Equal(defaults.VehicleDebug, settings.VehicleDebug);
+        }
+
+        [Fact]
+        public void VehicleLightKeysSurviveCopyFrom()
+        {
+            // 運転中の切り替え (CopyFrom) でも、車両の灯火のキーが写ります。
+            ShadowSettings source = ShadowSettings.Parse(new[] { "VehicleProfile = off", "VehicleOrigin = ini", "VehiclePanelHideMethod = list", "VehicleProfileKey = F8" }, null);
+            ShadowSettings target = ShadowSettings.Default;
+            target.CopyFrom(source);
+            Assert.Equal("off", target.VehicleProfile);
+            Assert.Equal("ini", target.VehicleOrigin);
+            Assert.Equal("list", target.VehiclePanelHideMethod);
+            Assert.Equal(0x77, target.VehicleProfileKeyCode);
         }
 
         [Theory]

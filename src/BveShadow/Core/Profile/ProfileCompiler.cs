@@ -7,6 +7,7 @@ namespace BveShadow.Core.Profile
     /// 構文の木から路線の指定 (RouteProfileFile) を作ります (仕様 4.1 の 2 段目)。
     /// 置き場所の誤り、知らない文、書けない項目、値の誤りは、その文だけ警告して飛ばし、残りは使います。
     /// 致命的なエラーにするのは、ファイルの頭 (PluginHeader・BveShadowVersion・PluginType) と、BveShadow.Routes のファイルの Target の抜けだけです。
+    /// 路線の場所に置いた車両の指定 (PluginType = Vehicle) は、情報を出して使いません (車両の仕様 3.5)。
     /// 読み込み時にだけ使います。
     /// </summary>
     public static class ProfileCompiler
@@ -15,8 +16,8 @@ namespace BveShadow.Core.Profile
         public const double KnownVersion = 1.00;
 
         /// <summary>
-        /// ファイルのバイト列を読んで (文字コードの判定 → 字句 → 構文 → 意味) 路線の指定を作ります。
-        /// 致命的なエラーがあれば、ProfileDiagnostics に書いて null を返します。
+        /// ファイルのバイト列を読んで (文字コードの判定 → 字句 → 構文 → 意味) 路線の指定を作ります。構文は路線の読み方 (ProfileSyntax.Route) で読みます。
+        /// 致命的なエラーがあれば、ProfileDiagnostics に書いて null を返します。車両の指定だったときも、情報を書いて null を返します。
         /// </summary>
         public static RouteProfileFile Load(byte[] bytes, string path, ProfileLayer layer, ProfileDiagnostics diag)
         {
@@ -27,7 +28,7 @@ namespace BveShadow.Core.Profile
             List<ProfileToken> tokens = ProfileLexer.Tokenize(text, path, diag);
             if (diag.Count(ProfileSeverity.Fatal, path) > fatalBefore) return null;
 
-            ProfileNode root = ProfileParser.Parse(tokens, path, diag);
+            ProfileNode root = ProfileParser.Parse(tokens, path, diag, ProfileSyntax.Route);
             if (root is null || diag.Count(ProfileSeverity.Fatal, path) > fatalBefore) return null;
 
             RouteProfileFile file = Compile(root, layer, path, diag);
@@ -35,7 +36,7 @@ namespace BveShadow.Core.Profile
             return file;
         }
 
-        /// <summary>構文の木から路線の指定を作ります。致命的なエラーがあれば null を返します。</summary>
+        /// <summary>構文の木から路線の指定を作ります。致命的なエラーがあるか、車両の指定だったときは null を返します。</summary>
         public static RouteProfileFile Compile(ProfileNode root, ProfileLayer layer, string path, ProfileDiagnostics diag)
         {
             if (root is null) return null;
@@ -119,8 +120,10 @@ namespace BveShadow.Core.Profile
         /// <summary>ChangeAlpha の最後の値に書ける語です (RailSim の DayAlpha・NightAlpha と、BveShadow 独自の DarkAlpha・TunnelAlpha)。</summary>
         private static readonly string[] AlphaWords = { "DayAlpha", "NightAlpha", "DarkAlpha", "TunnelAlpha" };
 
-        /// <summary>RailSim の環境プラグインのブロックの語です。</summary>
-        private static readonly string[] EnvironmentBlocks = { "Sun", "Lighting", "Whiteout", "LensFlare", "Headlight" };
+        /// <summary>
+        /// RailSim の環境プラグインのブロックの語です。LensFlare (太陽と前照灯の両方で使う語) と Headlight (車両などの語) は、別の知らせにします。
+        /// </summary>
+        private static readonly string[] EnvironmentBlocks = { "Sun", "Lighting", "Whiteout" };
 
         private static bool ContainsWord(string[] words, string name)
         {
@@ -182,6 +185,15 @@ namespace BveShadow.Core.Profile
                     else Diag?.Fatal(FilePath, 1, 1, "PluginHeader がありません。");
                     return null;
                 }
+
+                // 路線の場所 (マップのフォルダー、BveShadow.Routes) に置いた車両の指定は、致命的なエラーにせず、使わないことだけを知らせます。
+                // 版の数え方も路線とは別なので、ファイルの頭のほかの欄より先に調べます (車両の仕様 3.5)。
+                ProfileNode vehicleType = ExpectedType == "Route" ? VehicleTypeStatement(children[0]) : null;
+                if (vehicleType != null)
+                {
+                    Info(vehicleType, "車両の指定 (PluginType = Vehicle) なので、路線の指定としては読みません。");
+                    return null;
+                }
                 if (!CompileHeader(children[0])) return null;
 
                 if (Layer == ProfileLayer.L2Distribution)
@@ -208,6 +220,14 @@ namespace BveShadow.Core.Profile
                     return null;
                 }
                 return File;
+            }
+
+            /// <summary>PluginHeader の中の「PluginType = Vehicle;」の文です。無ければ null です。</summary>
+            private static ProfileNode VehicleTypeStatement(ProfileNode header)
+            {
+                foreach (ProfileNode child in header.Children)
+                    if (child.Kind == NodeKind.Assignment && child.Is("PluginType") && child.Values.Count == 1 && child.Values[0].IsWord("Vehicle")) return child;
+                return null;
             }
 
             private static string SafeFileName(string path)
@@ -242,7 +262,11 @@ namespace BveShadow.Core.Profile
                 string name = node.Name;
                 if (node.Kind == NodeKind.Reserved)
                 {
-                    Warn(node, ReservedMessage(name));
+                    // BveShadow.user.txt の DefineSwitch は、車両のスイッチ (通過標識灯など) を書き換えるつもりのことが多いので、書く所も添えます。
+                    if (Layer == ProfileLayer.L4User && name == "DefineSwitch")
+                        Warn(node, ReservedMessage(name) + "車両のスイッチ (通過標識灯など) なら、Vehicle \"パターン\"{ … } の中に書きます。");
+                    else
+                        Warn(node, ReservedMessage(name));
                     return;
                 }
 
@@ -264,6 +288,13 @@ namespace BveShadow.Core.Profile
                 if (railSim != null)
                 {
                     Warn(node, railSim);
+                    return;
+                }
+
+                string vehicle = VehicleMessage(node, context);
+                if (vehicle != null)
+                {
+                    Warn(node, vehicle);
                     return;
                 }
 
@@ -311,11 +342,32 @@ namespace BveShadow.Core.Profile
                 if (node.Is("Object3D")) return "『Object3D』は RailSim で新しい物を作る語です。既にあるストラクチャーを選ぶには Structure と書きます。";
                 if (node.Is("Sun") || node.Is("Lighting") || (node.Kind == NodeKind.Block && ContainsWord(EnvironmentBlocks, name)))
                     return $"『{name}』は環境プラグインの語です。BveShadow.ini で利用者が決めます。";
+                // RailSim の Headlight は車両などに付けるレンズフレアの語で、環境の語ではありません (車両の仕様 3.5)。
+                // 代入の形 (Headlight = …;) は、BveShadow.ini のキーとして知らせます。
+                if (node.Kind == NodeKind.Block && node.Is("Headlight"))
+                    return $"『{name}』は路線の指定には書けません。自列車の灯は車両の指定 (BveShadow.Vehicle.txt) に Lamp で書きます。";
+                if (node.Kind == NodeKind.Block && node.Is("LensFlare"))
+                    return $"『{name}』は RailSim では太陽 (Sun) と前照灯 (Headlight) の中に書くレンズフレアの語です。太陽のまぶしさは BveShadow.ini で利用者が決めます。";
                 if (node.Is("NightThreshold"))
                     return "『NightThreshold』はファイルの頭に書きます (ChangeAlpha の DayAlpha と NightAlpha の境です。RailSim と同じく sin(太陽の高さ) で −1〜1)。"
                         + "BveShadow.ini の同名キーは BVE の光の明るさ (0〜2) で意味が違います。この文を飛ばします。";
                 if (node.Is("EnvInfo")) return "『EnvInfo』は v1 では使えません (v1.1 で Latitude などを書けるようにします)。";
                 return null;
+            }
+
+            /// <summary>
+            /// 車両の指定のブロック (Vehicle、Lamp、HeadlightState など) なら、その知らせを返します (車両の仕様 4.3)。
+            /// BveShadow.user.txt のファイルの頭の Vehicle ブロックは、ここに来る前に黙って飛ばしています。
+            /// </summary>
+            private string VehicleMessage(ProfileNode node, Context context)
+            {
+                if (node.Kind != NodeKind.Block || !ProfileParser.IsVehicleBlock(node.Name)) return null;
+                string name = node.Name;
+                if (Layer != ProfileLayer.L4User)
+                    return $"『{name}』は車両の指定 (BveShadow.Vehicle.txt) の語です。路線の指定には書けません。このブロックを飛ばします。";
+                if (node.Is("Vehicle"))
+                    return $"『{name}』は{InsideNames[(int)context]}には書けません (BveShadow.user.txt のファイルの頭に書きます)。このブロックを飛ばします。";
+                return $"『{name}』は車両の指定の語です。BveShadow.user.txt では Vehicle \"パターン\"{{ … }} の中に書きます。このブロックを飛ばします。";
             }
 
             /// <summary>その語を書けるブロックの名前を並べます。どこにも書けなければ null です。</summary>
@@ -348,11 +400,17 @@ namespace BveShadow.Core.Profile
 
             // ---- 値の読み方 ----------------------------------------------------
 
-            /// <summary>単位の付いた数と色を探します。あれば警告して偽を返します (その文を飛ばします)。</summary>
+            /// <summary>組 ( … ) の中の値、単位の付いた数、色を探します。あれば警告して偽を返します (その文を飛ばします)。</summary>
             private bool CheckPlainValues(ProfileNode node)
             {
                 foreach (ProfileValue value in node.Values)
                 {
+                    if (value.Group > 0)
+                    {
+                        // 組を書ける欄は車両の指定にだけあります。今までは構文の段で致命的なエラーでしたが、この文だけを飛ばします (車両の仕様 4.1)。
+                        Warn(value, "この欄に組 ( … ) は書けません (括弧を外して 1, 2, 3 のように書きます)。この文を飛ばします。");
+                        return false;
+                    }
                     if (value.Suffix != null)
                     {
                         Warn(value, $"単位は書きません ({value.Text}{value.Suffix} → {value.Text})。この文を飛ばします。");
@@ -615,6 +673,11 @@ namespace BveShadow.Core.Profile
                         case "map":
                             CompileMap(node, null);
                             return;
+                        case "vehicle":
+                            // BveShadow.user.txt の Vehicle "パターン"{ … } は、車両の段が車両の読み方で読み直して使います。
+                            // 路線の段では黙って飛ばします (車両の仕様 3.5)。路線のファイルでは警告します (Reject)。
+                            if (Layer == ProfileLayer.L4User) return;
+                            break;
                     }
                 }
                 else if (node.Kind == NodeKind.Assignment && node.Is("NightThreshold"))

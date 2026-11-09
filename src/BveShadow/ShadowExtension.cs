@@ -106,10 +106,12 @@ namespace BveShadow
             Renderer = new ShadowRenderer(Settings, Capture);
             // 重いシェーダーは、シナリオを読み込んでいる間に裏でコンパイルしておきます。
             if (IsEnabled) ShadowRenderer.PrepareShaders();
-            // 調査データ (scene.txt と保存のログ) に、路線の指定の様子を添えます (仕様 13.4)。
-            Renderer.ProfileReport = DescribeProfileForCapture;
+            // 調査データ (scene.txt と保存のログ) に、路線の指定と車両の灯火の様子を添えます (仕様 13.4、車両の仕様 12.2)。
+            Renderer.ProfileReport = DescribeCaptureReport;
             Renderer.ProfileSummary = DescribeProfileSummary;
-            Renderer.HighBeam = Settings.HeadlightBeam != "low";
+            // BveShadow の切り替えのビームです。車両の状態に従う車両では、描き始めに車両の状態で描くビームを書きます (UpdateVehicleFrame)。
+            BveShadowHighBeam = Settings.HeadlightBeam != "low";
+            Renderer.HighBeam = BveShadowHighBeam;
             if (Settings.TraceFrames > 0) Renderer.TracePath = Path.Combine(directory, "BveShadow.trace.csv");
             Metrics = new FrameMetrics(Settings.MetricsIntervalSeconds, Stopwatch.Frequency);
 
@@ -140,6 +142,9 @@ namespace BveShadow
                 PatchPanelBrightness();
                 PatchDeviceReset();
                 PatchProfileLoading();
+                // 車両の灯火の指定です (車両の仕様 3.6): Vehicle.Load で車両ファイルを控え、運転台の部品の描画に割り込みます。
+                PatchVehicleLoading();
+                PatchPanelElements();
 
                 // デバイスが失われたあとで BVE が Device.Reset を呼ぶ直前には、MainForm.OnDeviceLost が呼ばれます。
                 // ObjectDrawer.OnDeviceLost は BVE6 では呼ばれないので、こちらでも面を手放します。
@@ -153,7 +158,7 @@ namespace BveShadow
             }
 
             Log.Write($"BveShadow {Version} を読み込みました。解像度 {Settings.Resolution}px、カスケード {string.Join(" / ", Settings.CascadeDistances)} m、影の濃さ {Settings.Strength}。");
-            StartTrialSettings();
+            // 試験用画面を作るかどうかは、ほかの拡張機能の用意が済んだあと、最初のシナリオで決めます (UpdateTrialSettingsDecision)。
         }
 
         public override string Title => "BveShadow";
@@ -679,6 +684,7 @@ namespace BveShadow
             // 一時停止中は Tick が呼ばれないので、TS HUD のメニューで選んだ値はフレームの描き始めにも当てます。
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
+            UpdateTrialSettingsDecision();
 
             // フレームの間隔は、影を切っているときも測ります。素の BVE と比べられるようにするためです。
             if (Metrics.Enabled)
@@ -699,6 +705,8 @@ namespace BveShadow
             FakeShadowMaterials.Suppress(IsActive && Settings.FakeShadows != "keep");
             // ChangeMaterial と ChangeAlpha も、影を切っている間 (Ctrl+S、Bypass) は元に戻し、素の BVE の絵にします。
             MaterialOverrides.SetApplied(IsActive);
+            // 車両の灯火の状態 (前照灯のハイ・ローと消灯、運転台の光の絵を隠す集合) です。BveShadow を切ったフレームでも呼び、隠す集合を外します。
+            UpdateVehicleFrame();
             UpdateBackDrawDistance(e.Instance, IsActive);
 
             if (!IsActive)
@@ -785,6 +793,9 @@ namespace BveShadow
         /// <summary>
         /// 自列車が前のフレームから 100 m を超えて動いたら、ジャンプとして描画側へ知らせます。路線の指定が無い路線でも見分けます。
         /// 跳ぶ前の場所の「地上か地下か」を跳んだ先へ持ち越さないためです (地上から地下の駅へ跳んだときなど)。
+        /// BveShadow が効いているフレームだけで追うので、切っている間に 100 m を超えて走ると、入れ直したフレームもジャンプとして知らせます
+        /// (描画側の持っている判定は切っている間に古くなっているので、そのほうが合います)。
+        /// 車両の灯火のジャンプ (キーで数える値を戻す) は、切っているフレームでも追う別の見分け (UpdateVehicleFrame の WatchVehicleInputs) です。
         /// </summary>
         private void DetectJump()
         {
@@ -792,9 +803,7 @@ namespace BveShadow
             try { location = BveHacker.IsScenarioCreated ? BveHacker.Scenario.VehicleLocation.Location : double.NaN; }
             catch (Exception) { location = double.NaN; }
             if (!double.IsNaN(LastFrameLocation) && !double.IsNaN(location) && Math.Abs(location - LastFrameLocation) > ZoneOverlay.JumpDistance)
-            {
                 Renderer.NotifyJump();
-            }
             LastFrameLocation = location;
         }
 
@@ -824,6 +833,7 @@ namespace BveShadow
 
             CollectCabIlluminance(map);
             CollectLateMoves(map, objectDrawerSource, models);
+            CollectBackgrounds(objectDrawerSource, models);
 
             // 路線の駅と距離程です。路線ごとの指定 (区間) を書くときや、調べる場所を決めるときに使います。
             try
@@ -927,26 +937,75 @@ namespace BveShadow
             {
                 MapFunctionList list = ObjectDrawer.FromSource(objectDrawerSource)?.Background?.BackgroundObjects;
                 if (list is null || modelType is null) return models;
-                for (int i = 0; i < list.Count; i++)
-                {
-                    object item = list[i]?.Src;
-                    // 背景の 1 つ 1 つは、描くモデルをフィールドに持っています。型を名前で決めつけずに、モデルの型のフィールドを探します。
-                    for (Type type = item?.GetType(); type != null; type = type.BaseType)
-                    {
-                        foreach (System.Reflection.FieldInfo field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
-                        {
-                            if (field.FieldType != modelType) continue;
-                            object model = field.GetValue(item);
-                            if (model != null) models.Add(model);
-                        }
-                    }
-                }
+                for (int i = 0; i < list.Count; i++) AddBackgroundModels(list[i]?.Src, modelType, models);
             }
             catch (Exception ex)
             {
                 Log.Write("背景の一覧を読み取れませんでした。Transparent の指定は背景にも当てます。", ex);
             }
             return models;
+        }
+
+        /// <summary>
+        /// 背景の 1 つ 1 つ (BVE の背景の変わり目) が描くモデルを集めます。背景はモデルをフィールドに持っています。
+        /// 型を名前で決めつけずに、モデルの型のフィールドを探します。
+        /// </summary>
+        private static void AddBackgroundModels(object item, Type modelType, ICollection<object> models)
+        {
+            for (Type type = item?.GetType(); type != null; type = type.BaseType)
+            {
+                foreach (System.Reflection.FieldInfo field in type.GetFields(System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.DeclaredOnly))
+                {
+                    if (field.FieldType != modelType) continue;
+                    object model = field.GetValue(item);
+                    if (model != null) models.Add(model);
+                }
+            }
+        }
+
+        /// <summary>
+        /// 背景の変わり目 (Background.Change) の距離程と、そこから使う背景のモデルを読み、描画側に背景ごとの平均の明るさを求めさせます。
+        /// 天井の物を置かずに背景を真っ黒にして地下を表す路線で、昼なのに真っ黒な背景を使う所を地下とみなすためです (BackgroundCue)。
+        /// BVE が背景を切り替える所は、自列車の距離程で決まるものとして扱います。読めなければ、背景の暗さは使いません (今までどおりです)。
+        /// </summary>
+        private void CollectBackgrounds(object objectDrawerSource, List<StructureModelNames> models)
+        {
+            var locations = new List<double>();
+            var sources = new List<object>();
+            try
+            {
+                Type modelType = models.Count > 0 ? models[0].Source.GetType() : null;
+                MapFunctionList list = ObjectDrawer.FromSource(objectDrawerSource)?.Background?.BackgroundObjects;
+                if (list != null && modelType != null)
+                {
+                    var found = new List<object>();
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        MapObjectBase item = list[i];
+                        if (item is null) continue;
+                        found.Clear();
+                        AddBackgroundModels(item.Src, modelType, found);
+                        locations.Add(item.Location);
+                        sources.Add(found.Count > 0 ? found[0] : null);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log.Write("背景の変わり目を読み取れませんでした。背景の暗さは地下の手がかりに使いません。", ex);
+                locations.Clear();
+                sources.Clear();
+            }
+
+            try
+            {
+                Renderer.SetBackgrounds(CurrentDevice, locations, sources, models);
+            }
+            catch (Exception ex)
+            {
+                Log.Write("背景の明るさを求められませんでした。背景の暗さは地下の手がかりに使いません。", ex);
+                Renderer.ClearBackgrounds();
+            }
         }
 
         private void SetLateMoves(bool apply)
@@ -1693,6 +1752,8 @@ namespace BveShadow
             NamesReady = false;
             Renderer.ReleaseDeviceResources();
             Renderer.ResetDiagnostics();
+            // 背景の変わり目と明るさは、次のシナリオへ持ち越しません。
+            Renderer.ClearBackgrounds();
             Capture.Reset();
             Jumped = false;
 
@@ -1706,6 +1767,8 @@ namespace BveShadow
             AutoRunSeconds = 0;
             LastFrameLocation = double.NaN;
             ResetLightSession();
+            // 車両の灯火の状態と隠す集合を捨てます。次のシナリオへ持ち越しません。
+            ResetVehicleSession();
             Passes.Reset();
             LoggedOtherPass = false;
         }
@@ -1714,6 +1777,14 @@ namespace BveShadow
         {
             HasFailed = true;
             Log.Write(message + " このセッションでは影の描画を停止します。", ex);
+            // BveShadow が光を描かなくなるので、隠していた運転台の光の絵を元に戻します。
+            try
+            {
+                DropVehicleSession();
+            }
+            catch (Exception)
+            {
+            }
             try
             {
                 Renderer.Dispose();
@@ -1727,6 +1798,30 @@ namespace BveShadow
         private static extern short GetAsyncKeyState(int key);
 
         private static bool IsKeyDown(int key) => (GetAsyncKeyState(key) & 0x8000) != 0;
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        /// <summary>
+        /// 手前の窓が BVE の主画面かどうかです。影・天候・前照灯・路線の指定のキーは、このときだけ受け付けます。
+        /// 試験用画面や MultiView・PanelViewEX の窓が手前のときに Ctrl+S などを押しても、影や天候が変わらないようにします
+        /// (BVE のどれかの窓が手前かどうか (Form.ActiveForm) だけでは、これらの窓を見分けられません)。
+        /// 主画面が分からないときは、今までどおり BVE のどれかの窓が手前かどうかで決めます。
+        /// </summary>
+        private bool IsMainWindowForeground()
+        {
+            IntPtr main = IntPtr.Zero;
+            try
+            {
+                System.Windows.Forms.Form form = BveHacker.MainFormSource;
+                if (form != null && !form.IsDisposed && form.IsHandleCreated) main = form.Handle;
+            }
+            catch (Exception)
+            {
+            }
+            if (main == IntPtr.Zero) return System.Windows.Forms.Form.ActiveForm != null;
+            return GetForegroundWindow() == main;
+        }
 
         /// <summary>
         /// シナリオの時刻を描画側へ渡します。季節を指定しているときに、太陽の位置を決めるのに使います。
@@ -1884,7 +1979,7 @@ namespace BveShadow
         private void UpdateToggleKey()
         {
             if (Settings.ToggleKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.ToggleKeyCode)
                 && (!Settings.ToggleKeyCtrl || IsKeyDown(0x11))
@@ -1908,22 +2003,21 @@ namespace BveShadow
         /// </summary>
         private bool HeadlightKeyWasDown;
 
-        /// <summary>設定したキーで、前照灯のハイビームとロービームを切り替えます。</summary>
+        /// <summary>
+        /// 設定したキーで、前照灯のハイビームとロービームを切り替えます。前照灯が車両の状態 (ATS のパネルの値など) に従っている車両では切り替えず、
+        /// シナリオで 1 回だけログに書きます (車両の仕様 9.4、決めたこと D4。OnHeadlightKeyPressed)。
+        /// </summary>
         private void UpdateHeadlightKey()
         {
             if (Settings.HeadlightKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.HeadlightKeyCode)
                 && (!Settings.HeadlightKeyCtrl || IsKeyDown(0x11))
                 && (!Settings.HeadlightKeyShift || IsKeyDown(0x10))
                 && (!Settings.HeadlightKeyAlt || IsKeyDown(0x12));
 
-            if (down && !HeadlightKeyWasDown)
-            {
-                Renderer.HighBeam = !Renderer.HighBeam;
-                Log.Write(Renderer.HighBeam ? "前照灯をハイビームにしました。" : "前照灯をロービーム (減光) にしました。");
-            }
+            if (down && !HeadlightKeyWasDown) OnHeadlightKeyPressed();
 
             HeadlightKeyWasDown = down;
         }
@@ -1931,7 +2025,7 @@ namespace BveShadow
         private void UpdateWeatherKey()
         {
             if (Settings.WeatherKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.WeatherKeyCode)
                 && (!Settings.WeatherKeyCtrl || IsKeyDown(0x11))
@@ -1940,8 +2034,8 @@ namespace BveShadow
 
             if (down && !WeatherKeyWasDown)
             {
-                // TS HUD のメニューで選んだ天候からも順に進めます。当てるのは同じ Tick の ApplyRuntimeChanges です。
-                WeatherKind next = ShadowSettings.NextWeather(ShadowSettings.ParseWeatherName(Current("Weather", ShadowSettings.WeatherName(Settings.Weather))));
+                // TS HUD や一時停止の画面で選んだ天候からも順に進めます。当てるのは同じ Tick の ApplyRuntimeChanges です。
+                WeatherKind next = ShadowSettings.NextWeather(ShadowSettings.ParseWeatherName(CurrentRaw("Weather")));
                 Override("Weather", ShadowSettings.WeatherName(next));
                 Log.Write($"天候を「{WeatherLabel(next)}」にしました。");
             }
@@ -1949,8 +2043,9 @@ namespace BveShadow
             WeatherKeyWasDown = down;
         }
 
+        /// <summary>天候の名前です。一時停止の画面の段 (路線のまま / 晴れ / 曇り) とそろえます。</summary>
         private static string WeatherLabel(WeatherKind weather)
-            => weather == WeatherKind.Clear ? "晴天" : weather == WeatherKind.Overcast ? "曇天" : "路線のまま";
+            => weather == WeatherKind.Clear ? "晴れ" : weather == WeatherKind.Overcast ? "曇り" : "路線のまま";
 
         public override void Tick(TimeSpan elapsed)
         {
@@ -1959,8 +2054,10 @@ namespace BveShadow
             UpdateWeatherKey();
             UpdateHeadlightKey();
             UpdateRouteProfileKey();
+            UpdateVehicleProfileKey();
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
+            UpdateTrialSettingsDecision();
             UpdateSceneTime();
             UpdateStationFactor();
             UpdateCabIlluminance();
@@ -1992,10 +2089,14 @@ namespace BveShadow
             CurrentDevice = null;
             BveHacker.ScenarioClosed -= OnScenarioClosed;
             BveHacker.ScenarioCreated -= OnScenarioCreated;
+            BveHacker.ScenarioCreated -= OnVehicleScenarioCreated;
+            // 車両の ATS キーとレバーサーの通知の購読を外します。
+            StopVehicleInputs();
             if (UsesFastDrawHooks) FastDrawHooks.Uninstall();
             MainPassHooks.Uninstall();
             LightHooks.Uninstall();
             PanelHooks.Uninstall();
+            PanelElementHooks.Uninstall();
             if (VisualToolRegistered) VisualToolBridge.Unregister(HubPrefix);
             MaterialOverrides.RestoreAll();
             foreach (HarmonyPatch patch in Patches) patch.Dispose();

@@ -1,5 +1,6 @@
-// 夜とトンネルの中で、自己発光物 (光源) と自列車の前照灯の光を、BVE が描いた画面に足します (試作)。
+// 夜とトンネルの中で、自己発光物 (光源) と自列車の前照灯・急行灯・尾灯の光を、BVE が描いた画面に足します (試作)。
 // BVE が描いたモデルをもう一度描き、面の色 (テクスチャ × マテリアルの拡散色) × 光 を加算で重ねます。
+// 前照灯はビーム (円すいのスポット 2 灯) で遠くまで広く照らし、急行灯・標識灯・尾灯は点光源に向きの項を掛けたにじみで、灯の近くだけを照らします。
 // HAS_NORMAL: 頂点に法線があるときに定義します。
 // HAS_UV: 頂点にテクスチャ座標があるときに定義します。
 
@@ -16,13 +17,16 @@ float4 g_HeadDir : register(c4);     // xyz: 前照灯の向き (カメラ空間
 float4 g_HeadCone : register(c5);    // x: 外側の cos、y: 届く距離 [m]、z: 明るさが半分になる距離 [m]、w: 1 なら昼でも点ける
 float4 g_HeadColor : register(c6);   // rgb: 前照灯の色
 float4 g_Misc : register(c7);        // x: カメラ空間で前方を指す Z の符号、y: 光源の数
-float4 g_HeadPos2 : register(c8);    // xyz: 2 灯目の前照灯の位置 (カメラ空間)、w: 2 灯目があれば 1
+float4 g_HeadPos2 : register(c8);    // xyz: 2 灯目の前照灯の位置 (カメラ空間)、w: 2 灯目の重み (0〜1。左右対称の 2 灯は 0.5、1 灯なら 0)
 float4 g_Sunlit : register(c9);      // x, y: 地上らしさに重ねる路線の指定の Underground (K、C)。区間の外は 1 と 0 です
 float4 g_Spot : register(c44);       // x: 1 なら前照灯の影マップを使う、y: 1 / 影マップの大きさ、z: 1 / 届く距離、w: 1 テクセルの大きさ ÷ 距離
 row_major float4x4 g_CameraToSpotClip : register(c45);  // カメラ空間 → 前照灯から見たクリップ空間 (c45〜c48)
 float4 g_SpotCenter : register(c49); // xyz: 影マップを描いた位置 (左右の前照灯の真ん中、カメラ空間)、w: 深度の許容差の最小 [m]
 float4 g_LightPos[16] : register(c12);   // xyz: 光源の位置 (カメラ空間)、w: 届く距離 [m]
 float4 g_LightColor[16] : register(c28); // rgb: 色 × 明るさ、w: 明るさが半分になる距離 [m]
+// 光源の向きの項です (c50〜c65)。xyz: 光軸 × k、w: −cos外 × k (k = 1 / (cos内 − cos外))。向きの無い光源 (路線の光源) は 0, 0, 0, 1 です。
+// 必ず register で番号を決めます。決めないと、fxc が宣言の無い番号に数の定数 (def) を置き、CPU から送った値とぶつかるためです。
+float4 g_LightAxis[16] : register(c50);
 
 sampler2D s_Diffuse : register(s0);
 sampler2D s_Sunlit : register(s2);   // 1 画素。r が地上らしさ (SunProbe) です。
@@ -163,15 +167,19 @@ float4 PSMain(PSInput input) : COLOR0
         return float4(glow, 1);
     }
 
-    // 自列車の前照灯 (スポットライト) です。左右 2 灯なら、それぞれ半分の明るさで照らします。
+    // 自列車の前照灯 (スポットライト 2 灯) です。2 灯目は重み g_HeadPos2.w で混ぜます (左右対称の 2 灯は 0.5 で、それぞれ半分の明るさです)。
+    // 前照灯が消えているか、昼で点けないときは、2 灯の計算と影マップの参照を飛ばします。
     float3 light = float3(0, 0, 0);
-    float headStrength = max(strength, g_HeadCone.w);
-    float3 beams = Headlight(g_HeadPos.xyz, p, normal);
-    if (g_HeadPos2.w > 0.5) beams = (beams + Headlight(g_HeadPos2.xyz, p, normal)) * 0.5;
-    if (g_Spot.x > 0.5) beams *= SpotVisibility(p, normal);
-    light += g_HeadColor.rgb * (g_HeadPos.w * headStrength) * beams;
+    float headPower = g_HeadPos.w * max(strength, g_HeadCone.w);
+    [branch] if (headPower > 1e-4)
+    {
+        float3 beams = Headlight(g_HeadPos.xyz, p, normal);
+        [branch] if (g_HeadPos2.w > 0) beams = lerp(beams, Headlight(g_HeadPos2.xyz, p, normal), g_HeadPos2.w);
+        [branch] if (g_Spot.x > 0.5) beams *= SpotVisibility(p, normal);
+        light += g_HeadColor.rgb * headPower * beams;
+    }
 
-    // 自己発光物の光です (点光源)。番号を固定して展開し、光の届かない灯りはすぐ飛ばします。
+    // 自己発光物の光と、自列車の急行灯・標識灯・尾灯のにじみです (点光源)。番号を固定して展開し、光の届かない灯りはすぐ飛ばします。
     // 番号で定数を引く繰り返しにすると、ps_3_0 では比較の連なりで代用されて 1 灯あたり 60 命令近くになります。
     float3 lamps = float3(0, 0, 0);
     [unroll] for (int i = 0; i < 16; i++)
@@ -192,7 +200,10 @@ float4 PSMain(PSInput input) : COLOR0
                 float3 direction = toLight * rsqrt(max(distanceSquared, 1e-6));
                 // 真上の灯りが床をかすめるように照らすときも、少しは明るくなるよう回り込ませます。
                 float facing = saturate(dot(normal, direction) * 0.8 + 0.2);
-                lamps += color.rgb * (falloff * facing);
+                // 向きのある光源 (急行灯・尾灯) は、光軸から外れるほど弱め、外側の角度で 0 にします。向きの無い光源は 1 です。
+                float4 axis = g_LightAxis[i];
+                float cone = saturate(dot(-direction, axis.xyz) + axis.w);
+                lamps += color.rgb * (falloff * facing * cone);
             }
         }
     }

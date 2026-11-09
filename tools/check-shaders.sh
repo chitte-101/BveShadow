@@ -110,6 +110,16 @@ while read -r f e p v d; do
   DETAIL=""
   [ -n "$TEX" ] && DETAIL=" ($TEX texture, $ALU arithmetic)"
   printf '%-22s %-6s %-6s variant %-2s %5s slots%s\n' "$f" "$e" "$p" "$v" "$SLOTS" "$DETAIL"
+  # プログラムごとの命令枠の上限です (check-shaders.ps1 の $slotLimits と同じ)。局所光 (LocalLight) の PS は 760 枠までです (車両の仕様 10.5)。
+  LIMIT=""
+  [ "$f|$e" = "LocalLight.hlsl|PSMain" ] && LIMIT=760
+  if [ -n "$LIMIT" ]; then
+    if [ -z "$SLOTS" ]; then
+      echo "NG: $f $e variant=$v の命令枠が読めません。"; STATUS=1
+    elif [ "$SLOTS" -gt "$LIMIT" ]; then
+      echo "NG: $f $e variant=$v は $SLOTS 枠です (上限 $LIMIT)。"; STATUS=1
+    fi
+  fi
   DTEXT=$(echo "$d" | tr ',' ' ')
   echo "| $f | $e | $p | $v | $DTEXT | $SLOTS | $TEX | $ALU |" >> "$TABLE"
   COUNT=$((COUNT + 1))

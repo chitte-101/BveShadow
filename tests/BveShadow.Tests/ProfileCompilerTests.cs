@@ -183,7 +183,8 @@ namespace BveShadow.Tests
             Assert.Equal("『ChangeAlpha』は ChangeAlpha = …; の形で書きます。このブロックを飛ばします。", warnings[2]);
             Assert.StartsWith("『Object3D』は RailSim で新しい物を作る語です。", warnings[3]);
             Assert.Equal("『Sun』は環境プラグインの語です。BveShadow.ini で利用者が決めます。", warnings[4]);
-            Assert.Equal("『Headlight』は環境プラグインの語です。BveShadow.ini で利用者が決めます。", warnings[5]);
+            // RailSim の Headlight は車両などに付ける語です。自列車の灯は車両の指定に書くことを知らせます (車両の仕様 3.5)。
+            Assert.Equal("『Headlight』は路線の指定には書けません。自列車の灯は車両の指定 (BveShadow.Vehicle.txt) に Lamp で書きます。", warnings[5]);
             // 代入の Headlight は ini のキーとして知らせます。
             Assert.StartsWith("『Headlight』は利用者が BveShadow.ini で決める好みの項目です。", warnings[6]);
             // NightThreshold はファイルの頭にだけ書けます (ChangeAlpha の DayAlpha・NightAlpha の境)。
@@ -195,6 +196,22 @@ namespace BveShadow.Tests
             StructureSpec structure = Assert.Single(file.Structures);
             Assert.False(structure.Invalid);
             Assert.Single(structure.Ops);
+        }
+
+        [Fact]
+        public void HeadlightAndLensFlareBlocksHaveTheirOwnMessages()
+        {
+            // RailSim の Headlight を貼っても (中に組と LensFlare があっても) ファイルは使えます。
+            LoadBody(
+                "Headlight{ AttachObject = \"MainBody\"; SourceCoord = (-0.6, 1.6, 10.0); Direction = (0.0, 0.0, 1.0); LensFlare{ } }\n" +
+                "LensFlare{ }\n" +
+                "Headlight = auto;\n", out ProfileDiagnostics diag);
+
+            string[] warnings = diag.Messages.Where(m => m.Severity == ProfileSeverity.Warning).Select(m => m.Text).ToArray();
+            Assert.Equal(3, warnings.Length);
+            Assert.Equal("『Headlight』は路線の指定には書けません。自列車の灯は車両の指定 (BveShadow.Vehicle.txt) に Lamp で書きます。", warnings[0]);
+            Assert.Equal("『LensFlare』は RailSim では太陽 (Sun) と前照灯 (Headlight) の中に書くレンズフレアの語です。太陽のまぶしさは BveShadow.ini で利用者が決めます。", warnings[1]);
+            Assert.StartsWith("『Headlight』は利用者が BveShadow.ini で決める好みの項目です。", warnings[2]);
         }
 
         [Fact]
@@ -500,6 +517,32 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void GroupsInRouteFilesSkipOnlyTheStatement()
+        {
+            // 組 ( … ) を書ける欄は車両の指定にだけあります。路線のファイルでは、その文だけを警告して飛ばします (前は致命的なエラーでした)。
+            const string zone = "Zone \"a\"{ Range = All; Exposure = (0.4, 0); FlatLight = 0.5; }\n";
+            RouteProfileFile file = LoadBody(zone +
+                "Structure \"x\"{ ChangeMaterial{ MaterialID = 0; Diffuse = (1, 1, 1, 1); Emissive = 1, 1, 1; } NoShadow = (1, 2); }\n", out ProfileDiagnostics diag);
+
+            ProfileMessage[] warnings = diag.Messages.Where(m => m.Severity == ProfileSeverity.Warning).ToArray();
+            Assert.Equal(3, warnings.Length);
+            Assert.All(warnings, w => Assert.Equal("この欄に組 ( … ) は書けません (括弧を外して 1, 2, 3 のように書きます)。この文を飛ばします。", w.Text));
+            Assert.Equal(2, warnings[0].Line);
+            Assert.Equal(zone.IndexOf("0.4") + 1, warnings[0].Column);
+            Assert.Equal(0, diag.Count(ProfileSeverity.Fatal));
+
+            ZoneSpec spec = Assert.Single(file.Zones);
+            Assert.False(spec.Values.Exposure.Set);
+            Assert.Equal(0.5f, spec.Values.FlatLight.Value);
+            StructureSpec structure = Assert.Single(file.Structures);
+            Assert.False(structure.Invalid);
+            Assert.Empty(structure.Ops);
+            ChangeMaterialSpec change = Assert.Single(structure.Changes);
+            Assert.Null(change.Diffuse);
+            Assert.Equal(new[] { 1f, 1f, 1f }, change.Emissive);
+        }
+
+        [Fact]
         public void YesNoAndAutoFields()
         {
             RouteProfileFile file = LoadBody(
@@ -722,6 +765,87 @@ namespace BveShadow.Tests
             Assert.False(target.Matches("都営浅草線", null, root + "810H_Map.txt", new[] { root + "810H.csv" }, out string list));
             Assert.StartsWith("StructureList", list);
             Assert.False(target.Matches("都営浅草線", null, "G:\\other\\810H_Map.txt", lists, out _));
+        }
+
+        // ---- 車両の指定との住み分け (車両の仕様 3.5) ----------------------------
+
+        [Fact]
+        public void VehicleProfileInRoutePlaceIsInfoAndUnused()
+        {
+            // 版の数え方は路線と別なので、路線より新しい版でも「未対応バージョン」とは言いません。
+            const string vehicle =
+                "PluginHeader{ BveShadowVersion = 1.50; PluginType = Vehicle; PluginName = \"京急新1000\"; }\n" +
+                "Lamp \"前照灯\"{ Type = Headlight; Position = (1.05, 3.23, -0.62); Mirror = yes; }\n" +
+                "HeadlightState{ Subject = ats45; Low = 0; High = 1; Default = Off; }\n";
+
+            foreach (ProfileLayer layer in new[] { ProfileLayer.L1Author, ProfileLayer.L2Distribution })
+            {
+                Assert.Null(Load(vehicle, out ProfileDiagnostics diag, layer));
+                ProfileMessage info = Assert.Single(diag.Messages);
+                Assert.Equal(ProfileSeverity.Info, info.Severity);
+                Assert.Equal("車両の指定 (PluginType = Vehicle) なので、路線の指定としては読みません。", info.Text);
+                Assert.Equal(1, info.Line);
+            }
+
+            // 文字列で書いても、大文字小文字が違っても同じです。
+            Assert.Null(Load("PluginHeader{ PluginType = \"vehicle\"; }", out ProfileDiagnostics quoted, ProfileLayer.L2Distribution));
+            Assert.Equal(ProfileSeverity.Info, Assert.Single(quoted.Messages).Severity);
+
+            // BveShadow.user.txt には User を置くので、今までどおり致命的なエラーです。
+            Assert.Equal("不正なプラグインタイプです (この場所には User を置きます)。", Fatal(vehicle, ProfileLayer.L4User));
+        }
+
+        [Fact]
+        public void UserVehicleBlocksAreSkippedSilently()
+        {
+            // BveShadow.user.txt の Vehicle "パターン"{ … } は車両の段が使います。路線の段では、中に車両の読み方の文
+            // (組、Default = Off;、DefineSwitch のブロック) があっても、何も知らせずに飛ばします。
+            RouteProfileFile file = LoadBody(
+                "Zone \"地下駅\"{ Exposure = 0; }\n" +
+                "Vehicle \"redballoon\\KEIKYU1000s_VehiclePac\\Vehicle\\*.txt\"{\n" +
+                "    Lamp \"前照灯\"{ Type = Headlight; Position = (1.05, 3.23, -0.62); Mirror = yes; Color = hid; }\n" +
+                "    HeadlightState{ Subject = ats45; Low = 0; High = 1; Default = Off; BeamKey = L; }\n" +
+                "    DefineSwitch \"急行灯\"{ Entry = \"消灯\"; Entry = \"点灯\", ats224; }\n" +
+                "    HidePanel \"前照灯の光の絵\"{ Subject = ats45; Image = \"hdlight*.png\"; Active = no; }\n" +
+                "    Vehicle \"*\\1081_2012.txt\"{ Lamp \"前照灯\"{ Active = no; } }\n" +
+                "}\n" +
+                "Structure \"x\"{ NoShadow = 1; }\n", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            Assert.Equal("地下駅", Assert.Single(file.Zones).Name);
+            Assert.Single(file.Structures);
+        }
+
+        [Fact]
+        public void VehicleBlocksOutsideTheirPlacesAreWarned()
+        {
+            const string route = "PluginHeader{ BveShadowVersion = 1.00; PluginType = Route; }\n";
+            RouteProfileFile file = Load(route +
+                "Vehicle \"*\"{ Lamp \"a\"{ Type = Marker; } }\n" +
+                "Lamp \"前照灯\"{ Type = Headlight; Position = (1.05, 3.23, -0.62); }\n" +
+                "HeadlightState{ Low = ats213; High = ats214; Default = Off; }\n" +
+                "Zone \"a\"{ Range = All; Underground = yes; }\n", out ProfileDiagnostics diag, ProfileLayer.L1Author);
+
+            string[] warnings = diag.Messages.Where(m => m.Severity == ProfileSeverity.Warning).Select(m => m.Text).ToArray();
+            Assert.Equal(new[]
+            {
+                "『Vehicle』は車両の指定 (BveShadow.Vehicle.txt) の語です。路線の指定には書けません。このブロックを飛ばします。",
+                "『Lamp』は車両の指定 (BveShadow.Vehicle.txt) の語です。路線の指定には書けません。このブロックを飛ばします。",
+                "『HeadlightState』は車両の指定 (BveShadow.Vehicle.txt) の語です。路線の指定には書けません。このブロックを飛ばします。",
+            }, warnings);
+            Assert.Equal(0, diag.Count(ProfileSeverity.Fatal));
+            Assert.Single(file.Zones);
+
+            // BveShadow.user.txt では、車両の語を Vehicle ブロックの中に書くことを知らせます。
+            LoadBody("Lamp \"a\"{ Type = Tail; }\nMap \"*.txt\"{ Vehicle \"*\"{ } }\nDefineSwitch \"通過標識灯\"{ Initial = \"点灯\"; }\n", out ProfileDiagnostics user);
+            warnings = user.Messages.Where(m => m.Severity == ProfileSeverity.Warning).Select(m => m.Text).ToArray();
+            Assert.Equal(new[]
+            {
+                "『Lamp』は車両の指定の語です。BveShadow.user.txt では Vehicle \"パターン\"{ … } の中に書きます。このブロックを飛ばします。",
+                "『Vehicle』は Map ブロックの中には書けません (BveShadow.user.txt のファイルの頭に書きます)。このブロックを飛ばします。",
+                // 車両のスイッチを書き換えるつもりの DefineSwitch には、書く所を添えます。
+                "v1 ではスイッチは使えません。この DefineSwitch は当てません。車両のスイッチ (通過標識灯など) なら、Vehicle \"パターン\"{ … } の中に書きます。",
+            }, warnings);
         }
 
         // ---- 仕様の例 ---------------------------------------------------------

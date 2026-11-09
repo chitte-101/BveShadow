@@ -22,6 +22,22 @@ namespace BveShadow.Tests
             return ProfileParser.Parse(tokens, File, diag);
         }
 
+        private static ProfileNode Parse(string text, ProfileSyntax syntax, out ProfileDiagnostics diag)
+        {
+            diag = new ProfileDiagnostics();
+            List<ProfileToken> tokens = ProfileLexer.Tokenize(text, File, diag);
+            return ProfileParser.Parse(tokens, File, diag, syntax);
+        }
+
+        /// <summary>致命的なエラーになることを確かめ、その文言を返します。</summary>
+        private static string FatalText(string text)
+        {
+            Assert.Null(Parse(text, out ProfileDiagnostics diag));
+            ProfileMessage fatal = Assert.Single(diag.Messages);
+            Assert.Equal(ProfileSeverity.Fatal, fatal.Severity);
+            return fatal.Text;
+        }
+
         private static RouteProfileFile Load(string text, out ProfileDiagnostics diag, ProfileLayer layer = ProfileLayer.L4User)
         {
             diag = new ProfileDiagnostics();
@@ -203,7 +219,8 @@ namespace BveShadow.Tests
             Assert.Equal(4, Warnings(diag).Count());
             Assert.Contains(diag.Messages, m => m.Text == "v1 では条件は使えません。この If の中身は当てません。");
             Assert.Contains(diag.Messages, m => m.Text == "v1 では条件は使えません。この ApplySwitch の中身は当てません。");
-            Assert.Contains(diag.Messages, m => m.Text == "v1 ではスイッチは使えません。この DefineSwitch は当てません。");
+            // BveShadow.user.txt では、車両のスイッチを書く所も添えます。
+            Assert.Contains(diag.Messages, m => m.Text == "v1 ではスイッチは使えません。この DefineSwitch は当てません。車両のスイッチ (通過標識灯など) なら、Vehicle \"パターン\"{ … } の中に書きます。");
             Assert.Empty(file.Zones);
             MaterialOp op = Assert.Single(file.Structures[0].Ops);
             Assert.Equal(MaterialKeyword.NoCastShadow, op.Keyword);
@@ -239,6 +256,122 @@ namespace BveShadow.Tests
             Assert.Equal("-205", negative.Text);
             Assert.Equal(-0.5, root.Children[2].Values[0].A);
             Assert.Equal(ValueKind.Range, root.Children[3].Values[0].Kind);
+        }
+
+        // ---- 組 ( … ) (車両の仕様 4.1) ---------------------------------------
+
+        [Fact]
+        public void ReadsGroupsAsPlainNumbers()
+        {
+            ProfileNode root = Parse(
+                "Position = (0.95, 1.38, -0.35);\n" +
+                "Plain = 0.95, 1.38, -0.35;\n" +
+                "Pair = (1, -2), (3, 4, 5, .5), 6;\n", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            ProfileNode grouped = root.Children[0], plain = root.Children[1];
+            // 組で書いても並べて書いても、同じ値の並びです。組の中の値にだけ Group の印が付きます。
+            Assert.Equal(plain.Values.Select(v => v.A), grouped.Values.Select(v => v.A));
+            Assert.Equal(new[] { "0.95", "1.38", "-0.35" }, grouped.Values.Select(v => v.Text));
+            Assert.All(grouped.Values, v =>
+            {
+                Assert.Equal(ValueKind.Number, v.Kind);
+                Assert.Equal(1, v.Group);
+            });
+            Assert.All(plain.Values, v => Assert.Equal(0, v.Group));
+            Assert.Equal(1, grouped.Values[0].Line);
+            Assert.Equal(13, grouped.Values[0].Column);
+
+            // 2〜4 個の組を、組でない値とも並べられます。組の番号は文の中で 1 から数えます。
+            ProfileNode pair = root.Children[2];
+            Assert.Equal(new[] { 1, -2, 3, 4, 5, 0.5, 6 }, pair.Values.Select(v => v.A));
+            Assert.Equal(new[] { 1, 1, 2, 2, 2, 2, 0 }, pair.Values.Select(v => v.Group));
+        }
+
+        [Fact]
+        public void MissingCommaInGroupIsLeftAsRangeForCompiler()
+        {
+            // 「1.38 -0.35」は範囲として読みます。範囲を書けない欄なので、次の段で「,」の抜けを知らせます。
+            ProfileNode root = Parse("Position = (0.95, 1.38 -0.35);", out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            List<ProfileValue> values = root.Children[0].Values;
+            Assert.Equal(new[] { ValueKind.Number, ValueKind.Range }, values.Select(v => v.Kind));
+            Assert.Equal("1.38-0.35", values[1].Text);
+            Assert.Equal(1, values[1].Group);
+        }
+
+        [Fact]
+        public void BrokenGroupsAreFatal()
+        {
+            Assert.Equal("予期しない「)」です。", FatalText("Position = ( 1, );"));
+            Assert.Equal("予期しない「)」です。", FatalText("Position = ();"));
+            Assert.Equal("「(」(1 行目) に対応する「)」がありません。", FatalText("Position = (1, 2, 3;"));
+            Assert.Equal("「(」(1 行目) に対応する「)」がありません。", FatalText("Lamp \"a\"{ Position = (1, 2, 3\n}"));
+            Assert.Equal("組の中の数は「,」で区切ります。", FatalText("Position = (1 2 3);"));
+            Assert.Equal("組 ( … ) の中には数だけを書きます。", FatalText("Position = (\"a\", 1);"));
+            Assert.Equal("予期しない「(」です。", FatalText("Position = ((1, 2), 3);"));
+            Assert.Equal("ここに『+』は書けません。", FatalText("Position = (1 + 2, 3);"));
+            Assert.Equal("「;」がありません。", FatalText("Position = (1, 2, 3)\nMirror = yes;"));
+        }
+
+        // ---- 車両の読み方 (車両の仕様 4.1) -----------------------------------
+
+        [Fact]
+        public void VehicleSyntaxReadsDefineSwitchAndDefaultAsStatements()
+        {
+            const string text =
+                "DefineSwitch \"急行灯\"{ Entry = \"消灯\"; Entry = \"点灯\", ats224; AtsKey = H; }\n" +
+                "HeadlightState{ Subject = ats45; Low = 0; High = 1; Default = Off; }\n" +
+                "If \"_FRONT\"{ Lamp \"a\"{ Default = 1; } }\n" +
+                "SetSwitch = \"急行灯\", 1;\n" +
+                "Default:\n";
+
+            ProfileNode root = Parse(text, ProfileSyntax.Vehicle, out ProfileDiagnostics diag);
+
+            Assert.Empty(diag.Messages);
+            Assert.Equal(new[] { NodeKind.Block, NodeKind.Block, NodeKind.Reserved, NodeKind.Reserved, NodeKind.Reserved }, root.Children.Select(c => c.Kind));
+            ProfileNode sw = root.Children[0];
+            Assert.Equal(new[] { "急行灯" }, sw.BlockArgs.ToArray());
+            Assert.Equal(new[] { "Entry", "Entry", "AtsKey" }, sw.Children.Select(c => c.Name));
+            Assert.Equal(new[] { "点灯", "ats224" }, sw.Children[1].Values.Select(v => v.Text));
+
+            // HeadlightState の Default = Off; は代入の文です。If と SetSwitch と ApplySwitch の外の Default: は今までどおり読み飛ばします。
+            ProfileNode def = root.Children[1].Children[3];
+            Assert.Equal(NodeKind.Assignment, def.Kind);
+            Assert.Equal("Default", def.Name);
+            Assert.True(def.Values[0].IsWord("Off"));
+            Assert.Equal(new[] { "If", "SetSwitch", "Default" }, root.Children.Skip(2).Select(c => c.Name));
+        }
+
+        [Fact]
+        public void RouteSyntaxIsUnchangedOutsideVehicleBlocks()
+        {
+            const string text = "DefineSwitch \"Season\"{ Entry = \"夏\"; }\nZone \"a\"{ Range = All; }\n";
+
+            // 読み方を書かなければ路線の読み方です。DefineSwitch は今までどおり予約語として読み飛ばします。
+            var diag = new ProfileDiagnostics();
+            ProfileNode byDefault = ProfileParser.Parse(ProfileLexer.Tokenize(text, File, diag), File, diag);
+            ProfileNode route = Parse(text, ProfileSyntax.Route, out ProfileDiagnostics routeDiag);
+            Assert.Empty(diag.Messages);
+            Assert.Empty(routeDiag.Messages);
+            Assert.Equal(new[] { NodeKind.Reserved, NodeKind.Block }, byDefault.Children.Select(c => c.Kind));
+            Assert.Equal(new[] { NodeKind.Reserved, NodeKind.Block }, route.Children.Select(c => c.Kind));
+
+            // 路線の読み方では、予約語の Default に「=」を続けると、今までどおり致命的なエラーです。
+            Assert.Equal("予期しない「;」です。", FatalText("Zone \"a\"{ Default = 1; }"));
+
+            // 車両の指定のブロック (BveShadow.user.txt の Vehicle "…"{ } など) の中だけは、車両の読み方で読みます。
+            ProfileNode user = Parse(
+                "Vehicle \"*\"{ DefineSwitch \"急行灯\"{ Entry = \"消灯\"; } HeadlightState{ Default = Off; } }\n" +
+                "HeadlightState{ Default = Low; }\n" +
+                "DefineSwitch \"s\"{ }\n", out ProfileDiagnostics userDiag);
+            Assert.Empty(userDiag.Messages);
+            ProfileNode vehicle = user.Children[0];
+            Assert.Equal(new[] { NodeKind.Block, NodeKind.Block }, vehicle.Children.Select(c => c.Kind));
+            Assert.Equal(NodeKind.Assignment, vehicle.Children[1].Children[0].Kind);
+            Assert.Equal(NodeKind.Assignment, user.Children[1].Children[0].Kind);
+            Assert.Equal(NodeKind.Reserved, user.Children[2].Kind);
         }
 
         [Fact]

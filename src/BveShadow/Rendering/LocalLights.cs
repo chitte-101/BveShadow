@@ -6,20 +6,24 @@ using SlimDX;
 using SlimDX.Direct3D9;
 
 using BveShadow.Core;
+using BveShadow.Core.Vehicles;
 
 using BoundingSphere = BveShadow.Core.BoundingSphere;
 
 using NMatrix = System.Numerics.Matrix4x4;
 using NVector3 = System.Numerics.Vector3;
+using NVector4 = System.Numerics.Vector4;
 
 namespace BveShadow.Rendering
 {
     /// <summary>
-    /// 局所光 (試作) です。夜とトンネルの中で、自己発光物 (光源) と自列車の前照灯の光を、BVE が描いた画面に足します。
+    /// 局所光 (試作) です。夜とトンネルの中で、自己発光物 (光源) と自列車の前照灯・急行灯・尾灯の光を、BVE が描いた画面に足します。
     ///
     /// BVE は 1 つの平行光 (太陽) しか持たないので、灯りの周りが明るくなることはありません。
     /// 自己発光が最大の面は、たいてい灯りそのもの (蛍光灯、街灯、信号機) なので、それを点光源として拾い、
-    /// 近くて明るい順に最大 16 灯で周りの面を照らします。前照灯は自列車の先頭から前を照らすスポットライトです。
+    /// 近くて明るい順に最大 16 灯で周りの面を照らします。前照灯は自列車の先頭から前を照らすスポットライト (ビーム) です。
+    /// 急行灯・標識灯・尾灯 (車両の灯火の指定) は、向きの項を掛けた点光源で、灯の近くだけをにじむように照らします。
+    /// 灯の位置は車両の座標 (VehicleSpace) で決め、前照灯の灯が何灯あっても描くのは 2 灯にまとめたもの (BeamPacker) です。
     /// 影の重ね描きと同じく、BVE が描いたモデルをもう一度描き、面の色 × 光 を加算で重ねます。
     /// 昼の屋外では何もしないので、重さは増えません。
     /// </summary>
@@ -30,15 +34,48 @@ namespace BveShadow.Rendering
         private ShaderSet LocalLightShader;
         private readonly float[] LightPositions = new float[MaxLocalLights * 4];
         private readonly float[] LightColors = new float[MaxLocalLights * 4];
+        private readonly float[] LightAxes = new float[MaxLocalLights * 4];
         private readonly List<LightCandidate> LightCandidates = new List<LightCandidate>();
         private readonly List<LightCandidate> ChosenLights = new List<LightCandidate>();
         private readonly float[] LocalSubsetConstants = new float[8];
+        private readonly VehicleGlowPicker GlowPicker = new VehicleGlowPicker();
+
+        /// <summary>向きの無い光源 (路線の光源) の向きの項です。どの向きにも 1 です。</summary>
+        private static readonly NVector4 NoLightAxis = new NVector4(0, 0, 0, 1);
 
         /// <summary>テクスチャごとの平均の色です。光の色に使います。</summary>
         private ConditionalWeakTable<Texture, StrongBox<NVector3>> TextureAverages = new ConditionalWeakTable<Texture, StrongBox<NVector3>>();
 
-        /// <summary>前照灯がハイビームかどうかです。HeadlightBeam で決まり、運転中は HeadlightKey で切り替えます。</summary>
+        /// <summary>
+        /// 前照灯がハイビームかどうかです。HeadlightBeam で決まり、運転中は HeadlightKey で切り替えます。
+        /// 車両の灯火の指定で前照灯の状態が車両 (ATS のパネルの値など) から分かるときは、描き始めにその状態を書きます (ShadowExtension.UpdateVehicleFrame)。
+        /// </summary>
         public bool HighBeam { get; set; } = true;
+
+        /// <summary>
+        /// 車両の状態が「消灯」で、前照灯を描かないかどうかです (車両の仕様 7.3)。描き始めに ShadowExtension.UpdateVehicleFrame が書きます。
+        /// 指定の無い車両と、状態が分からない車両では偽のまま (今までどおり) です。
+        /// </summary>
+        public bool VehicleHeadlightOff { get; set; }
+
+        /// <summary>
+        /// 車両の灯火の、そのフレームの値です (前照灯の 2 灯とビーム・色、急行灯・標識灯・尾灯のにじみ。車両の仕様 7.1)。
+        /// 描き始めに ShadowExtension.UpdateVehicleFrame が書きます。指定もプリセットも当たらない車両と、車両の指定を使わない間は
+        /// VehicleLightOutput.None で、前照灯は今までどおり ini の 2 灯 (HeadlightHeight・HeadlightSpacing・OwnTrainNose) です。
+        /// </summary>
+        public VehicleLightOutput Vehicle { get; set; } = VehicleLightOutput.None;
+
+        /// <summary>
+        /// 車両の原点 (前の端の面と車体の中心線、自車の影の箱の寸法) です。車両の指定を使っている間は ShadowExtension.UpdateVehicleFrame が書き、
+        /// それ以外は null で、今までどおり ini (OwnTrainNose とカメラの中心、OwnTrainWidth など) から決めます。
+        /// </summary>
+        public VehicleOrigin? TrainOrigin { get; set; }
+
+        /// <summary>直前のフレームで描いた、急行灯・標識灯・尾灯のにじみの数です (LastLocalLightCount に含まれます)。</summary>
+        public int LastVehicleGlowCount { get; private set; }
+
+        /// <summary>今のフレームの車両の原点です。車両の指定を使わない間は ini から作ります (今までと同じ置き方)。</summary>
+        private VehicleOrigin CurrentTrainOrigin => TrainOrigin ?? VehicleOrigin.FromSettings(Settings);
 
         /// <summary>直前のフレームの夜の度合い・トンネルの度合い・光源の数です。調査データに出します。</summary>
         public float LastNightFactor { get; private set; }
@@ -60,6 +97,9 @@ namespace BveShadow.Rendering
             public float Range;
             public float HalfDistance;
             public float Score;
+
+            /// <summary>向きの項 (シェーダーの g_LightAxis) です。路線の光源は <see cref="NoLightAxis"/> です。</summary>
+            public NVector4 Axis;
         }
 
         /// <summary>
@@ -83,6 +123,7 @@ namespace BveShadow.Rendering
         {
             LastLocalLightCount = 0;
             LastLocalLightDraws = 0;
+            LastVehicleGlowCount = 0;
             // 深度が取れない画面では描けません。路線の指定の暗いトンネルを弱めるか決めるのに使います (BlockLightParams.LocalLightsUnavailable)。
             LocalLightsDepthMissing = depth is null;
             if (!Settings.LocalLights || depth is null)
@@ -101,45 +142,33 @@ namespace BveShadow.Rendering
             LastNightFactor = night;
             LastTunnelFactor = tunnel;
             bool headlightForced = Settings.Headlight == "on";
-            bool headlightOn = Settings.Headlight != "off" && Settings.HeadlightIntensity > 0;
-            // 昼の屋外では描きません (前照灯をいつも点ける指定のときを除きます)。
-            if (night < 0.002f && tunnel < 0.002f && !headlightForced) return;
+            bool headlightOn = Settings.Headlight != "off" && Settings.HeadlightIntensity > 0 && !VehicleHeadlightOff;
+
+            // 灯は、線路に沿った軸 (VehicleSpace) で、自列車の前の端から置きます。車両の灯火の指定が無ければ、今までどおり ini の 2 灯
+            // (前の端は OwnTrainNose、左右はカメラの中心、レールから HeadlightHeight の高さ) で、値は今と float のビットまで同じです。
+            // 原点は、指定が無くても ini の VehicleOrigin = viewpoint なら [ViewPoint] からです (TrainOrigin。無ければ ini)。
+            VehicleLightOutput vehicle = Vehicle.Active ? Vehicle : VehicleLightOutput.FromSettings(Settings, HighBeam);
+            VehicleOrigin origin = CurrentTrainOrigin;
+            VehicleSpace space = VehicleSpace.Create(scene.HasStableSpace, scene.BlockFromCamera, scene.Projection.Forward, in origin);
+            // 前照灯の群は、点いている灯を 2 灯にまとめたものです (BeamPacker)。ハイ・ローの円すいと届く距離は車両の HighBeam・LowBeam
+            // (書いていなければ今の式) です。ハイビームはほぼ水平に遠くまで、狭く照らし、ロービームは下へ向けて手前を広めに照らします。
+            HeadlightFrame head = HeadlightFrame.From(in vehicle, in space);
+            headlightOn = headlightOn && head.Count > 0;
+
+            // 昼の屋外では描きません。前照灯をいつも点ける指定 (Headlight = on) でも、車両の前照灯が消灯か、点いている灯が無ければ足す光が無いので描きません
+            // (シェーダーでは路線の光源とにじみは夜とトンネルの度合い、前照灯は g_HeadPos.w が 0 なら何も足しません)。
+            if (night < 0.002f && tunnel < 0.002f && !(headlightForced && headlightOn && scale > 0)) return;
 
             if (LocalLightShader is null) LocalLightShader = ShaderSet.Compile(device, "LocalLight.hlsl");
+            float headRange = head.Range;
 
-            GatherLights(device, draws, scene);
+            GatherLights(device, draws, scene, in vehicle, in space);
             LastLocalLightCount = ChosenLights.Count;
 
-            // 前照灯は、線路に沿った向きで、自列車の先頭のレールから HeadlightHeight の高さに置きます。
-            NVector3 right = NVector3.UnitX, up = NVector3.UnitY, forward = new NVector3(0, 0, scene.Projection.Forward);
-            float rail = -2.6f;
-            if (scene.HasStableSpace)
-            {
-                NMatrix m = scene.BlockFromCamera;
-                right = NVector3.Normalize(new NVector3(m.M11, m.M21, m.M31));
-                up = NVector3.Normalize(new NVector3(m.M12, m.M22, m.M32));
-                forward = NVector3.Normalize(new NVector3(m.M13, m.M23, m.M33));
-                if (NVector3.Dot(forward, new NVector3(0, 0, scene.Projection.Forward)) < 0) forward = -forward;
-                rail = -m.Translation.Y;
-            }
-            NVector3 headPosition = up * (rail + Settings.HeadlightHeight) + forward * (Settings.OwnTrainNose + 0.3f);
-            NVector3 halfSpacing = right * (Settings.HeadlightSpacing * 0.5f);
-            bool twoLamps = Settings.HeadlightSpacing > 0.05f;
-
-            // ハイビームはほぼ水平に遠くまで、狭く照らします。ロービーム (減光) は下へ向けて、
-            // 前方 35 m ほどでレールに当たるようにし、手前を広めに照らします。
-            float angle = HighBeam ? Settings.HeadlightAngle : Settings.HeadlightAngle * 1.4f;
-            float headRange = HighBeam ? Settings.HeadlightRange : Settings.HeadlightRange * 0.45f;
-            float drop = HighBeam ? 0.006f : Math.Max(0.02f, (Settings.HeadlightHeight - 0.5f) / 35f);
-            float beamIntensity = HighBeam ? 1f : 0.8f;
-            NVector3 headDirection = NVector3.Normalize(forward - up * drop);
-            float inner = (float)Math.Cos(angle * Math.PI / 180);
-            float outer = (float)Math.Cos(Math.Min(85, angle * 2.4) * Math.PI / 180);
-
-            // 前照灯の影マップを描きます。描き先が替わるので、加算の前に済ませます。
+            // 前照灯の影マップを描きます。描き先が替わるので、加算の前に済ませます。影マップは Shadow = yes の灯の重心から 1 枚描きます。
             NMatrix cameraToSpot = NMatrix.Identity;
-            bool spot = headlightOn && Settings.HeadlightShadow
-                && RenderHeadlightShadow(device, draws, scene, headPosition, headDirection, up, angle * 2.4f, headRange, out cameraToSpot);
+            bool spot = headlightOn && Settings.HeadlightShadow && head.Shadow
+                && RenderHeadlightShadow(device, draws, scene, head.ShadowCenter, head.Direction, space.Up, head.SpotOuterAngle, headRange, out cameraToSpot);
 
             // 光は一度、影のマスクの面 (合成を終えて空いています) へ「置き換え」で描きます。
             // 画面へ直接加算すると、隣り合うブロックの線路の板がわずかに重なった縁や、重ねて貼った板で、
@@ -171,14 +200,12 @@ namespace BveShadow.Rendering
             SetSampler(device, 3, TextureFilter.Point, TextureAddress.Clamp);
             device.SetTexture(3, spot ? SpotTexture : null);
             // 1 テクセルの大きさ ÷ 距離 = 画角の幅 ÷ 影マップの大きさ です。
-            float spotTexel = 2 * (float)Math.Tan(Math.Min(120.0, 2.0 * angle * 2.4) * Math.PI / 360) / Math.Max(1, SpotSize);
+            float spotTexel = 2 * (float)Math.Tan(Math.Min(120.0, head.SpotTexelAngle) * Math.PI / 360) / Math.Max(1, SpotSize);
             SetPixelConstant(device, 44, spot ? 1 : 0, 1f / Math.Max(1, SpotSize), 1f / headRange, spotTexel);
             device.SetPixelShaderConstant(45, MatrixConvert.ToSlimDX(cameraToSpot));
-            SetPixelConstant(device, 49, headPosition.X, headPosition.Y, headPosition.Z, 0.05f);
+            SetPixelConstant(device, 49, head.ShadowCenter.X, head.ShadowCenter.Y, head.ShadowCenter.Z, 0.05f);
 
             SetPixelConstant(device, 2, scene.FogStart, scene.FogEnd, night, tunnel);
-            NVector3 firstLamp = twoLamps ? headPosition - halfSpacing : headPosition;
-            NVector3 secondLamp = headPosition + halfSpacing;
             // 駅のホームの範囲では前照灯を弱めます。駅は照明で明るく、前照灯の光はほとんど目立たないためです。
             float stationDim = 1 - 0.7f * StationFactor;
             // その場がもとから明るい (BVE の空の光が強い) ほど、照明と前照灯の足し分を減らします。
@@ -186,19 +213,26 @@ namespace BveShadow.Rendering
             // 暗くしたトンネルや夜は空の光が弱いので、ほぼそのまま効きます。見るのは自列車の位置で実際に当てた (暗くした後の) 光です。
             float ambientLuma = 0.2126f * scene.AppliedAmbient.X + 0.7152f * scene.AppliedAmbient.Y + 0.0722f * scene.AppliedAmbient.Z;
             float adapt = Math.Max(0.1f, Math.Min(1f, 1f - 0.95f * ambientLuma));
-            SetPixelConstant(device, 3, firstLamp.X, firstLamp.Y, firstLamp.Z, headlightOn ? Settings.HeadlightIntensity * beamIntensity * stationDim * adapt : 0);
-            SetPixelConstant(device, 8, secondLamp.X, secondLamp.Y, secondLamp.Z, twoLamps ? 1 : 0);
-            SetPixelConstant(device, 4, headDirection.X, headDirection.Y, headDirection.Z, inner);
+            SetPixelConstant(device, 3, head.First.X, head.First.Y, head.First.Z, headlightOn ? Settings.HeadlightIntensity * head.Intensity * stationDim * adapt : 0);
+            // 2 灯目は重みで混ぜます (左右対称の 2 灯は 0.5、1 灯なら 0)。
+            SetPixelConstant(device, 8, head.Second.X, head.Second.Y, head.Second.Z, head.SecondWeight);
+            SetPixelConstant(device, 4, head.Direction.X, head.Direction.Y, head.Direction.Z, head.InnerCos);
             // いつも点ける前照灯も、区間の LocalLightScale で弱めます。
-            SetPixelConstant(device, 5, outer, headRange, HighBeam ? 26f : 16f, headlightForced ? scale : 0);
-            // 前照灯の色です (HeadlightColor: ハロゲン・HID・LED、または色温度)。
-            System.Numerics.Vector3 headColor = BveShadow.Core.ColorTemperature.LampColor(Settings.HeadlightKelvin);
-            SetPixelConstant(device, 6, headColor.X, headColor.Y, headColor.Z, 0);
+            SetPixelConstant(device, 5, head.OuterCos, headRange, head.HalfDistance, headlightForced ? scale : 0);
+            // 前照灯の色です (TS HUD・ini の HeadlightColor、auto なら車両の Color、どちらも無ければハロゲン)。
+            SetPixelConstant(device, 6, head.Color.X, head.Color.Y, head.Color.Z, 0);
             SetPixelConstant(device, 7, scene.Projection.Forward, ChosenLights.Count, 0, 0);
             // 地上らしさに重ねる区間の Underground (K_U、C_U) です。
             SetPixelConstant(device, 9, Frame.SunlitK, Frame.SunlitC, 0, 0);
-            for (int i = 0; i < ChosenLights.Count; i++)
+            for (int i = 0; i < MaxLocalLights; i++)
             {
+                // 向きの項は 16 本すべてを毎回送ります (ほかのシェーダーが同じ番号の定数を使うことがあるため)。
+                NVector4 axis = i < ChosenLights.Count ? ChosenLights[i].Axis : NoLightAxis;
+                LightAxes[i * 4] = axis.X;
+                LightAxes[i * 4 + 1] = axis.Y;
+                LightAxes[i * 4 + 2] = axis.Z;
+                LightAxes[i * 4 + 3] = axis.W;
+                if (i >= ChosenLights.Count) continue;
                 LightCandidate light = ChosenLights[i];
                 LightPositions[i * 4] = light.Position.X;
                 LightPositions[i * 4 + 1] = light.Position.Y;
@@ -214,6 +248,7 @@ namespace BveShadow.Rendering
                 device.SetPixelShaderConstant(12, LightPositions);
                 device.SetPixelShaderConstant(28, LightColors);
             }
+            device.SetPixelShaderConstant(50, LightAxes);
 
             Cull currentCull = (Cull)(-1);
             int currentVariant = -1;
@@ -233,7 +268,7 @@ namespace BveShadow.Rendering
                 // 光の届く範囲にある物だけを描きます。
                 BoundingSphere bounds = DrawBounds[drawIndex];
                 if (!ShadowMath.IntersectsView(bounds, scene.Projection, Math.Max(headReach, Settings.LocalLightDistance + Settings.LocalLightRange * 2))) continue;
-                if (!Lit(bounds, headPosition, headDirection, headReach, outer)) continue;
+                if (!Lit(bounds, head.Center, head.Direction, headReach, head.OuterCos)) continue;
 
                 if (draw.CullMode != currentCull)
                 {
@@ -494,8 +529,10 @@ namespace BveShadow.Rendering
         /// <summary>
         /// 光源 (自己発光が最大の面) を拾い、近くて明るい順に選びます。近すぎる光源は 1 つにまとめます。
         /// 自列車の信号と光芒の板 (信号のもの) は、現示の色の光を周りに撒かないよう除きます。
+        /// 自列車の急行灯・標識灯・尾灯のにじみ (車両の仕様 10.2) は、視野にかかるものを 4 灯まで、路線の光源より先に並べます。
+        /// 数は路線の光源と合わせて今までどおり min(16, LocalLightCount) までで、にじみは路線の光源とまとめません。
         /// </summary>
-        private void GatherLights(Device device, IReadOnlyList<DrawRecord> draws, SceneState scene)
+        private void GatherLights(Device device, IReadOnlyList<DrawRecord> draws, SceneState scene, in VehicleLightOutput vehicle, in VehicleSpace space)
         {
             LightCandidates.Clear();
             ChosenLights.Clear();
@@ -503,6 +540,23 @@ namespace BveShadow.Rendering
             if (limit <= 0) return;
 
             float maxDistance = Settings.LocalLightDistance;
+            int own = GlowPicker.Pick(in vehicle, in space, scene.Projection, maxDistance, limit);
+            for (int i = 0; i < own; i++)
+            {
+                PickedGlow glow = GlowPicker[i];
+                ChosenLights.Add(new LightCandidate
+                {
+                    Position = glow.Position,
+                    Color = glow.Color,
+                    // 明るさは灯の色 × Intensity に、利用者の LocalLightIntensity を掛けます (路線の光源と同じく、夜とトンネルの度合いはシェーダーで掛けます)。
+                    Intensity = Settings.LocalLightIntensity,
+                    Range = glow.Range,
+                    HalfDistance = glow.HalfDistance,
+                    Score = glow.Score,
+                    Axis = glow.Axis,
+                });
+            }
+            LastVehicleGlowCount = own;
             for (int drawIndex = 0; drawIndex < draws.Count; drawIndex++)
             {
                 DrawRecord draw = draws[drawIndex];
@@ -542,6 +596,7 @@ namespace BveShadow.Rendering
                         Range = range,
                         HalfDistance = 1.2f + 0.6f * size,
                         Score = intensity * range / (1 + distance),
+                        Axis = NoLightAxis,
                     });
                 }
             }
@@ -550,9 +605,10 @@ namespace BveShadow.Rendering
             LightCandidates.Sort((a, b) => b.Score.CompareTo(a.Score));
             foreach (LightCandidate candidate in LightCandidates)
             {
-                // 近い光源 (1 つの照明器具の複数の面や、光芒の板) は 1 つにまとめます。
+                // 近い光源 (1 つの照明器具の複数の面や、光芒の板) は 1 つにまとめます。自列車のにじみ (頭の own 灯) とはまとめません
+                // (駅の照明の色が急行灯・尾灯に混ざらないように)。
                 bool merged = false;
-                for (int i = 0; i < ChosenLights.Count; i++)
+                for (int i = own; i < ChosenLights.Count; i++)
                 {
                     LightCandidate chosen = ChosenLights[i];
                     if (NVector3.DistanceSquared(chosen.Position, candidate.Position) > 2.25f) continue;

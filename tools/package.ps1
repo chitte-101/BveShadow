@@ -40,6 +40,18 @@ New-Item -ItemType Directory -Path $sampleRoutes -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $projectRoot 'samples\BveShadow.Routes') -Filter '*.txt' -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $sampleRoutes
 }
+# Vehicle light presets (docs/vehicle-syntax.md) are active as shipped, so they go to BveShadow.Vehicles\Presets\ next to the DLL.
+# The per-vehicle samples go under samples\ like the route samples; users copy one into BveShadow.Vehicles\ to use it.
+$presets = Join-Path $runtime 'BveShadow.Vehicles\Presets'
+New-Item -ItemType Directory -Path $presets -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'samples\BveShadow.Vehicles\Presets') -Filter '*.txt' -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $presets
+}
+$sampleVehicles = Join-Path $runtime 'samples\BveShadow.Vehicles'
+New-Item -ItemType Directory -Path $sampleVehicles -Force | Out-Null
+Get-ChildItem -LiteralPath (Join-Path $projectRoot 'samples\BveShadow.Vehicles') -Filter '*.txt' -File | ForEach-Object {
+    Copy-Item -LiteralPath $_.FullName -Destination $sampleVehicles
+}
 $manifest = Get-ChildItem -LiteralPath $runtime -File -Recurse | Sort-Object FullName | ForEach-Object {
     $relative = $_.FullName.Substring($runtime.Length + 1).Replace('\', '/')
     '{0}  {1}' -f (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant(), $relative

@@ -17,8 +17,16 @@
     <None Include="..\..\README.md" Link="README.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- 設定のキーの一覧 (IniKeyCatalog) が Apply の case を漏らさず持つかを、ソースを読んで確かめるためです。 -->
     <None Include="..\..\src\BveShadow\Core\ShadowSettings.cs" Link="ShadowSettings.cs" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 画面全体の絵作りのコントラストが、Core の ToneCurve と同じ式かを確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\Shaders\ColorGrade.hlsl" Link="ColorGrade.hlsl" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 局所光のシェーダーの定数の番号と、にじみの向きの項が Core の GlowCone と同じ式かを確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\Shaders\LocalLight.hlsl" Link="LocalLight.hlsl" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 配布する車両の灯火の指定の見本と、同梱のプリセット (車両の仕様 14 章) も、そのまま警告なしで読めるかを確かめます。 -->
+    <None Include="..\..\samples\BveShadow.Vehicles\**\*.txt" Link="BveShadow.Vehicles\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 車両の灯火の指定の文書 (docs/vehicle-syntax.md) の書き方の例が、そのまま警告なしに読めるかを確かめます。 -->
+    <None Include="..\..\docs\vehicle-syntax.md" Link="vehicle-syntax.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- 試験で読むファイルです。Routes は RouteProfileCheck が出す駅の表、X は材質の並びだけを書いた自作の .x です。 -->
     <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

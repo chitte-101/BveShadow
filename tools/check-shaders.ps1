@@ -99,6 +99,12 @@ function Invoke-Fxc([string[]]$arguments) {
     return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
 }
 
+# プログラムごとの命令枠の上限です。どの変種でも、超えたら失敗にします。
+# 局所光のシェーダー (LocalLight) の PS は、車両の灯火 (docs/vehicle-syntax.md) を足す前は 648 / 665 / 648 / 665 でした
+# (variant 0〜3、fxc 10.0.26100、/O3。variant 1 と 3 が法線ありです)。灯火の描画 (前照灯の分岐と重み、にじみの向きの項) を足したあとは
+# 703 / 720 / 703 / 720 です。760 枠を超えたら失敗にします (車両の仕様 10.5)。
+$slotLimits = @{ 'LocalLight.hlsl|PSMain' = 760 }
+$localLightSlots = @()
 $scratchPath = Join-Path ([IO.Path]::GetTempPath()) ('BveShadow-shaders-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $scratchPath | Out-Null
 $compiledCount = 0
@@ -123,6 +129,12 @@ try {
             $slots = $m.Groups[1].Value
             if ($m.Groups[2].Success) { $texture = $m.Groups[2].Value; $arithmetic = $m.Groups[3].Value }
         }
+        $limitKey = "$($program.File)|$($program.Entry)"
+        if ($program.File -eq 'LocalLight.hlsl' -and $program.Entry -eq 'PSMain') { $localLightSlots += if ($slots) { $slots } else { '?' } }
+        if ($slotLimits.ContainsKey($limitKey)) {
+            if (-not $slots) { throw "${label}: the instruction slot count was not found in the listing." }
+            if ([int]$slots -gt $slotLimits[$limitKey]) { throw "$label uses $slots instruction slots (limit $($slotLimits[$limitKey]))." }
+        }
         $definesText = if ($program.Defines.Count -gt 0) { $program.Defines -join ' ' } else { '-' }
         $rows.Add([pscustomobject]@{ File = $program.File; Entry = $program.Entry; Profile = $program.Profile; Variant = $program.Variant; Defines = $definesText; Slots = $slots; Texture = $texture; Arithmetic = $arithmetic })
         $detail = if ($texture) { " ($texture texture, $arithmetic arithmetic)" } else { '' }
@@ -130,6 +142,7 @@ try {
         $compiledCount++
     }
     Write-Host "$compiledCount shader programs compiled with $Compiler ($($used.Count) files)"
+    Write-Host ("LocalLight PSMain instruction slots (variant 0-3): " + ($localLightSlots -join ' / '))
     if ($Report) {
         $lines = @(
             "# シェーダーの命令の枠 (fxc /O3)",

@@ -372,6 +372,61 @@ namespace BveShadow.Tests
             Assert.False(IniKeyCatalog.TryGet(null, out _));
         }
 
+        [Fact]
+        public void VehicleLightKeysAreControls()
+        {
+            // 車両の灯火の新しいキー (車両の仕様 11.1) は、操作・調査の項目です (11.3)。
+            foreach (string key in new[] { "VehicleProfile", "VehiclePanelHide", "HeadlightControl", "VehicleLamps", "VehicleOrigin", "VehicleProfileKey", "VehicleDebug", "VehiclePanelHideMethod" })
+            {
+                Assert.Equal(IniKeyKind.Control, Kind(key));
+                Assert.True(IniKeyCatalog.TryGet(key, out IniKeyInfo info));
+                Assert.Null(info.VehicleHint);
+                Assert.Equal($"『{key}』は利用者と開発のための操作・調査の項目です。作者のファイルには書けません。", info.VehicleMessage);
+            }
+        }
+
+        [Fact]
+        public void HeadlightShapeAndOwnTrainSizePointToTheVehicleWords()
+        {
+            // 路線の指定での扱いは今までどおり好みの項目です。車両の指定に書いたときだけ、対応する車両の語を知らせます (車両の仕様 11.3)。
+            var expected = new Dictionary<string, string>
+            {
+                { "HeadlightHeight", "車両の指定では Lamp の Position (と Mirror) で書きます。" },
+                { "HeadlightSpacing", "車両の指定では Lamp の Position (と Mirror) で書きます。" },
+                { "HeadlightAngle", "車両の指定では HighBeam{} と LowBeam{} の Angle・Range で書きます。" },
+                { "HeadlightRange", "車両の指定では HighBeam{} と LowBeam{} の Angle・Range で書きます。" },
+                { "HeadlightBeam", "車両の指定では HighBeam{} と LowBeam{} の Angle・Range で書きます。" },
+                { "HeadlightColor", "車両の指定では Lamp の Color で書きます。" },
+                { "OwnTrainNose", "車両の指定では Car の EyeToFront・Width・Height・Length で書きます。" },
+                { "OwnTrainWidth", "車両の指定では Car の EyeToFront・Width・Height・Length で書きます。" },
+                { "OwnTrainHeight", "車両の指定では Car の EyeToFront・Width・Height・Length で書きます。" },
+                { "OwnTrainLength", "車両の指定では Car の EyeToFront・Width・Height・Length で書きます。" },
+            };
+            foreach (KeyValuePair<string, string> pair in expected)
+            {
+                Assert.True(IniKeyCatalog.TryGet(pair.Key, out IniKeyInfo info), pair.Key);
+                Assert.Equal(IniKeyKind.Taste, info.Kind);
+                Assert.Equal($"『{pair.Key}』は利用者が BveShadow.ini で決める好みの項目です。作者のファイルには書けません。", info.AuthorMessage);
+                Assert.Equal(pair.Value, info.VehicleHint);
+                Assert.Equal($"『{pair.Key}』は BveShadow.ini のキーです。{pair.Value}", info.VehicleMessage);
+            }
+
+            // 前照灯の好み (Headlight・HeadlightIntensity・HeadlightShadow) と局所光は、今の好みの文言のままです。
+            // 路線の作者向けの添え書き (Zone の LocalLightScale) は、車両の指定では外します。
+            foreach (string key in new[] { "Headlight", "HeadlightIntensity", "LocalLightIntensity" })
+            {
+                Assert.True(IniKeyCatalog.TryGet(key, out IniKeyInfo info), key);
+                Assert.Null(info.VehicleHint);
+                Assert.Equal($"『{key}』は利用者が BveShadow.ini で決める好みの項目です。作者は Zone の LocalLightScale (0〜1) で弱められます。", info.AuthorMessage);
+                Assert.Equal($"『{key}』は利用者が BveShadow.ini で決める好みの項目です。車両の指定には書けません。", info.VehicleMessage);
+            }
+            Assert.True(IniKeyCatalog.TryGet("HeadlightShadow", out IniKeyInfo shadow));
+            Assert.Equal(shadow.AuthorMessage, shadow.VehicleMessage);
+            Assert.True(IniKeyCatalog.TryGet("LocalLights", out IniKeyInfo lights));
+            Assert.Equal(IniKeyKind.Heavy, lights.Kind);
+            Assert.Equal(lights.AuthorMessage, lights.VehicleMessage);
+        }
+
         private static IniKeyKind Kind(string key)
         {
             Assert.True(IniKeyCatalog.TryGet(key, out IniKeyInfo info), key);

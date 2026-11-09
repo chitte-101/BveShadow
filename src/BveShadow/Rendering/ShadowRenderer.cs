@@ -818,6 +818,8 @@ namespace BveShadow.Rendering
             SceneNightFactor = NightFactor(scene);
             // 運転台の明暗 (CabShadow) の影の重みです。読み戻した運転台の日なたを、毎フレームならします。
             UpdateCabShade(scene);
+            // 自列車の位置の背景が真っ黒で昼なら、地下とみなします (下の SunProbe に渡します)。
+            UpdateBackgroundCue(device, scene);
             // 時刻による変化では、次のフレームの BVE の光をこの向き (季節と時刻から求めた太陽) にそろえます。
             SunTowardCamera = DayCycleActive || FlatRoute ? scene.TowardLight : (NVector3?)null;
             // 路線の光を地面に対して固定したときも、次のフレームの BVE の光をこの向きにそろえます。
@@ -1018,6 +1020,8 @@ namespace BveShadow.Rendering
                         if (measuring) Perf.Lap(PerfPhase.Post);
                     }
                     if (Settings.ShowShadowMap) RenderOverlay(device, originalViewport);
+                    // 車両の指定を書く人のための、灯の位置の目印です (VehicleDebug。車両の仕様 12.2)。
+                    if (Settings.VehicleDebug) RenderVehicleMarkers(device, scene, originalViewport);
                     LogStats(frame);
                     SaveSequenceFrame(device, originalTarget);
                     if (measuring)
@@ -1862,44 +1866,36 @@ namespace BveShadow.Rendering
             // 見当違いの場所に影を出すより、その間は描かないほうが目立ちません。
             if (!scene.HasStableSpace) return;
 
-            // 線路に沿った軸で組みます。カメラ空間の軸をそのまま使うと、車窓を見ようと
+            // 線路に沿った軸 (車両の灯火と同じ VehicleSpace) で組みます。カメラ空間の軸をそのまま使うと、車窓を見ようと
             // 視点を振ったときに箱まで一緒に回り、自車の影が線路から外れてしまいます。
-            // 行ベクトル規約なので、安定空間の軸はカメラ空間で見ると行列の列になります。
-            NMatrix m = scene.BlockFromCamera;
-            NVector3 right = NVector3.Normalize(new NVector3(m.M11, m.M21, m.M31));
-            NVector3 up = NVector3.Normalize(new NVector3(m.M12, m.M22, m.M32));
-            NVector3 forward = NVector3.Normalize(new NVector3(m.M13, m.M23, m.M33));
-
-            // 安定空間の Z がどちらを向いていても、進行方向へ伸ばします。
-            NVector3 cameraForward = new NVector3(0, 0, scene.Projection.Forward);
-            if (NVector3.Dot(forward, cameraForward) < 0) forward = -forward;
-
-            float rail = -m.Translation.Y;
-            float x1 = Settings.OwnTrainWidth * 0.5f;
+            // 前の端と車体の中心線は車両の原点 (車両の指定が無ければ ini の OwnTrainNose とカメラの中心)、幅と高さは Car (無ければ ini)、長さは ini の OwnTrainLength です。
+            Core.Vehicles.VehicleOrigin origin = CurrentTrainOrigin;
+            var space = Core.Vehicles.VehicleSpace.Create(true, scene.BlockFromCamera, scene.Projection.Forward, in origin);
+            float x1 = origin.BoxWidth * 0.5f;
             float x0 = -x1;
-            float y0 = rail + 0.45f;
-            float y1 = rail + Settings.OwnTrainHeight;
-            float z1 = Settings.OwnTrainNose;
-            float z0 = z1 - Settings.OwnTrainLength;
+            float y0 = 0.45f;
+            float y1 = origin.BoxHeight;
+            float z1 = 0f;
+            float z0 = -origin.BoxLength;
 
-            TrainCorners[0] = Corner(right, up, forward, x0, y0, z0);
-            TrainCorners[1] = Corner(right, up, forward, x1, y0, z0);
-            TrainCorners[2] = Corner(right, up, forward, x1, y1, z0);
-            TrainCorners[3] = Corner(right, up, forward, x0, y1, z0);
-            TrainCorners[4] = Corner(right, up, forward, x0, y0, z1);
-            TrainCorners[5] = Corner(right, up, forward, x1, y0, z1);
-            TrainCorners[6] = Corner(right, up, forward, x1, y1, z1);
-            TrainCorners[7] = Corner(right, up, forward, x0, y1, z1);
+            TrainCorners[0] = Corner(in space, x0, y0, z0);
+            TrainCorners[1] = Corner(in space, x1, y0, z0);
+            TrainCorners[2] = Corner(in space, x1, y1, z0);
+            TrainCorners[3] = Corner(in space, x0, y1, z0);
+            TrainCorners[4] = Corner(in space, x0, y0, z1);
+            TrainCorners[5] = Corner(in space, x1, y0, z1);
+            TrainCorners[6] = Corner(in space, x1, y1, z1);
+            TrainCorners[7] = Corner(in space, x0, y1, z1);
             for (int i = 0; i < TrainFaces.Length; i++) TrainVertices[i] = TrainCorners[TrainFaces[i]];
             for (int i = 0; i < TrainCorners.Length; i++) TrainCornerPoints[i] = new NVector3(TrainCorners[i].X, TrainCorners[i].Y, TrainCorners[i].Z);
 
             HasOwnTrain = true;
         }
 
-        /// <summary>線路に沿った軸で測った位置を、カメラ空間の点に直します。</summary>
-        private static Vector3 Corner(NVector3 right, NVector3 up, NVector3 forward, float x, float y, float z)
+        /// <summary>線路に沿った軸で測った位置 (x は中心線から、y はレール面から、z は前の端の面から) を、カメラ空間の点に直します。</summary>
+        private static Vector3 Corner(in Core.Vehicles.VehicleSpace space, float x, float y, float z)
         {
-            NVector3 p = right * x + up * y + forward * z;
+            NVector3 p = space.BoxCorner(x, y, z);
             return new Vector3(p.X, p.Y, p.Z);
         }
 
@@ -2434,7 +2430,8 @@ namespace BveShadow.Rendering
             // 雨や雪のマップ (路線が天候を選んでいる) で、天候を路線に任せているときは、太陽のまぶしさを出しません。
             if (RouteRainy && Settings.Weather == WeatherKind.Route) Glare.Dimming = 0;
             // 区間の GlareScale と、地下と宣言した所では出さない分 (min(1, K_U + C_U)) です。影マップを省く芯では 0 です。
-            Glare.Dimming *= Frame.GlareScale;
+            // 真っ黒な背景で地下とみなした所も、地下へ寄せた分だけ出しません (BackgroundGlareScale)。
+            Glare.Dimming *= Frame.GlareScale * BackgroundGlareScale;
             using (SurfaceLease target = DeviceSurfaces.RenderTarget(0))
             {
                 Glare.Render(device, target.Value, scene.TowardLight, scene.Projection, scene.ProjectionMatrix, viewport,
@@ -3545,6 +3542,7 @@ namespace BveShadow.Rendering
             text.AppendLine($"太陽のまぶしさ: {Glare.LastState}");
             text.AppendLine($"局所光 (試作): 夜の度合い {LastNightFactor:0.00}、トンネルの度合い {LastTunnelFactor:0.00} (地上らしさ {Probe.AboveGround:0.00})、光源 {LastLocalLightCount} 灯、描画 {LastLocalLightDraws} 回");
             text.AppendLine(DescribeSkyCover());
+            text.AppendLine(DescribeBackgroundCue());
             if (!double.IsNaN(LastSunElevation))
             {
                 text.AppendLine($"季節から求めた太陽: 高さ {LastSunElevation:0.#} 度、方位 {LastSunAzimuth:0.#} 度 (時刻 {SceneTimeHours:0.00} 時、季節 {Settings.SunSeason})");

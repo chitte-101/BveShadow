@@ -54,6 +54,36 @@ namespace BveShadow.Tests
             Assert.Equal("0.5",actual);
         }
         [Fact]
+        public void OldKeyLeftAfterTheChangedLineDoesNotBlockTheChange()
+        {
+            // 古い ini の [Sun] に、今は無いキーが残っている場合です。変える Darkness の行は Overlay で外れて末尾に移るので、
+            // 後ろの警告の行番号が 1 つずれます (4 行目 → 3 行目)。前は、これを新しい警告とみなして変更を拒んでいました。
+            string[] ini = { "[Shadow]", "Darkness = 0.7", "[Sun]", "OldSunKey = 1" };
+            var iniWarnings = new List<string>();
+            ShadowSettings.Parse(ini, iniWarnings);
+            Assert.Single(iniWarnings);
+            Assert.StartsWith("4 行目: ", iniWarnings[0]);
+
+            string actual = null;
+            var model = new TrialSettingsModel(ini, (k, v) => actual = k + "=" + v);
+            model.Set(Find("Darkness"), "0.5");
+            Assert.Equal("Darkness=0.5", actual);
+            Assert.Equal(0.5f, model.Settings.Darkness);
+        }
+        [Fact]
+        public void NewWarningIsStillRejectedWhenTheIniAlreadyHasWarnings()
+        {
+            string[] ini = { "LocalLightCount = 8", "OldSunKey = 1" };
+            int count = 0;
+            var model = new TrialSettingsModel(ini, (k, v) => count++);
+            var error = Assert.Throws<ArgumentException>(() => model.Set(Find("LocalLightCount"), "2.5"));
+            // 出す文には、Overlay した行の番号を付けません (ini の行と合わないためです)。
+            Assert.StartsWith("LocalLightCount の値「2.5」を読めません。", error.Message);
+            Assert.DoesNotContain("OldSunKey", error.Message);
+            Assert.Equal(8, model.Settings.LocalLightCount);
+            Assert.Equal(0, count);
+        }
+        [Fact]
         public void WeatherDoesNotApplyItsMultiplierTwice()
         {
             string actual = null;
@@ -79,8 +109,16 @@ namespace BveShadow.Tests
             PropertyDescriptor p = model.GetProperties()["Weather"];
             Assert.Equal("天候",p.DisplayName);
             Assert.True(p.Converter.GetStandardValuesExclusive());
-            p.SetValue(model,"曇天");
+            p.SetValue(model,"曇り");
             Assert.Equal(WeatherKind.Overcast,model.Settings.Weather);
+        }
+        [Fact]
+        public void WeatherNamesMatchThePauseScreen()
+        {
+            // 試験用画面の天候の名前は、一時停止の画面の段 (路線のまま / 晴れ / 曇り) と同じにします。
+            RuntimeItem weather = RuntimeItemCatalog.Find("bveshadow.weather");
+            Assert.Equal(weather.Steps, Find("Weather").Labels);
+            Assert.Equal(weather.Values, Find("Weather").Values);
         }
         [Fact]
         public void TrialCatalogCannotMoveTrainOrWriteDiagnostics()

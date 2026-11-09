@@ -1,34 +1,33 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using BveShadow.Core;
+using BveShadow.Core.Vehicles;
 
 namespace BveShadow
 {
     /// <summary>
-    /// 運転中の切り替えです。TS HUD の一時停止メニュー (BVE Visual Tool 経由) と、天候のキーから使います。
+    /// 運転中の切り替えです。BVE Visual Tool の一時停止の画面と TS HUD の一時停止メニュー (どちらも VisualToolHub 経由) と、
+    /// 天候などのキーから使います。項目の表は Core の RuntimeItemCatalog です。
     /// 変えた値は BVE を閉じるまで保ち、設定ファイルには書きません。
     /// </summary>
     internal sealed partial class ShadowExtension
     {
-        private const string HubPrefix = "bveshadow";
-
-        private static readonly string[] QualityNames = { "low", "medium", "high", "ultra" };
-        private static readonly string[] WeatherNames = { "route", "clear", "overcast" };
-        private static readonly string[] TunnelNames = { "auto", "route", "dark" };
-
-        /// <summary>路線の色補正 (RouteWhiteBalance) と明るさ補正 (RouteLight) の段階です。</summary>
-        private static readonly string[] RouteStrengthLabels = { "切", "半分", "そのまま" };
-        private static readonly float[] RouteStrengths = { 0f, 0.5f, 1f };
-        private static readonly string[] FakeShadowNames = { "keep", "merge", "hide" };
-        private static readonly string[] HeadlightColorNames = { "halogen", "hid", "led" };
-        private static readonly string[] CabShadowNames = { "route", "shadow", "routefirst" };
+        private const string HubPrefix = RuntimeItemCatalog.Prefix;
 
         /// <summary>設定ファイルの行です。運転中に変えた値は、いつもこの行に重ねて読み直します。</summary>
         private IReadOnlyList<string> FileLines;
 
-        /// <summary>設定ファイルから読んだままの値です。OFF にした項目を ON に戻すときの値に使います。</summary>
+        /// <summary>設定ファイルから読んだままの値です。設定ファイルの値に戻すときに使います。</summary>
         private ShadowSettings FileSettings;
+
+        /// <summary>
+        /// 設定ファイルの値を、天候を掛けずに読んだものです。切った項目を入れ直すときの値に使います。
+        /// 天候 (曇りなど) は Bloom や AmbientOcclusion にも倍率を掛けるので、掛けたあとの値を書き戻すと倍率が二重に掛かるためです。
+        /// </summary>
+        private ShadowSettings FileBase;
+
+        /// <summary>今の値 (設定ファイルに運転中の値を重ねたもの) を、天候を掛けずに読んだものです。数値の表示に使います。</summary>
+        private ShadowSettings RuntimeBase;
 
         /// <summary>運転中に変えた値 (キー → 値) です。変えた順に並べます。</summary>
         private readonly List<KeyValuePair<string, string>> RuntimeOverrides = new List<KeyValuePair<string, string>>();
@@ -38,102 +37,171 @@ namespace BveShadow
         /// </summary>
         private readonly Dictionary<string, string> PendingOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private bool? PendingEnabled;
+
+        /// <summary>BveShadow の切り替えのビームです (設定ファイルの値に戻すとき)。車両の状態とは別に持ちます。</summary>
         private bool? PendingHighBeam;
+
+        /// <summary>
+        /// 前照灯の項目 (と試験用画面の前照灯の向き) で選んだ段です。車両に従う車両ではそのシナリオの間の固定、それ以外の車両では BveShadow の切り替えにします。
+        /// どちらにするかは、当てるとき (ApplyHeadlightRequest) に車両の様子で決めます。
+        /// </summary>
+        private HeadlightRequest? PendingHeadlight;
+
+        /// <summary>急行灯・尾灯の光で選んだ「点ける」(On) か「車両に合わせる」(Vehicle) です。「消す」は ini の VehicleLamps = false で表します。</summary>
+        private VehicleLampChoice? PendingLampChoice;
+
+        /// <summary>前照灯の項目で選んだ段です (消すは Headlight = off で表すので、ここには入れません)。</summary>
+        private enum HeadlightRequest
+        {
+            /// <summary>車両に合わせる: TS HUD の固定をやめます。</summary>
+            Vehicle,
+            High,
+            Low,
+        }
+
+        /// <summary>設定ファイルの値に戻すことを頼まれたかどうかです。当てるのは次の Tick か描画の始まりです。</summary>
+        private bool PendingReset;
+
         private bool VisualToolRegistered;
+
+        /// <summary>hub が版 2 (段・説明・条件を渡せる) かどうかです。</summary>
+        private bool VisualToolV2;
+
+        /// <summary>路線の指定の行を出しているかどうかです (版 2 の hub だけ)。まだ条件を渡していなければ null です。</summary>
+        private bool? ProfileRowShown;
+
+        /// <summary>車両の灯火の指定の行と、急行灯・尾灯の光の行を出しているかどうかです (版 2 の hub だけ)。まだ条件を渡していなければ null です。</summary>
+        private bool? VehicleRowShown;
+        private bool? VehicleLampsRowShown;
+
+        /// <summary>キー → 今の値 (小文字) と、キー → 設定ファイルの値 です。RuntimeItemCatalog に渡します。</summary>
+        private Func<string, string> CurrentReader;
+        private Func<string, string> FileReader;
 
         private void InitializeRuntimeControls()
         {
             FileLines = Settings.SourceLines;
             FileSettings = ShadowSettings.Parse(FileLines, null);
+            FileBase = ShadowSettings.Parse(FileLines, null, "route");
+            RuntimeBase = FileBase;
+            CurrentReader = CurrentRaw;
+            FileReader = key => RuntimeItemCatalog.ReadValue(FileBase, key);
         }
 
-        /// <summary>BVE Visual Tool が読み込まれていれば、一度だけ切り替えを登録します。</summary>
+        /// <summary>BVE Visual Tool が読み込まれていれば、一度だけ項目を登録します。そのあとは、行を隠す条件の変わり目を渡します。</summary>
         private void UpdateVisualToolRegistration()
         {
-            if (VisualToolRegistered || !VisualToolBridge.TryFind()) return;
-            VisualToolRegistered = true;
+            if (!VisualToolRegistered)
+            {
+                if (!VisualToolBridge.TryFind()) return;
+                VisualToolRegistered = true;
+                RegisterVisualToolItems();
+            }
+            if (!VisualToolV2) return;
+            UpdateProfileRow();
+            UpdateVehicleRows();
+        }
 
-            VisualToolBridge.RegisterToggle(HubPrefix, "BveShadow（影と光）",
-                () => PendingEnabled ?? IsEnabled, value => PendingEnabled = value);
-            // 天候と季節は、路線準拠 (路線のまま) が既定です。利用者が選んだときだけ効きます。メニューの先頭に並べます。
-            VisualToolBridge.RegisterChoice(HubPrefix + ".weather", "天候", new[] { "路線のまま", "晴天", "曇天" },
-                () => Math.Max(0, Array.IndexOf(WeatherNames, Current("Weather", ShadowSettings.WeatherName(Settings.Weather)))),
-                index => Override("Weather", WeatherNames[index]));
-            // 季節は路線に書かれていないので、利用者が選びます。時刻はシナリオの時刻 (SunClock) のままです。
-            VisualToolBridge.RegisterChoice(HubPrefix + ".season", "季節", new[] { "路線の光のまま", "春", "夏", "秋", "冬" },
-                () => Math.Max(0, Array.IndexOf(SeasonNames, Current("SunSeason", Settings.SunSeason))),
-                index => Override("SunSeason", SeasonNames[index]));
-            VisualToolBridge.RegisterChoice(HubPrefix + ".quality", "影の画質", new[] { "低", "中", "高", "最高" },
-                () => Math.Max(0, Array.IndexOf(QualityNames, Current("Quality", Settings.Quality))),
-                index => Override("Quality", QualityNames[index]));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".ao", "SSAO（物陰を暗く）",
-                () => CurrentFloat("AmbientOcclusion", Settings.AmbientOcclusion) > 0,
-                value => Override("AmbientOcclusion", value ? Restored(FileSettings.AmbientOcclusion, 2f) : 0f));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".lights", "夜の灯り・前照灯の光",
-                () => CurrentBool("LocalLights", Settings.LocalLights), value => Override("LocalLights", value));
-            VisualToolBridge.RegisterChoice(HubPrefix + ".headlight", "前照灯", new[] { "ハイビーム", "ロービーム", "消す" },
-                HeadlightChoice, SelectHeadlight);
-            VisualToolBridge.RegisterChoice(HubPrefix + ".headcolor", "前照灯の色", new[] { "ハロゲン", "HID", "LED" },
-                () => Math.Max(0, Array.IndexOf(HeadlightColorNames, Current("HeadlightColor", Settings.HeadlightColor))),
-                index => Override("HeadlightColor", HeadlightColorNames[index]));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".daycycle", "時刻で光と影を変える",
-                () => CurrentBool("DayCycle", Settings.DayCycle), value => Override("DayCycle", value));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".cab", "運転台の明暗を時刻に合わせる",
-                () => CurrentBool("CabDayCycle", Settings.CabDayCycle), value => Override("CabDayCycle", value));
-            // 運転台がビルの陰や木漏れ日の陰に入ったときに、昼の絵を少し薄くするかです。影に連動 (shadow) が既定です。
-            // 路線を優先 (routefirst) では、路線が CabIlluminance で明るさを書いた所は路線の値のままにします。
-            VisualToolBridge.RegisterChoice(HubPrefix + ".cabshadow", "運転台の明暗", new[] { "路線のまま", "影に連動", "路線を優先" },
-                () => Math.Max(0, Array.IndexOf(CabShadowNames, Current("CabShadow", Settings.CabShadow))),
-                index => Override("CabShadow", CabShadowNames[index]));
-            // auto (既定) は路線の指定 (Zone の TunnelLighting) に従い、指定が無ければ路線のままです。
-            // 古いひな形の TunnelLighting = route を auto と読み替えたときも、ここは「路線の指定に従う」と表示します。
-            VisualToolBridge.RegisterChoice(HubPrefix + ".tunnel", "トンネルの中の光", new[] { "路線の指定に従う", "路線のまま", "暗く（照明と前照灯）" },
-                () => Math.Max(0, Array.IndexOf(TunnelNames, Current("TunnelLighting", Settings.TunnelLighting))),
-                index => Override("TunnelLighting", TunnelNames[index]));
-            // 路線の指定 (docs/author-syntax.md) の入り切りです。ファイルを読むかどうかは ini の RouteProfile だけで決めます。
-            VisualToolBridge.RegisterToggle(HubPrefix + ".profile", "路線の指定",
-                () => Current("RouteProfile", Settings.RouteProfile) != "off",
-                value => Override("RouteProfile", value ? RestoredRouteProfile() : "off"));
-            VisualToolBridge.RegisterChoice(HubPrefix + ".routewb", "路線の色補正", RouteStrengthLabels,
-                () => RouteStrengthChoice(CurrentFloat("RouteWhiteBalance", Settings.RouteWhiteBalance)),
-                index => Override("RouteWhiteBalance", RouteStrengths[index]));
-            VisualToolBridge.RegisterChoice(HubPrefix + ".routelight", "路線の明るさ補正", RouteStrengthLabels,
-                () => RouteStrengthChoice(CurrentFloat("RouteLight", Settings.RouteLight)),
-                index => Override("RouteLight", RouteStrengths[index]));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".behind", "後ろの建物の影も出す",
-                () => CurrentFloat("ShadowBackDistance", Settings.ShadowBackDistance) > 0,
-                value => Override("ShadowBackDistance", value ? Restored(FileSettings.ShadowBackDistance, 150f) : 0f));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".station", "駅では影を薄く",
-                () => CurrentFloat("StationShadow", Settings.StationShadow) < 0.999f,
-                value => Override("StationShadow", value ? (FileSettings.StationShadow < 0.999f ? FileSettings.StationShadow : 0.5f) : 1f));
-            VisualToolBridge.RegisterChoice(HubPrefix + ".fake", "床下の疑似影", new[] { "路線のまま", "影に溶かす", "消す" },
-                () => Math.Max(0, Array.IndexOf(FakeShadowNames, Current("FakeShadows", Settings.FakeShadows))),
-                index => Override("FakeShadows", FakeShadowNames[index]));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".bloom", "光のにじみ",
-                () => CurrentFloat("Bloom", Settings.Bloom) > 0,
-                value => Override("Bloom", value ? Restored(FileSettings.Bloom, 0.3f) : 0f));
-            VisualToolBridge.RegisterToggle(HubPrefix + ".glare", "太陽のまぶしさ",
-                () => CurrentBool("SunGlare", Settings.SunGlare), value => Override("SunGlare", value));
+        private void RegisterVisualToolItems()
+        {
+            VisualToolV2 = VisualToolBridge.IsV2;
+            if (VisualToolV2)
+            {
+                VisualToolBridge.RegisterGroup(RuntimeItemCatalog.ShadowGroup, RuntimeItemCatalog.ShadowGroupLabel, RuntimeItemCatalog.ShadowGroupOrder);
+                VisualToolBridge.RegisterGroup(RuntimeItemCatalog.LightsGroup, RuntimeItemCatalog.LightsGroupLabel, RuntimeItemCatalog.LightsGroupOrder);
+            }
 
-            Log.Write("BVE Visual Tool (TS HUD の一時停止メニュー) に、BveShadow の切り替えを登録しました。");
+            int count = 0;
+            foreach (RuntimeItem item in RuntimeItemCatalog.Items)
+            {
+                // 版 1 の hub では、項目が 1 列に並びます。数値で調整の項目と操作は渡さず、今までの 20 項目と同じ範囲にします。
+                // 車両の指定があるときだけの行 (車両の灯火の指定、急行灯・尾灯の光) も渡しません。版 1 の hub は行を隠せず、どの車両でも出てしまうためです。
+                if (!VisualToolV2 && (item.Level > RuntimeItemCatalog.LevelDetail
+                    || item.Kind == RuntimeItemKind.Number || item.Kind == RuntimeItemKind.Action
+                    || item.Condition == RuntimeCondition.VehicleRead || item.Condition == RuntimeCondition.VehicleLampsRead)) continue;
+                if (!RegisterVisualToolItem(item)) continue;
+                count++;
+                if (!VisualToolV2) continue;
+
+                VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.PersistOf(item), item.Help);
+                // 路線の指定と車両の灯火の行は、シナリオごとに出すか隠すかが変わるので、UpdateProfileRow と UpdateVehicleRows で渡します。
+                if (item.Condition != RuntimeCondition.None && !RuntimeItemCatalog.IsSessionRow(item.Condition))
+                {
+                    VisualToolBridge.SetCondition(item.Id, () => RuntimeItemCatalog.Available(item, CurrentReader),
+                        RuntimeItemCatalog.Reason(item.Condition), false);
+                }
+            }
+
+            Log.Write(VisualToolV2
+                ? $"BVE Visual Tool に、BveShadow の項目を {count} 個登録しました (一時停止の画面と TS HUD のメニューに出ます)。"
+                : $"BVE Visual Tool (版 1) に、BveShadow の切り替えを {count} 個登録しました。数値で調整の項目は、新しい BVE Visual Tool で使えます。");
+        }
+
+        private bool RegisterVisualToolItem(RuntimeItem item)
+        {
+            switch (item.Kind)
+            {
+                case RuntimeItemKind.Toggle:
+                    VisualToolBridge.RegisterToggle(item.Id, item.Label,
+                        () => RuntimeItemCatalog.ToggleState(item, CurrentReader),
+                        on => Request(RuntimeItemCatalog.ToggleChanges(item, on, FileReader)));
+                    return true;
+                case RuntimeItemKind.Choice:
+                    VisualToolBridge.RegisterChoice(item.Id, item.Label, item.Steps,
+                        () => RuntimeItemCatalog.ChoiceIndex(item, CurrentReader),
+                        index => Request(RuntimeItemCatalog.ChoiceChanges(item, index, FileReader)));
+                    return true;
+                case RuntimeItemKind.Number:
+                    return VisualToolBridge.RegisterNumber(item.Id, item.Label, item.Min, item.Max, item.Step, item.Format,
+                        () => RuntimeItemCatalog.NumberValue(item, CurrentReader),
+                        value => Request(RuntimeItemCatalog.NumberChanges(item, value)));
+                case RuntimeItemKind.Action:
+                    return item.Id == RuntimeItemCatalog.ResetId && VisualToolBridge.RegisterAction(item.Id, item.Label, ResetToFileSettings);
+                default:
+                    return false;
+            }
         }
 
         /// <summary>
-        /// 季節の候補です。off は路線の光の向きのまま、ほかは季節とシナリオの時刻から太陽の位置を求めます
-        /// (天候と組み合わせると、空の色・影・光の色温度がそろって変わります)。
+        /// 路線の指定の行は、このシナリオで路線の指定のファイルを読んだときだけ出します。ini の RouteProfile が off のときと、
+        /// 当たるファイルが無いときは、入れても何も変わらないためです。出しているときは、影と光がオフなら変えられなくします。
         /// </summary>
-        private static readonly string[] SeasonNames = { "off", "spring", "summer", "autumn", "winter" };
-
-        /// <summary>路線の指定を入れ直すときの RouteProfile です。ini で off なら on、そうでなければ ini の値 (on か user) です。</summary>
-        private string RestoredRouteProfile() => FileSettings.RouteProfile == "off" ? "on" : FileSettings.RouteProfile;
-
-        /// <summary>路線の色補正・明るさ補正の値に近い段階 (切 / 半分 / そのまま) です。</summary>
-        private static int RouteStrengthChoice(float value)
+        private void UpdateProfileRow()
         {
-            int best = 0;
-            for (int i = 1; i < RouteStrengths.Length; i++)
-                if (Math.Abs(RouteStrengths[i] - value) < Math.Abs(RouteStrengths[best] - value)) best = i;
-            return best;
+            bool shown = FileSettings.RouteProfile != "off" && Session != null && Session.Files.Count > 0;
+            if (ProfileRowShown == shown) return;
+            ProfileRowShown = shown;
+
+            RuntimeItem item = RuntimeItemCatalog.Find(RuntimeItemCatalog.ProfileId);
+            if (shown)
+                VisualToolBridge.SetCondition(item.Id, () => RuntimeItemCatalog.Available(item, CurrentReader), RuntimeItemCatalog.Reason(item.Condition), false);
+            else
+                VisualToolBridge.SetCondition(item.Id, () => false, RuntimeItemCatalog.ProfileUnreadReason, true);
+        }
+
+        /// <summary>
+        /// 車両の灯火の指定の行は、この車両に指定 (プリセットを含む) を読んだときだけ出します (ini の VehicleProfile が off なら読まないので出しません)。
+        /// 急行灯・尾灯の光の行は、さらに車両の指定を使っていて、BveShadow が描く急行灯か尾灯があるときだけ出します。
+        /// 出しているときは、影と光 (と灯り) がオフなら変えられなくします。条件を渡すのは、出すか隠すかが変わったときだけです。
+        /// </summary>
+        private void UpdateVehicleRows()
+        {
+            VehicleSession session = CurrentVehicle;
+            bool vehicle = FileSettings.VehicleProfile != "off" && session != null && !VehicleFailed && session.Plan.HasAnyProfile;
+            bool lamps = vehicle && Settings.VehicleProfile != "off" && session.Output != null && session.Output.DrawableGlowCount > 0;
+            UpdateSessionRow(RuntimeItemCatalog.VehicleId, vehicle, ref VehicleRowShown, RuntimeItemCatalog.VehicleUnreadReason);
+            UpdateSessionRow(RuntimeItemCatalog.MarkerId, lamps, ref VehicleLampsRowShown, RuntimeItemCatalog.VehicleLampsUnreadReason);
+        }
+
+        private void UpdateSessionRow(string id, bool shown, ref bool? last, string hiddenReason)
+        {
+            if (last == shown) return;
+            last = shown;
+            RuntimeItem item = RuntimeItemCatalog.Find(id);
+            if (shown)
+                VisualToolBridge.SetCondition(item.Id, () => RuntimeItemCatalog.Available(item, CurrentReader), RuntimeItemCatalog.Reason(item.Condition), false);
+            else
+                VisualToolBridge.SetCondition(item.Id, () => false, hiddenReason, true);
         }
 
         private bool RouteProfileKeyWasDown;
@@ -145,7 +213,7 @@ namespace BveShadow
         private void UpdateRouteProfileKey()
         {
             if (Settings.RouteProfileKeyCode == 0) return;
-            if (System.Windows.Forms.Form.ActiveForm is null) return;
+            if (!IsMainWindowForeground()) return;
 
             bool down = IsKeyDown(Settings.RouteProfileKeyCode)
                 && (!Settings.RouteProfileKeyCtrl || IsKeyDown(0x11))
@@ -154,35 +222,76 @@ namespace BveShadow
 
             if (down && !RouteProfileKeyWasDown)
             {
-                bool on = Current("RouteProfile", Settings.RouteProfile) == "off";
-                Override("RouteProfile", on ? RestoredRouteProfile() : "off");
+                RuntimeItem profile = RuntimeItemCatalog.Find(RuntimeItemCatalog.ProfileId);
+                bool on = !RuntimeItemCatalog.ToggleState(profile, CurrentReader);
+                Request(RuntimeItemCatalog.ToggleChanges(profile, on, FileReader));
                 Log.Write(on ? "路線の指定を入れます (RouteProfileKey)。" : "路線の指定を切ります (RouteProfileKey)。");
             }
 
             RouteProfileKeyWasDown = down;
         }
 
-        private int HeadlightChoice()
+        private bool VehicleProfileKeyWasDown;
+
+        /// <summary>
+        /// 設定したキー (VehicleProfileKey) で、車両の灯火の指定を入り切りします (車両の仕様 11.1。見比べ用)。BVE の画面が手前にあるときだけ効きます。
+        /// 一時停止の画面の「車両の灯火の指定」の「使う」(ini の VehiclePanelHide が off なら「光の絵を隠さずに使う」) と「使わない」を選ぶのと同じです。
+        /// 当てるのは同じ Tick の ApplyRuntimeChanges です。
+        /// 読むファイルは ini の VehicleProfile だけで決まるので、ini が off なら、入れても何も変わりません。
+        /// </summary>
+        private void UpdateVehicleProfileKey()
         {
-            if (Current("Headlight", Settings.Headlight) == "off") return 2;
-            return (PendingHighBeam ?? Renderer.HighBeam) ? 0 : 1;
+            if (Settings.VehicleProfileKeyCode == 0) return;
+            if (!IsMainWindowForeground()) return;
+
+            bool down = IsKeyDown(Settings.VehicleProfileKeyCode)
+                && (!Settings.VehicleProfileKeyCtrl || IsKeyDown(0x11))
+                && (!Settings.VehicleProfileKeyShift || IsKeyDown(0x10))
+                && (!Settings.VehicleProfileKeyAlt || IsKeyDown(0x12));
+
+            if (down && !VehicleProfileKeyWasDown)
+            {
+                RuntimeItem vehicle = RuntimeItemCatalog.Find(RuntimeItemCatalog.VehicleId);
+                bool on = Settings.VehicleProfile == "off";
+                // 入れるときは、ini の VehiclePanelHide = off なら「光の絵を隠さずに使う」にします (キーで入り切りするのは指定だけで、隠すかどうかは ini のままにするため)。
+                int step = !on ? 2 : FileSettings.VehiclePanelHide == "off" ? 1 : 0;
+                Request(RuntimeItemCatalog.ChoiceChanges(vehicle, step, FileReader));
+                Log.Write(on ? "車両の灯火の指定を入れます (VehicleProfileKey)。" : "車両の灯火の指定を切ります (VehicleProfileKey)。");
+            }
+
+            VehicleProfileKeyWasDown = down;
         }
 
-        private void SelectHeadlight(int index)
+        /// <summary>
+        /// 運転中に変えた値を、すべて設定ファイル (BveShadow.ini) の値に戻します。キーや TS HUD で変えた値も戻ります。
+        /// 試験用画面の「起動時の値に戻す」と、BVE Visual Tool の「設定ファイルの値に戻す」から使います。
+        /// 描画の部品へ当てるのは次の Tick か描画の始まり (ApplyRuntimeChanges) で、メニューの表示はすぐに設定ファイルの値になります。
+        /// </summary>
+        private void ResetToFileSettings()
         {
-            if (index == 2)
-            {
-                Override("Headlight", "off");
-                return;
-            }
-            Override("Headlight", FileSettings.Headlight == "off" ? "auto" : FileSettings.Headlight);
-            PendingHighBeam = index == 0;
+            PendingOverrides.Clear();
+            PendingReset = true;
+            PendingEnabled = FileSettings.Enabled;
+            PendingHighBeam = FileSettings.HeadlightBeam != "low";
+            // 前照灯の固定をやめて車両に合わせ、急行灯・尾灯の光も車両に合わせます (どちらも設定ファイルには無い、運転中だけの値です)。
+            PendingHeadlight = HeadlightRequest.Vehicle;
+            PendingLampChoice = VehicleLampChoice.Vehicle;
         }
 
         /// <summary>前の Tick 以降に頼まれた変更を当てます。</summary>
         private void ApplyRuntimeChanges()
         {
             DrainTrialSettings();
+            if (PendingReset)
+            {
+                PendingReset = false;
+                RuntimeOverrides.Clear();
+                Settings.CopyFrom(FileSettings);
+                RuntimeBase = FileBase;
+                Renderer.InvalidateCascadeCache();
+                UpdateProfileActivation();
+                Log.Write("運転中に変えた値を、設定ファイルの値に戻しました。");
+            }
             if (PendingEnabled.HasValue)
             {
                 if (IsEnabled != PendingEnabled.Value) Log.Write(PendingEnabled.Value ? "影を有効にしました。" : "影を無効にしました。");
@@ -191,8 +300,19 @@ namespace BveShadow
             }
             if (PendingHighBeam.HasValue)
             {
-                Renderer.HighBeam = PendingHighBeam.Value;
+                SetBveShadowHighBeam(PendingHighBeam.Value);
                 PendingHighBeam = null;
+            }
+            if (PendingHeadlight.HasValue)
+            {
+                HeadlightRequest request = PendingHeadlight.Value;
+                PendingHeadlight = null;
+                ApplyHeadlightRequest(request);
+            }
+            if (PendingLampChoice.HasValue)
+            {
+                LampChoice = PendingLampChoice.Value;
+                PendingLampChoice = null;
             }
             if (PendingOverrides.Count == 0) { PublishTrialSettings(); return; }
 
@@ -206,9 +326,11 @@ namespace BveShadow
             PendingOverrides.Clear();
 
             var warnings = new List<string>();
-            ShadowSettings changed = ShadowSettings.Parse(ShadowSettings.Overlay(FileLines, RuntimeOverrides), warnings);
+            List<string> lines = ShadowSettings.Overlay(FileLines, RuntimeOverrides);
+            ShadowSettings changed = ShadowSettings.Parse(lines, warnings);
             foreach (string warning in warnings) Log.Write("運転中の切り替え: " + warning);
             Settings.CopyFrom(changed);
+            RuntimeBase = ShadowSettings.Parse(lines, null, "route");
             // カスケードの数やぼかしの幅が変わると影マップの範囲も変わるので、取っておいた影を描き直します。
             Renderer.InvalidateCascadeCache();
             Log.Write("運転中に切り替えました: " + string.Join("、", changes));
@@ -217,21 +339,47 @@ namespace BveShadow
             PublishTrialSettings();
         }
 
+        /// <summary>
+        /// 項目の表 (RuntimeItemCatalog) が作った「キー = 値」を頼みます。Enabled と HeadlightBeam は設定の行ではなく、
+        /// 影の入り切りと前照灯の向き (キーでも変わる今の状態) に当てます。前照灯の「車両に合わせる」(HeadlightFollow) と
+        /// 急行灯・尾灯の「点ける」(VehicleLampChoice) は、運転中だけの値なので、設定の行には重ねません。
+        /// </summary>
+        private void Request(IEnumerable<KeyValuePair<string, string>> changes)
+        {
+            string beam = null;
+            string follow = null;
+            foreach (KeyValuePair<string, string> change in changes)
+            {
+                if (change.Key == "Enabled") PendingEnabled = change.Value == "true";
+                else if (change.Key == "HeadlightBeam") beam = change.Value;
+                else if (change.Key == RuntimeItemCatalog.HeadlightFollowKey) follow = change.Value;
+                else if (change.Key == RuntimeItemCatalog.VehicleLampChoiceKey)
+                    PendingLampChoice = change.Value == "on" ? VehicleLampChoice.On : VehicleLampChoice.Vehicle;
+                else Override(change.Key, change.Value);
+            }
+            if (follow == "true") PendingHeadlight = HeadlightRequest.Vehicle;
+            else if (beam != null) PendingHeadlight = beam == "high" ? HeadlightRequest.High : HeadlightRequest.Low;
+        }
+
         private void Override(string key, string value) => PendingOverrides[key] = value;
-        private void Override(string key, bool value) => Override(key, value ? "true" : "false");
-        private void Override(string key, float value) => Override(key, value.ToString("0.###", CultureInfo.InvariantCulture));
 
-        /// <summary>まだ当てていない変更があればその値、なければ今の値です。メニューの表示をすぐに変えるためです。</summary>
-        private string Current(string key, string value)
-            => PendingOverrides.TryGetValue(key, out string pending) ? pending.ToLowerInvariant() : value;
+        /// <summary>
+        /// キーの今の値を、ini に書く形 (小文字) で返します。まだ当てていない変更があればその値です (メニューの表示をすぐに変えるためです)。
+        /// Enabled と HeadlightBeam は、キーでも変わる今の状態です (HeadlightBeam は、固定していればその値、それ以外は描いているビーム)。
+        /// HeadlightFollow は前照灯が車両の状態に従っているか、VehicleLampChoice は急行灯・尾灯の「点ける」を選んでいるかです。
+        /// 天候のほかは、天候を掛ける前の値です。
+        /// </summary>
+        private string CurrentRaw(string key)
+        {
+            if (key == "Enabled") return (PendingEnabled ?? IsEnabled) ? "true" : "false";
+            if (key == "HeadlightBeam") return ShownHighBeam() ? "high" : "low";
+            if (key == RuntimeItemCatalog.HeadlightFollowKey) return ShownHeadlightFollow() ? "true" : "false";
+            if (key == RuntimeItemCatalog.VehicleLampChoiceKey) return (PendingLampChoice ?? LampChoice) == VehicleLampChoice.On ? "on" : "vehicle";
+            if (PendingOverrides.TryGetValue(key, out string pending)) return pending.Trim().ToLowerInvariant();
 
-        private bool CurrentBool(string key, bool value)
-            => PendingOverrides.TryGetValue(key, out string pending) ? pending == "true" : value;
-
-        private float CurrentFloat(string key, float value)
-            => PendingOverrides.TryGetValue(key, out string pending) ? float.Parse(pending, CultureInfo.InvariantCulture) : value;
-
-        /// <summary>OFF にした項目を ON に戻すときの値です。設定ファイルで 0 なら、代わりの値にします。</summary>
-        private static float Restored(float fileValue, float fallback) => fileValue > 0 ? fileValue : fallback;
+            bool weather = key == "Weather";
+            ShadowSettings source = PendingReset ? (weather ? FileSettings : FileBase) : (weather ? Settings : RuntimeBase);
+            return RuntimeItemCatalog.ReadValue(source, key);
+        }
     }
 }

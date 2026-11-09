@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace BveShadow.Core
 {
@@ -58,11 +59,11 @@ namespace BveShadow.Core
             N("AmbientOcclusion", "物陰の暗さ（AO）", "影・画質", "0〜3で指定します。0で無効になります。"),
             N("AoRadius", "AOの半径（m）", "影・画質", "AOを調べる半径です。"),
             N("AoDistance", "AOの距離（m）", "影・画質", "遠くでは徐々に薄くなります。"),
-            N("ShadowBackDistance", "後方の描画距離（m）", "影・画質", "影を出す間の後方描画距離です。0で路線のままになります。"),
+            N("ShadowBackDistance", "後方の描画距離（m）", "影・画質", "影を出す間の後方描画距離です。0 で BVE のまま (後ろは約 50 m) です。"),
             N("StationShadow", "駅での影の倍率", "影・画質", "0〜1で指定します。1で駅による低減を止めます。"),
             B("OwnTrainShadow", "自列車の影", "影・画質"),
             B("StaticShadowCache", "影マップの再利用", "影・画質"),
-            C("Weather", "天候", "天候・色", new[]{"route","clear","overcast"}, new[]{"路線のまま","晴天","曇天"}),
+            C("Weather", "天候", "天候・色", new[]{"route","clear","overcast"}, new[]{"路線のまま","晴れ","曇り"}),
             C("SunSeason", "季節", "天候・色", new[]{"off","spring","summer","autumn","winter"}, new[]{"路線の光のまま","春","夏","秋","冬"}),
             B("DayCycle", "時刻による光の変化", "天候・色"),
             N("SunTimeOffset", "時刻のずれ（時間）", "天候・色", "シナリオ時刻に対するずれです。"),
@@ -82,7 +83,7 @@ namespace BveShadow.Core
             B("LocalLights", "夜間照明・前照灯の光", "照明・トンネル"),
             C("Headlight", "前照灯の点灯", "照明・トンネル", new[]{"auto","on","off"}, new[]{"自動","点灯","消灯"}),
             C("HeadlightBeam", "前照灯の向き", "照明・トンネル", new[]{"high","low"}, new[]{"ハイビーム","ロービーム"}),
-            C("HeadlightColor", "前照灯の色", "照明・トンネル", new[]{"halogen","hid","led"}, new[]{"ハロゲン","HID","LED"}),
+            C("HeadlightColor", "前照灯の色", "照明・トンネル", new[]{"auto","halogen","hid","led"}, new[]{"車両に合わせる","ハロゲン","HID","LED"}),
             N("HeadlightIntensity", "前照灯の強さ", "照明・トンネル", "光の強さの倍率です。"),
             N("HeadlightRange", "前照灯の距離（m）", "照明・トンネル", "照らす距離です。"),
             N("HeadlightAngle", "前照灯の広がり（度）", "照明・トンネル", "光の広がりの角度です。"),
@@ -135,7 +136,9 @@ namespace BveShadow.Core
             ShadowSettings.Parse(baseline, oldWarnings);
             var warnings = new List<string>();
             ShadowSettings candidate = ShadowSettings.Parse(ShadowSettings.Overlay(baseline, candidateChanges), warnings);
-            string[] errors = warnings.Except(oldWarnings).ToArray();
+            // Overlay は変えたキーの行を外して末尾に足すので、その行より後ろの警告は行番号がずれます。
+            // 行番号を外してから比べ、ini に前からある警告を、変更で増えた警告と取り違えないようにします。
+            string[] errors = warnings.Select(WithoutLineNumber).Except(oldWarnings.Select(WithoutLineNumber)).ToArray();
             if (errors.Length > 0) throw new ArgumentException(string.Join(Environment.NewLine, errors));
             // 選択項目にない数値が保存されるのを防ぎます（解像度など）。
             ShadowSettings baseCandidate = ShadowSettings.Parse(ShadowSettings.Overlay(baseline, candidateChanges), null, "route");
@@ -145,6 +148,9 @@ namespace BveShadow.Core
             changes.Clear(); changes.AddRange(candidateChanges);
             changed(setting.Key, normalized);
         }
+        // 設定の警告の頭の「N 行目: 」です (ShadowSettings.Parse)。
+        private static readonly Regex LineNumber = new Regex(@"^\d+ 行目: ", RegexOptions.CultureInvariant);
+        private static string WithoutLineNumber(string warning) => LineNumber.Replace(warning, "");
         public override PropertyDescriptorCollection GetProperties() => GetProperties(null);
         public override PropertyDescriptorCollection GetProperties(Attribute[] attributes)
             => new PropertyDescriptorCollection(TrialSettingsCatalog.Items.Select(x => new TrialProperty(x)).ToArray());
