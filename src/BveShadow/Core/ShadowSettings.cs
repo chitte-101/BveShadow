@@ -125,8 +125,10 @@ namespace BveShadow.Core
 
         /// <summary>
         /// 影の描画の重さの段階です (low / medium / high / ultra)。
-        /// 影を出す距離 (Cascades)、間引く間隔 (CascadeUpdateInterval)、遠くの小物の省き方 (ReceiverMinPixels)、
-        /// AO を効かせる距離 (AoDistance)、取っておく影マップの広さ (StaticCacheMargin) をまとめて決めます。
+        /// どの段階も、手前のカスケードより遠くは遠景の影マップで描画距離まで影を出すので、段階で影の届く距離は変わりません。
+        /// 手前のカスケードの分け方 (Cascades)、間引く間隔 (CascadeUpdateInterval)、小物の省き方 (ReceiverMinPixels)、
+        /// AO を効かせる距離 (AoDistance)、取っておく影マップの広さ (StaticCacheMargin、FarCacheMargin)、
+        /// まとめて描き始める距離 (ReceiverBatchDistance) をまとめて決めます。
         /// 個別の項目を書けば、そちらが優先されます。
         /// 中央西線 勝川の計測では、重さのほとんどが遠く (180〜450 m) の物へ影を重ねる描画で、解像度はほとんど効きませんでした。
         /// 既定は medium です (勝川で素の BVE 60 fps に対し 46〜55 fps、high は 36〜38 fps)。
@@ -134,7 +136,7 @@ namespace BveShadow.Core
         /// </summary>
         public string Quality { get; private set; } = "medium";
 
-        /// <summary>各カスケードが受け持つ距離の上限 [m] です。手前から順に並びます。</summary>
+        /// <summary>手前の各カスケードが受け持つ距離の上限 [m] です。手前から順に並びます。最後の値より遠くは遠景の影マップが受け持ちます。</summary>
         public IReadOnlyList<float> CascadeDistances { get; private set; } = Array.AsReadOnly(new[] { 20f, 60f, 200f });
 
         /// <summary>
@@ -148,6 +150,7 @@ namespace BveShadow.Core
         /// <summary>
         /// 画面の上でこの画素数 (半径) より小さく映る物には、影を重ねません。0 で省きません。
         /// 遠くの小物に影を重ねても見分けがつかないので、描く回数を減らすために省きます。
+        /// この値から 1.5 倍までは大きさに応じて薄く重ね、2 枚目のカスケードより手前では省きません。
         /// </summary>
         public float ReceiverMinPixels { get; private set; } = 2f;
 
@@ -278,10 +281,16 @@ namespace BveShadow.Core
         /// </summary>
         public float CasterMaxHeight { get; private set; } = 0f;
 
-        /// <summary>最後のカスケードのうち、影を薄くして消す区間の割合です。</summary>
+        /// <summary>
+        /// 影を薄くして消す区間の割合です。遠景の影マップを使うときは、最後のカスケードから遠景の影マップの奥までのうち奥のこの割合
+        /// (奥が描画距離かフォグの終わりなら 50 m まで)、使わないときは最後のカスケードのこの割合です。なめらかな形 (smoothstep) で薄めます。
+        /// </summary>
         public float FadeRange { get; private set; } = 0.2f;
 
-        /// <summary>影を重ねる描画で使う D3D の DEPTHBIAS 値です。</summary>
+        /// <summary>
+        /// 影を重ねる描画で深度を手前へ寄せる量の、カメラの近くでの上限です。遠くは距離に合わせて小さくします (FarShadowMath.ReceiverDepthBias)。
+        /// W バッファーのときは、今までどおり D3D の DEPTHBIAS 値として使います。
+        /// </summary>
         public float ReceiverDepthBias { get; private set; } = -0.00002f;
 
         /// <summary>影を重ねる描画で使う D3D の SLOPESCALEDEPTHBIAS 値です。</summary>
@@ -307,7 +316,7 @@ namespace BveShadow.Core
         /// <summary>
         /// 現示を読みやすくする信号を、自列車の前方何 m まで対象にするかです。
         /// この範囲にある信号はすべて影を受けなくなります。運転士は手前だけでなく
-        /// 遠方の現示も読むため、1 つに絞っていません。
+        /// 遠方の現示も読むため、1 つに絞っていません。手前 1 割 (0.9〜1 倍) で、なめらかに影を受け始めます。
         /// </summary>
         public float SignalRange { get; private set; } = 600f;
 
