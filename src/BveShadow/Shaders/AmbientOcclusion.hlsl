@@ -112,7 +112,10 @@ float4 PSMain(float2 uv : TEXCOORD0) : COLOR0
 
     // 数えた点が少なすぎると、ざらつきが目立つだけなので、4 点分を下限にします。
     float ao = 1 - occlusion / max(counted, 4.0);
-    float fade = saturate((z - g_AoParams.z) / max(g_AoParams.w - g_AoParams.z, 1e-3));
+    // 薄める範囲は、視線の向きの距離 z ではなく、カメラからのまっすぐな距離で決めます。カーブで向きが変わっても、横の物の AO が濃くなったり薄くなったりしません。
+    // 両端で傾きが 0 になる形で薄めるので、薄くなり始めと消える所に帯の境目が見えません。消える距離より遠い画素は ao が 1 になります。
+    float fade = saturate((length(p) - g_AoParams.z) / max(g_AoParams.w - g_AoParams.z, 1e-3));
+    fade = fade * fade * (3 - 2 * fade);
     ao = lerp(ao, 1, fade);
 
     // BVE が霧で覆った面では、影と同じく AO も薄めます。霧に隠れた建物の隅が黒く浮かないようにします。

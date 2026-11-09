@@ -87,7 +87,7 @@ namespace BveShadow.Rendering
             float fitRadius = slice.Radius * StaticMargin(i);
             var fitSphere = new BoundingSphere(slice.Center, fitRadius);
             NVector3 lead = ShadowMath.FitLead(SliceVelocity[i], scene.LightRotation, slice.Radius, fitRadius, FitLeadFrames);
-            Fits[i] = ShadowMath.FitCascade(fitSphere, lead, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels);
+            Fits[i] = ShadowMath.FitCascade(fitSphere, lead, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels, SeenOrigin);
             StaticFits[i] = Fits[i];
             StaticSliceRadius[i] = slice.Radius;
             // 年齢による描き直しが全カスケードで同じフレームにそろわないよう、最初はずらしておきます。
@@ -120,6 +120,58 @@ namespace BveShadow.Rendering
             SliceTracked[i] = true;
             return center;
         }
+
+        // ---- 原点の移し替え ----
+
+        /// <summary>地面に固定した座標系の原点を移した分の合計のうち、描き手が反映した物です (FrameRecorder.AnchorOrigin)。テクセルの格子をそろえるのにも使います。</summary>
+        private StableOrigin SeenOrigin;
+
+        private static bool SameOrigin(StableOrigin a, StableOrigin b) => a.X == b.X && a.Y == b.Y && a.Z == b.Z;
+
+        /// <summary>
+        /// 地面に固定した座標系の原点を shift だけ移した (移す前の座標 = 移したあとの座標 + shift) ので、地面に固定した座標系で覚えている位置合わせと位置を、
+        /// 移したあとの座標系の物に直します。取っておいた影マップ、遠景の影マップ、上から見た地図は、描いたままの中身で同じ地点を指します。
+        /// 向き (光の向きや進む向き) は変わらないので、そのままです。
+        /// </summary>
+        private void CarryReorigin(NVector3 shift)
+        {
+            for (int i = 0; i < MaxCascades; i++)
+            {
+                Fits[i] = Fits[i].Reorigin(shift);
+                CachedFits[i] = CachedFits[i].Reorigin(shift);
+                StaticFits[i] = StaticFits[i].Reorigin(shift);
+                SliceCenterStable[i] -= shift;
+            }
+            FarFit = FarFit.Reorigin(shift);
+            FarFitNow = FarFitNow.Reorigin(shift);
+            FarBuildFit = FarBuildFit.Reorigin(shift);
+            FarCenterStable -= shift;
+            CoverFit = CoverFit.Reorigin(shift);
+            CoverCenter -= shift;
+            ReoriginCount++;
+        }
+
+        /// <summary>
+        /// 原点を移すのは数 km に 1 回なので、そのとき初めて CarryReorigin をコンパイル (JIT) すると、そのフレームだけ 1 ms ほど重くなります。
+        /// レンダラーを作るときに先にコンパイルしておきます。
+        /// </summary>
+        private static void PrepareReorigin()
+        {
+            try
+            {
+                System.Reflection.MethodInfo carry = typeof(ShadowRenderer).GetMethod(nameof(CarryReorigin), System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+                if (carry != null) System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(carry.MethodHandle);
+                System.Reflection.MethodInfo fit = typeof(CascadeFit).GetMethod(nameof(CascadeFit.Reorigin));
+                if (fit != null) System.Runtime.CompilerServices.RuntimeHelpers.PrepareMethod(fit.MethodHandle);
+            }
+            catch (Exception)
+            {
+                // 先にコンパイルできなくても、使うときにコンパイルされるだけです。
+            }
+        }
+
+        /// <summary>原点を移した回数です (調査用)。</summary>
+        public int ReoriginCount { get; private set; }
 
         private static bool IsFiniteVector(NVector3 v)
             => !float.IsNaN(v.X) && !float.IsInfinity(v.X) && !float.IsNaN(v.Y) && !float.IsInfinity(v.Y) && !float.IsNaN(v.Z) && !float.IsInfinity(v.Z);

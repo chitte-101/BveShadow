@@ -530,6 +530,13 @@ namespace BveShadow.Rendering
 
         /// <summary>前のフレームでガラスを書き込んだかどうかです。書いていなければ白のままなので消し直しません。</summary>
         private bool GlassDirty = true;
+
+        /// <summary>
+        /// ガラスの面に、いまのガラスを全部のカスケードで描いてあるかどうかです。ガラスが無くなって消したときや、面を作り直したときは偽です。
+        /// 偽のあいだにガラスが現れたら、そのフレームで全部のカスケードのガラスを描きます (描き直す番のカスケードだけだと、奥のカスケードでは
+        /// 取っておいた影マップを描き直すまでガラス越しの影が出ず、近づくと急に現れます)。
+        /// </summary>
+        private bool GlassShown;
         private ShaderSet GlassCaster;
         private StateBlock SavedState;
 
@@ -558,6 +565,7 @@ namespace BveShadow.Rendering
             Core.Profile.ZoneState outside = Core.Profile.ZoneState.Outside(ColorTemperature.ToMired(settings.RouteTemperature), settings.RouteTint);
             Zone = outside;
             Frame = Core.Profile.TrainFrame.Compute(settings, in outside, 1f, 0f);
+            PrepareReorigin();
         }
 
         /// <summary>
@@ -774,16 +782,26 @@ namespace BveShadow.Rendering
             IReadOnlyList<DrawRecord> draws = frame.Draws;
             if (draws.Count == 0) return;
             FrameRecords = frame.RecordArray;
+            MeasureFrameSeconds();
 
             // 地面に固定した座標系を作り直したら、その座標系で描いて取っておいた影と、覚えている光の向きは別の場所のものです。
             if (frame.AnchorEpoch != SeenAnchorEpoch)
             {
                 SeenAnchorEpoch = frame.AnchorEpoch;
+                SeenOrigin = frame.AnchorOrigin;
                 InvalidateCascadeCache();
                 LatchedTravel = null;
                 Realigning = false;
                 // 上から見た地図も、前の座標系で描いたものなので描き直します。
                 CoverValid = false;
+            }
+            else if (!SameOrigin(frame.AnchorOrigin, SeenOrigin))
+            {
+                // 原点だけを移したとき (数 km ごと) は、取っておいた影も光の向きも上から見た地図もそのまま使い、位置合わせだけを移した分ずらします。
+                // 影が跳ばず、そのフレームで全部を描き直すこともありません。
+                var shift = new NVector3((float)(frame.AnchorOrigin.X - SeenOrigin.X), (float)(frame.AnchorOrigin.Y - SeenOrigin.Y), (float)(frame.AnchorOrigin.Z - SeenOrigin.Z));
+                SeenOrigin = frame.AnchorOrigin;
+                CarryReorigin(shift);
             }
             // StableAnchor = false では、座標系の基準がブロックごとに付け替わります (原点の番号は変わらず、向きの番号だけが進みます)。
             // 上から見た地図は前の基準で描いたものになるので、そのときも描き直します。
@@ -842,16 +860,14 @@ namespace BveShadow.Rendering
             SeenAlphaCrossings = alphaCrossings;
             Array.Clear(ProactiveCandidate, 0, ProactiveCandidate.Length);
 
+            float forwardRatio = CascadeBands.MinForwardRatio(scene.Projection);
             for (int i = 0; i < CascadeCount; i++)
             {
                 float far = Settings.CascadeDistances[i];
-                float previous = i == 0 ? 0 : Settings.CascadeDistances[i - 1];
 
-                // 奥のカスケードを手前へ少し伸ばし、境界で 2 枚を混ぜられるようにします。
-                float overlap = (far - previous) * Settings.CascadeBlend;
-                float near = i == 0
-                    ? Math.Min(scene.Projection.Near, far * 0.5f)
-                    : Math.Max(scene.Projection.Near, previous - overlap);
+                // 奥のカスケードを手前へ少し伸ばし、境界で 2 枚を混ぜられるようにします。カスケードはカメラからのまっすぐな距離で選ぶので、
+                // 画面の隅で混ぜ始める画素 (視線の向きにはもっと手前) も入るよう伸ばします (CascadeBands.SliceNear)。
+                float near = CascadeBands.SliceNear(Settings.CascadeDistances, i, Settings.CascadeBlend, scene.Projection.Near, forwardRatio);
                 BoundingSphere slice = ShadowMath.SliceBoundingSphere(scene.Projection, near, far);
 
                 // いちばん手前のカスケードは、カメラより後ろまで広げます。
@@ -866,7 +882,7 @@ namespace BveShadow.Rendering
                 // 取っておいた影は捨てるので、作り直す番が来たカスケードは、使い回せる影マップが無いものとして描き直します。
                 if (core || resuming && i > ResumeStage)
                 {
-                    Fits[i] = ShadowMath.FitCascade(slice, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels);
+                    Fits[i] = ShadowMath.FitCascade(slice, NVector3.Zero, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels, SeenOrigin);
                     CachedFitValid[i] = false;
                     StaticValid[i] = false;
                     RefreshCascade[i] = false;
@@ -910,7 +926,7 @@ namespace BveShadow.Rendering
                     // 間引くカスケードは、次に描き直すまでカメラが動いても覆えるよう、範囲を少し広げて描きます。
                     // 遠いカスケードの半径は 100 m を超えるので、4% でも数 m の余白になります。
                     BoundingSphere fitSphere = staggered ? new BoundingSphere(slice.Center, slice.Radius * 1.04f) : slice;
-                    Fits[i] = ShadowMath.FitCascade(fitSphere, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels);
+                    Fits[i] = ShadowMath.FitCascade(fitSphere, NVector3.Zero, scene.StableFromCamera, scene.LightRotation, Resolution, Settings.CasterBackDistance, FilterTexels, SeenOrigin);
                     CachedFits[i] = Fits[i];
                     CachedFitValid[i] = staggered;
                     CachedTravel[i] = scene.TravelStable;
@@ -1169,24 +1185,14 @@ namespace BveShadow.Rendering
             // BVE の光は線路の向きに合わせてブロックごとに回り、車体の動揺でもわずかに揺れるので、
             // ずれが小さいあいだは前の向きのまま固定し、大きくなったらゆっくり合わせ直します。
             // 合わせ始めたら、ほぼ一致するまで続けます。境目で行ったり来たりしないためです。
-            if (LatchedTravel.HasValue)
+            // 季節と時刻から求めた太陽や、設定で上書きした太陽は、ゆっくりなめらかに動くので固定しません (固定すると 3° ずれるごとに影が 0.65 秒ほどで回ります)。
+            // 影マップは、取っておいた影のずれが半テクセルを超えたときに描き直します (StaticLightTolerance)。
+            // 合わせ直す速さは時間で決めるので、60 fps でも 90 fps でも同じ速さです。
             {
-                float alignment = NVector3.Dot(LatchedTravel.Value, travelStable);
-                if (alignment < 0.9f)
-                {
-                    // 視点を切り替えたときなどの大きな変化は、すぐに合わせます。
-                    Realigning = false;
-                }
-                else
-                {
-                    float hold = Settings.StableAnchor ? LightHoldCos : 0.9998f;
-                    float settle = Settings.StableAnchor ? LightSettleCos : 0.9998f;
-                    if (alignment < hold) Realigning = true;
-                    if (Realigning && alignment > settle) Realigning = false;
-                    travelStable = Realigning
-                        ? NVector3.Normalize(NVector3.Lerp(LatchedTravel.Value, travelStable, Settings.StableAnchor ? 0.04f : 0.08f))
-                        : LatchedTravel.Value;
-                }
+                float hold = Settings.StableAnchor ? LightHoldCos : 0.9998f;
+                float settle = Settings.StableAnchor ? LightSettleCos : 0.9998f;
+                float rate = LightFollow.Rate(Settings.StableAnchor ? 0.04f : 0.08f, FrameSeconds);
+                travelStable = LightFollow.Step(LatchedTravel, travelStable, overrideLight, hold, settle, rate, ref Realigning);
             }
             LatchedTravel = travelStable;
 
@@ -1712,14 +1718,18 @@ namespace BveShadow.Rendering
                 SetTarget(device, GlassDepthSurface, GlassZ, full);
                 device.Clear(ClearFlags.Target | ClearFlags.ZBuffer, new Color4(1, 1, 1, 1), 1, 0);
                 GlassDirty = false;
+                GlassShown = false;
                 return;
             }
             GlassDirty = true;
+            bool allCascades = !GlassShown;
+            GlassShown = true;
 
             // 影マップと同じく、描き直すカスケードの範囲だけを消します。間引くカスケードは、前に描いたガラスをそのまま使います。
+            // ガラスが現れたフレームだけは、全部のカスケードで描きます。
             for (int cascade = 0; cascade < CascadeCount; cascade++)
             {
-                if (!RefreshCascade[cascade]) continue;
+                if (!RefreshCascade[cascade] && !allCascades) continue;
                 var tile = new Viewport(cascade * GlassResolution, 0, GlassResolution, GlassResolution, 0, 1);
                 SetTarget(device, GlassLightSurface, GlassZ, tile);
                 device.Clear(ClearFlags.Target, new Color4(1, 1, 1, 1), 1, 0);
@@ -1741,7 +1751,7 @@ namespace BveShadow.Rendering
             GlassDrawCount = 0;
             device.SetRenderState(RenderState.ZWriteEnable, true);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
-            DrawGlass(device, draws, halfPixel, depthPass: true);
+            DrawGlass(device, draws, halfPixel, depthPass: true, allCascades);
 
             // 2 回目: 光を通す割合です。重なったガラスは掛け算になります。
             SetTarget(device, GlassLightSurface, GlassZ, full);
@@ -1752,18 +1762,18 @@ namespace BveShadow.Rendering
             device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
             device.SetRenderState(RenderState.SourceBlend, (int)Blend.Zero);
             device.SetRenderState(RenderState.DestinationBlend, (int)Blend.SourceColor);
-            DrawGlass(device, draws, halfPixel, depthPass: false);
+            DrawGlass(device, draws, halfPixel, depthPass: false, allCascades);
             LastGlassDraws = GlassDrawCount;
         }
 
         /// <summary>ガラスの面に描くときの半画素の補正です (x = 1 / ガラスの解像度)。描くたびに配列を作らないよう使い回します。</summary>
         private readonly float[] GlassHalfPixel = new float[4];
 
-        private void DrawGlass(Device device, IReadOnlyList<DrawRecord> draws, float[] halfPixel, bool depthPass)
+        private void DrawGlass(Device device, IReadOnlyList<DrawRecord> draws, float[] halfPixel, bool depthPass, bool allCascades)
         {
             for (int cascade = 0; cascade < CascadeCount; cascade++)
             {
-                if (!RefreshCascade[cascade]) continue;
+                if (!RefreshCascade[cascade] && !allCascades) continue;
                 device.Viewport = new Viewport(cascade * GlassResolution, 0, GlassResolution, GlassResolution, 0, 1);
                 CascadeFit fit = Fits[cascade];
                 // 影マップと同じく、1 テクセルより小さいガラスは描いても形になりません。
@@ -2238,12 +2248,39 @@ namespace BveShadow.Rendering
         {
             if (CascadeCount <= 0 || ShadowAtlas is null) return;
 
+            // 寄せる速さ (CoveredFollow と運転台の日なたは 60 fps の 1 フレームあたりの割合) は、前に調べてからの時間で決めます。60 fps でも 90 fps でも同じ速さで寄ります。
+            float probeSeconds = ProbeSeconds;
+            ProbeSeconds = 0;
+            ProbeCabFollow = LightFollow.Rate(CabProbeFollow, probeSeconds);
             GetCoverProbes(scene, frameTrackPoints);
             ProbeExtras extras = GetProbeExtras(scene, frameTrackPoints);
             // ジャンプの直後は、前の場所の値から少しずつ寄せず、跳んだ先で測った値をそのまま使います。
-            float follow = JumpSettleFrames > 0 ? 1f : Settings.CoveredFollow;
+            float follow = JumpSettleFrames > 0 ? 1f : LightFollow.Rate(Settings.CoveredFollow, probeSeconds);
             Probe.Render(device, target, viewport, ShadowAtlas, CoverPoints, CoverSpreads, CoverBiases,
                 follow, in extras);
+        }
+
+        /// <summary>前に SunProbe を描いてからの時間 [秒] と、このフレームの運転台の日なたを寄せる割合です。</summary>
+        private float ProbeSeconds;
+        private float ProbeCabFollow = CabProbeFollow;
+
+        /// <summary>
+        /// 1 フレームの長さ [秒] です。0 より大きければ、測らずにこの値を使います (調べる道具で、1 フレームを決まった長さとして描くため)。
+        /// 0 なら、前のフレームの Render からの時間を測ります。
+        /// </summary>
+        public float FixedFrameSeconds { get; set; }
+
+        /// <summary>このフレームの長さ [秒] です (<see cref="LightFollow.MaxFrameSeconds"/> まで)。最初のフレームは 60 fps の 1 フレームとします。</summary>
+        private float FrameSeconds = LightFollow.ReferenceFrameSeconds;
+        private long LastFrameTimestamp;
+
+        private void MeasureFrameSeconds()
+        {
+            long now = Stopwatch.GetTimestamp();
+            if (FixedFrameSeconds > 0) FrameSeconds = FixedFrameSeconds;
+            else if (LastFrameTimestamp != 0) FrameSeconds = Math.Min((float)((now - LastFrameTimestamp) / (double)Stopwatch.Frequency), LightFollow.MaxFrameSeconds);
+            LastFrameTimestamp = now;
+            ProbeSeconds = Math.Min(ProbeSeconds + FrameSeconds, LightFollow.MaxFrameSeconds);
         }
 
         /// <summary>ジャンプの直後に、判定を前の値から寄せずに測り直すフレーム数の残りです。</summary>
@@ -2638,7 +2675,8 @@ namespace BveShadow.Rendering
             }
             SetPixelConstant(device, 0, p.M11, p.M22, p.M31 * p.M34, p.M32 * p.M34);
             float radius = Settings.AoRadius;
-            SetPixelConstant(device, 1, radius, radius * 0.05f, Settings.AoDistance * 0.6f, Settings.AoDistance);
+            // 0.35 倍から AoDistance まで、なめらかに薄めます (カメラからのまっすぐな距離で)。
+            SetPixelConstant(device, 1, radius, radius * 0.05f, Settings.AoDistance * 0.35f, Settings.AoDistance);
             SetPixelConstant(device, 2, 1f / MaskWidth, 1f / MaskHeight, MaskWidth, MaskHeight);
             // 画面のテクスチャ座標から、奥行きの画像の座標への変換です。画面の画素 i が、奥行きの画像の画素
             // i - ビューポートの左端 + 広げた幅 に重なります。
@@ -2684,6 +2722,9 @@ namespace BveShadow.Rendering
             return PassesAoBounds(drawIndex, in scene, in guardView, minPixels, pixelScale);
         }
 
+        /// <summary>AO の奥行きで、小さい物 (ReceiverMinPixels より小さく映る物) も省かない距離の、AoDistance に対する割合です。</summary>
+        private const float AoKeepSmallShare = 0.6f;
+
         /// <summary><see cref="PassesAoRecord"/> のうち、包み球の条件です。記録そのものは読まず、DrawBounds で見ます。</summary>
         private bool PassesAoBounds(int drawIndex, in SceneState scene, in ViewCull guardView, float minPixels, float pixelScale)
         {
@@ -2691,8 +2732,9 @@ namespace BveShadow.Rendering
             if (!guardView.Intersects(in bounds, Settings.AoDistance)) return false;
             if (minPixels > 0)
             {
+                // AO が濃く出る近く (AoDistance の 0.6 倍まで) では、小さい物も省きません。省くと、近づいた小物のまわりの AO が急に現れます。
                 float distance = bounds.Center.Z * scene.Projection.Forward - bounds.Radius;
-                if (distance > scene.Projection.Near && bounds.Radius * pixelScale < minPixels * distance) return false;
+                if (distance > Settings.AoDistance * AoKeepSmallShare && bounds.Radius * pixelScale < minPixels * distance) return false;
             }
             return true;
         }
@@ -2929,6 +2971,8 @@ namespace BveShadow.Rendering
             SetPixelConstant(device, 19, scene.TowardLight.X, scene.TowardLight.Y, scene.TowardLight.Z, 0);
 
             // 遠景の影マップの値 (c38〜c43) と、影を薄めていく範囲です (遠景の影マップを使うときは描画距離の手前、使わないときは最後のカスケードの手前)。
+            // 深度の許容差を、カスケードの中で距離とともに次のカスケード (最後は遠景の影マップ) の値へ寄せるのは、シェーダーが c17、c27、c42、c43 から求めます
+            // (CascadeBands.NextBias と同じ式です)。境界で値が跳ばないので、朝夕の低い太陽でも、影の先や接地する所が境界で跳びません。
             UploadFarConstants(device, count, out float fadeStart, out float fadeEnd);
             // 駅のホームの範囲では、影を StationShadow の倍率まで薄くします (屋根の下の構内が暗くなりすぎないように)。
             // 区間の StrengthScale も掛けます。影マップを省く芯では 0 です (TrainFrame.ShadowStrength)。
@@ -2961,7 +3005,9 @@ namespace BveShadow.Rendering
             float dark = Settings.CabIlluminanceDark;
             // 太陽が地平線に近づいたら影を弱め、沈んだら出しません。夜のシナリオ向けです。
             SetPixelConstant(device, 31, dark, dark * 0.2f, cab, DaylightFactor(scene));
-            SetPixelConstant(device, 32, Settings.CascadeBlend, FarActive ? 1 : 0, 0, 0);
+            // y: 遠景の影マップを使うときは 1、その奥が描画距離かフォグの終わりなら 2 です。2 のときは、その奥に物は無いので、奥で薄めるのは落ちた影だけにします。
+            // 太陽に背を向けた面の暗化と照らし直しは、重ね描きする所まで同じ強さです。
+            SetPixelConstant(device, 32, Settings.CascadeBlend, FarActive ? (FarSceneEdge ? 2 : 1) : 0, 0, 0);
             // 地上らしさに重ねる区間の Underground (K_U、C_U) です。区間の外は 1 と 0 で、SunProbe の判定のままです。
             SetPixelConstant(device, 36, Frame.SunlitK, Frame.SunlitC, 0, 0);
             // カスケードごとの、影を引いてよいかどうかです。芯を出て作り直している間は、まだ作っていないカスケードで影を出しません。
@@ -3260,6 +3306,7 @@ namespace BveShadow.Rendering
                     GlassDepthSurface = glassDepthSurface;
                     GlassZ = glassZ;
                     GlassDirty = true;
+                    GlassShown = false;
                 }
                 catch
                 {

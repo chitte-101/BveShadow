@@ -55,6 +55,12 @@ namespace ShadowBench
         /// GPU を休ませないので、クロックも上がったままです。CPU の時間は、37c3106 の読み戻しの待ちが写しの分だけ伸びるので比べません。
         /// </summary>
         public int GpuLoad;
+
+        /// <summary>
+        /// 0 より大きければ、地面に固定した座標系の原点を、この距離 [m] 離れるごとに今のブロックの基準へ移します (本体は 4000 m ごと)。
+        /// 原点を移したときに影が跳ばないか、そのフレームが重くならないかを確かめるためです。
+        /// </summary>
+        public double Reorigin;
         public List<KeyValuePair<string, string>> Overrides = new List<KeyValuePair<string, string>>();
 
         public const double FrameSeconds = 1.0 / 60;
@@ -110,6 +116,7 @@ namespace ShadowBench
                     case "--hidden": o.Hidden = true; break;
                     case "--normal-priority": o.NormalPriority = true; break;
                     case "--gpu-load": o.GpuLoad = int.Parse(Next(), CultureInfo.InvariantCulture); break;
+                    case "--reorigin": o.Reorigin = D(Next()); break;
                     case "--dump-frames":
                         string[] range = Next().Split('-');
                         o.DumpFrom = int.Parse(range[0], CultureInfo.InvariantCulture);
@@ -585,26 +592,43 @@ namespace ShadowBench
                 ["allocBytes"] = new { render = AllocStat(rows, r => r.AllocRender), poll = AllocStat(rows, r => r.AllocPoll) },
                 // Driver.WaitForProbe で、SunProbe の読み戻しの印を待ったフレームの数と、待った時間の合計 [ms] です。
                 ["probeWait"] = new { frames = rows.Count(r => r.ProbeWaitMs > 0), totalMs = rows.Sum(r => r.ProbeWaitMs) },
+                // --reorigin: 原点を移したフレームの数と、そのフレームから 3 フレームのうちの BveShadow の CPU の最大、区間の中央値 [ms] です。
+                ["reorigin"] = ReoriginStats(rows),
                 ["counters"] = counters,
                 ["firstTenFramesShadowCpuMax"] = rows.Take(10).Select(r => r.ShadowCpu).DefaultIfEmpty(0).Max(),
             };
         }
 
+        private static object ReoriginStats(List<FrameRow> rows)
+        {
+            int count = 0;
+            double nearMax = 0;
+            for (int i = 0; i < rows.Count; i++)
+            {
+                if (!rows[i].Reorigin) continue;
+                count++;
+                for (int k = i; k < Math.Min(rows.Count, i + 3); k++) nearMax = Math.Max(nearMax, rows[k].ShadowCpu);
+            }
+            var sorted = rows.Select(r => r.ShadowCpu).OrderBy(v => v).ToList();
+            double median = sorted.Count == 0 ? 0 : sorted[sorted.Count / 2];
+            return new { frames = count, cpuMaxNear = nearMax, cpuMedian = median, ratio = median > 0 ? nearMax / median : 0 };
+        }
+
         private static void WriteCsv(string path, List<FrameRow> rows, CounterLog log)
         {
             var text = new StringBuilder();
-            text.Append("segment,frame,s,wall,poll,record,bve_cpu,render,present,cpu_casters,cpu_glass,cpu_sun,cpu_overlay,cpu_ao,cpu_finish,cpu_other,shadow_cpu,gpu_fresh,gpu_bve,gpu_casters,gpu_glass,gpu_sun,gpu_overlay,gpu_ao,gpu_finish,gpu_other,shadow_gpu,records,casters,receivers,ao,glass,refresh0,refresh1,refresh2,refresh3,alloc_render,alloc_poll,probe_wait");
+            text.Append("segment,frame,s,wall,poll,record,bve_cpu,render,present,cpu_casters,cpu_glass,cpu_sun,cpu_overlay,cpu_ao,cpu_finish,cpu_other,shadow_cpu,gpu_fresh,gpu_bve,gpu_casters,gpu_glass,gpu_sun,gpu_overlay,gpu_ao,gpu_finish,gpu_other,shadow_gpu,records,casters,receivers,ao,glass,refresh0,refresh1,refresh2,refresh3,alloc_render,alloc_poll,probe_wait,reorigin");
             foreach (Counter c in log.Counters) text.Append(',').Append(c.Name);
             text.AppendLine();
             for (int i = 0; i < rows.Count; i++)
             {
                 FrameRow r = rows[i];
                 text.AppendFormat(CultureInfo.InvariantCulture,
-                    "{0},{1},{2:0.00},{3:0.000},{4:0.000},{5:0.000},{6:0.000},{7:0.000},{8:0.000},{9:0.000},{10:0.000},{11:0.000},{12:0.000},{13:0.000},{14:0.000},{15:0.000},{16:0.000},{17},{18:0.000},{19:0.000},{20:0.000},{21:0.000},{22:0.000},{23:0.000},{24:0.000},{25:0.000},{26:0.000},{27},{28},{29},{30},{31},{32},{33},{34},{35},{36},{37},{38:0.000}",
+                    "{0},{1},{2:0.00},{3:0.000},{4:0.000},{5:0.000},{6:0.000},{7:0.000},{8:0.000},{9:0.000},{10:0.000},{11:0.000},{12:0.000},{13:0.000},{14:0.000},{15:0.000},{16:0.000},{17},{18:0.000},{19:0.000},{20:0.000},{21:0.000},{22:0.000},{23:0.000},{24:0.000},{25:0.000},{26:0.000},{27},{28},{29},{30},{31},{32},{33},{34},{35},{36},{37},{38:0.000},{39}",
                     r.Segment, r.Frame, r.S, r.WallMs, r.PollMs, r.RecordMs, r.BveCpuMs, r.RenderMs, r.PresentMs,
                     r.Cpu0, r.Cpu1, r.Cpu2, r.Cpu3, r.Cpu4, r.Cpu5, r.CpuOther, r.ShadowCpu,
                     r.GpuFresh ? 1 : 0, r.GpuFresh ? r.GpuBve : 0, r.Gpu0, r.Gpu1, r.Gpu2, r.Gpu3, r.Gpu4, r.Gpu5, r.GpuOther, r.GpuFresh ? r.ShadowGpu : 0,
-                    r.Records, r.Casters, r.Receivers, r.Ao, r.Glass, r.Refresh0, r.Refresh1, r.Refresh2, r.Refresh3, r.AllocRender, r.AllocPoll, r.ProbeWaitMs);
+                    r.Records, r.Casters, r.Receivers, r.Ao, r.Glass, r.Refresh0, r.Refresh1, r.Refresh2, r.Refresh3, r.AllocRender, r.AllocPoll, r.ProbeWaitMs, r.Reorigin ? 1 : 0);
                 for (int c = 0; c < log.Counters.Length; c++)
                     text.Append(',').Append(log.Get(i, c).ToString("0.###", CultureInfo.InvariantCulture));
                 text.AppendLine();
@@ -707,6 +731,8 @@ namespace ShadowBench
                     var stats = new MotionStats(O.Width, O.Height);
                     // 0.25 秒 (15 フレーム) 離れたフレームどうしも比べます。1 フレームでは小さくても、ゆっくり形が変わる (うねる) 影を拾うためです。
                     var slow = new MotionStats(O.Width, O.Height);
+                    // --reorigin: 原点を移したフレームの、60 m より遠くで急に変わった区画の数です。
+                    var reoriginPops = new List<int>();
                     // 自列車の影は自列車と一緒に動くので (正しい変化)、ここでは描きません。
                     using (ShadowRenderer renderer = CreateRenderer(MakeSettings(quality, "Preset=off", "OwnTrainShadow=false")))
                     {
@@ -722,6 +748,7 @@ namespace ShadowBench
                             Pump(form);
                             if (f < -1) continue;
                             int pops = stats.Add(grabber, driver, s);
+                            if (driver.LastReorigin && pops >= 0) reoriginPops.Add(pops);
                             if (f >= O.DumpFrom && f <= O.DumpTo)
                             {
                                 // コマ送りで見るための画像です (画面、影の割合、前のフレームとの差)。
@@ -744,7 +771,8 @@ namespace ShadowBench
                         }
                     }
                     File.WriteAllText(Path.Combine(O.Output, "motion-" + quality + ".csv"), stats.Csv.ToString());
-                    results.Add(new { quality, stats = stats.ToReport(), stats15 = slow.ToReport() });
+                    results.Add(new { quality, stats = stats.ToReport(), stats15 = slow.ToReport(),
+                        reorigin = new { frames = reoriginPops.Count, farPopsMax = reoriginPops.Count > 0 ? reoriginPops.Max() : 0, farPops = reoriginPops } });
                     Console.WriteLine($"{quality,-7} 走行中の変化: 60 m より遠くで急に変わった区画 最大 {stats.WorstPops} (フレーム {stats.WorstFrame}, {stats.WorstS:0} m)");
                 }
             }

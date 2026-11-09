@@ -38,6 +38,9 @@ namespace ShadowBench
         /// <summary>Present のあと、SunProbe の読み戻しの印が終わるのを待った時間 [ms] です (Driver.WaitForProbe)。待たなかったフレームは 0 です。</summary>
         public double ProbeWaitMs;
 
+        /// <summary>このフレームで、地面に固定した座標系の原点を移したかどうかです (--reorigin)。</summary>
+        public bool Reorigin;
+
         public double ShadowCpu => PollMs + Cpu0 + Cpu1 + Cpu2 + Cpu3 + Cpu4 + Cpu5 + CpuOther;
         public double ShadowGpu => Gpu0 + Gpu1 + Gpu2 + Gpu3 + Gpu4 + Gpu5 + GpuOther;
     }
@@ -192,9 +195,15 @@ namespace ShadowBench
         /// <summary>
         /// 1 フレームを描きます。capture が null でなければ、影を重ねる前の画面を写し取ります (見た目の検査用。時間の計測には使いません)。
         /// </summary>
+        /// <summary>直前のフレームで原点を移したかどうかと、移した回数です (--reorigin)。</summary>
+        public bool LastReorigin;
+        public int ReoriginCount;
+
         public FrameRow RenderFrame(ShadowRenderer renderer, double s, bool jumped, Grabber capture)
         {
             var row = new FrameRow { S = s };
+            LastReorigin = false;
+            BenchAccess.FixFrameSeconds(renderer, (float)Options.FrameSeconds);
             long frameStart = Stopwatch.GetTimestamp();
             if (LastFrameStart != 0) row.WallMs = (frameStart - LastFrameStart) * MsPerTick;
             LastFrameStart = frameStart;
@@ -209,6 +218,28 @@ namespace ShadowBench
             {
                 AnchorToWorld = baseToWorld;
                 AnchorSet = true;
+            }
+            else if (Options.Reorigin > 0)
+            {
+                // ShadowExtension.TrackAnchor と同じく、原点から Reorigin [m] より離れたら、向きはそのままで原点だけを今のブロックの基準へ移します。
+                double dx = baseToWorld.M41 - AnchorToWorld.M41, dy = baseToWorld.M42 - AnchorToWorld.M42, dz = baseToWorld.M43 - AnchorToWorld.M43;
+                if (dx * dx + dy * dy + dz * dz > Options.Reorigin * Options.Reorigin)
+                {
+                    // 移す前の座標 = 移したあとの座標 + shift です (shift は、新しい原点を古い座標系で表した物)。
+                    DMatrix a = AnchorToWorld;
+                    var shift = new NVector3(
+                        (float)(dx * a.M11 + dy * a.M12 + dz * a.M13),
+                        (float)(dx * a.M21 + dy * a.M22 + dz * a.M23),
+                        (float)(dx * a.M31 + dy * a.M32 + dz * a.M33));
+                    a.M41 = baseToWorld.M41;
+                    a.M42 = baseToWorld.M42;
+                    a.M43 = baseToWorld.M43;
+                    AnchorToWorld = a;
+                    if (!BenchAccess.Reorigin(Recorder, shift)) Recorder.AnchorEpoch++;
+                    row.Reorigin = true;
+                    LastReorigin = true;
+                    ReoriginCount++;
+                }
             }
 
             Device.BeginScene();

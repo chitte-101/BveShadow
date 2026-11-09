@@ -230,6 +230,19 @@ namespace BveShadow.Rendering
         public NMatrix AnchorToBase { get; set; } = NMatrix.Identity;
 
         /// <summary>
+        /// 地面に固定した座標系の原点を、数 km ごとに今の場所へ移した分の合計です (移す前の座標 = 移したあとの座標 + この値)。
+        /// 原点だけを移したとき (向きは同じ) は AnchorEpoch を進めず、ここへ足します。影マップの描き手は、取っておいた影と光の向きを捨てずに、
+        /// 位置合わせだけを移した分だけずらして使い続けます。
+        /// </summary>
+        public Core.StableOrigin AnchorOrigin { get; private set; }
+
+        /// <summary>地面に固定した座標系の原点を shift だけ移したことを知らせます (移す前の座標 = 移したあとの座標 + shift)。</summary>
+        public void Reorigin(NVector3 shift)
+        {
+            AnchorOrigin = AnchorOrigin.Add(shift);
+        }
+
+        /// <summary>
         /// 線路に沿った点です。ストラクチャーの基準の座標系で、描画範囲の各ブロックの起点の少し上を指します。
         /// 日の差さない場所かを、カーブしたトンネルでも線路の上で調べるのに使います。
         /// </summary>

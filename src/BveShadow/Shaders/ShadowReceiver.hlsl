@@ -47,7 +47,9 @@ float4 g_Forward : register(c25);         // x: カメラ空間で前方を指�
 float4 g_Debug : register(c26);           // x: 調査用表示 (0: 通常、1: カスケードと影の判定を色で表示)
 float4 g_DepthRange : register(c27);      // 各カスケードの影マップの深度 0〜1 が表す長さ [m]
 float4 g_SunColor : register(c29);        // rgb: 日なたに掛ける色、a: 強さ
-float4 g_Blend    : register(c32);        // x: カスケードの境界で混ぜる帯の割合、y: 1 なら影の奥の薄め方をなめらか (smoothstep) にします (遠景の影マップを使うとき)
+float4 g_Blend    : register(c32);        // x: カスケードの境界で混ぜる帯の割合、y: 0 なら遠景の影マップを使わない、1 なら使う、
+                                          //    2 なら使い、奥で薄めるのは落ちた影だけにして、太陽に背を向けた面の暗化と照らし直しは描く所まで保つ
+                                          //    (影を出す範囲の奥が描画距離かフォグの終わりで、その奥に物が無いとき)
 float4 g_Cab      : register(c31);        // x: 暗いとみなす上限、y: 下限、z: いまの運転台の明るさ、w: 太陽の高さによる効き
 float4 g_Coverage : register(c30);        // x: アルファに掛ける傾き、y: 切片、z: 直射光の割合に掛ける補正、w: 日の差さない場所で残す暗化
 float4 g_Shadow : register(c28);          // x: 影をさらに暗くする割合、y: 日の当たらない向きの面を暗くする割合、z: 明るさの下限、w: 影の青み
@@ -58,6 +60,8 @@ row_major float4x4 g_CameraToFar : register(c38); // カメラ空間 → 遠景�
 float4 g_Far : register(c42);             // x: 遠景の影マップへ混ぜ始める距離 [m]、y: 最後のカスケードの奥 [m]、z: 解像度 [px]、w: 遠景の影の効き (ジャンプのあと 0.3 秒ほどで 0 から 1)
 float4 g_FarParams : register(c43);       // x: 深度の許容差、y: 法線方向のずらし量 [m]、z: 深度 0〜1 が表す長さ [m]、w: 1 なら遠景の影マップを引く
 // c44〜c45 はあとの段階のために空けておきます。
+// 定数を増やすと、使わない値を送るだけでも重ね描きの GPU 時間が変わる (このノート PC の GPU で 0.07 ms 増えた) ので、
+// 深度の許容差を寄せていく先は、今ある c17、c27、c42、c43 からシェーダーの中で求めます。
 
 sampler2D s_Diffuse : register(s0);
 sampler2D s_Shadow : register(s1);
@@ -270,30 +274,41 @@ float CascadeFarOf(float index)
     return g_CascadeFar.w;
 }
 
+/// 0〜1 の t を、両端で傾きが 0 になるようになめらかにします (smoothstep と同じ形です)。
+float Smooth01(float t)
+{
+    return t * t * (3 - 2 * t);
+}
+
+/// 番号 index のカスケードの成分だけが 1 の値です。カスケードごとの値 (float4) との内積で、そのカスケードの値を取り出します。
+float4 CascadeSelector(float index)
+{
+    return (float4)(abs(index - float4(0, 1, 2, 3)) < 0.5);
+}
+
 /// 指定したカスケードで影を引きます。範囲外のときは日なたとして 1 を返します。
-float SampleCascade(float index, float3 cameraPosition, float3 normal, float slope,
+// 深度の許容差は、grow (0〜1) に応じて、このカスケードの値 (c17) から次の物 (次のカスケードか、最後のカスケードなら遠景の影マップ) の値へ寄せます。
+// 許容差はカスケードごとに深度の単位が違うので、長さ [m] に直してから寄せ、このカスケードの単位へ戻します。次の物の値が自分より小さいときは、自分の値のままです。
+// 使わないカスケードの値は、最後のカスケードの写しです (C# の UploadReceiverFrameConstants)。
+// 法線方向のずらし量は、このカスケードの値 (c18) のままです。
+float SampleCascade(float index, float3 cameraPosition, float3 normal, float slope, float grow,
     out float3 shadowCoord, out bool outside, out float nearestOccluder)
 {
     float4x4 cameraToShadow;
-    float bias;
-    float offset;
+    float4 pick = CascadeSelector(index);
+    float4 biasMeters = g_DepthBias * g_DepthRange;
+    float ownBias = dot(biasMeters, pick);
+    // 遠景の影マップの値へは、ジャンプのあとに遠景の影を濃くしていくのと同じだけ寄せます (g_Far.w)。
+    float farBias = g_FarParams.w > 0.5 ? lerp(ownBias, g_FarParams.x * g_FarParams.z, g_Far.w) : ownBias;
+    float nextBias = index < g_Atlas.z - 1.5 ? dot(biasMeters.yzww, pick) : farBias;
+    float bias = lerp(ownBias, max(ownBias, nextBias), grow) / dot(g_DepthRange, pick);
+    float offset = dot(g_NormalOffset, pick);
 
-    if (index < 0.5)
-    {
-        cameraToShadow = g_CameraToShadow0; bias = g_DepthBias.x; offset = g_NormalOffset.x;
-    }
-    else if (index < 1.5)
-    {
-        cameraToShadow = g_CameraToShadow1; bias = g_DepthBias.y; offset = g_NormalOffset.y;
-    }
-    else if (index < 2.5)
-    {
-        cameraToShadow = g_CameraToShadow2; bias = g_DepthBias.z; offset = g_NormalOffset.z;
-    }
-    else
-    {
-        cameraToShadow = g_CameraToShadow3; bias = g_DepthBias.w; offset = g_NormalOffset.w;
-    }
+    // 行列は分岐で選びます。4 枚の行列を全部読んで選ぶ形にすると、fxc が一時レジスターを使い切ってコンパイルできません。
+    [branch] if (index < 0.5) cameraToShadow = g_CameraToShadow0;
+    else [branch] if (index < 1.5) cameraToShadow = g_CameraToShadow1;
+    else [branch] if (index < 2.5) cameraToShadow = g_CameraToShadow2;
+    else cameraToShadow = g_CameraToShadow3;
 
     // 光に対して寝ている面ほど、1 テクセルの中で深度が大きく変わります。
     // 法線方向へ sinθ に比例してずらすと、平らな面からは光の向きに tanθ に比例した余裕ができ、
@@ -429,6 +444,9 @@ float4 PSMain(PSInput input) : COLOR0
     }
 
     float depth = input.CameraPosition.z * g_Forward.x;
+    // カスケードの選び方、混ぜる帯、影を薄める範囲は、視線の向きの距離 (depth) ではなく、カメラからのまっすぐな距離で決めます。
+    // 視線の向きで決めると、カーブで向きが変わるたびに横の建物の影の細かさや濃さが変わって見えます。フォグだけは BVE と同じく depth です。
+    float radial = length(input.CameraPosition);
 
     // 日なたか日陰かを決める面の向きです (g_Forward.y)。
     //   3 自動 (既定): 三角形そのものの向きを使い、モデルの法線がそれと 15 度ほど以内でそろっている面 (円柱など) だけ、
@@ -487,12 +505,18 @@ float4 PSMain(PSInput input) : COLOR0
     bool debugView = g_Debug.x > 0.5;
     bool visibilityView = g_Debug.x > 1.5;
 
-    // 影を出す範囲の奥 (遠景の影マップを使うときは描画距離の手前、使わないときは最後のカスケードの手前) で、影も陰影の足しこみも徐々に消します。
+    // 影を出す範囲の奥 (遠景の影マップを使うときは描画距離の手前、使わないときは最後のカスケードの手前) で、影を徐々に消します。
+    // 両端で傾きが 0 になる形で薄めるので、薄くなり始めと消える所に境目が見えません。
+    // 奥に物が無いとき (g_Blend.y が 2) は、薄めるのは落ちた影 (castFade) だけです。太陽に背を向けた面の暗化と照らし直し (lookFade) は、
+    // 描く所まで同じ強さに保ちます。どちらも薄めると、奥の建物が一様に明るくなり、近づくと暗くなっていくのが見えるためです。
+    // 奥にも物があるとき (遠景の影マップを使わないか、FarShadowMax で切ったとき) は、今までどおりどちらも薄めます。
     // 消えきった画素もここでは返さず、最後に返します。画素ごとに分かれる分岐で先に返すと、fxc が先頭の
     // 微分 (ddx/ddy) をその分岐の中へ動かし、2×2 の組の一部しか動いていないところで差が不定になるためです。
-    float fade = saturate((g_Params.z - depth) / max(g_Params.z - g_Params.y, 1e-3));
-    // 遠景の影マップを使うときは、描画距離の手前でなめらかに消します (両端で傾きが 0 なので、薄くなり始めと消える所に境目が見えません)。
-    if (g_Blend.y > 0.5) fade = smoothstep(0, 1, fade);
+    float fade = Smooth01(saturate((g_Params.z - radial) / max(g_Params.z - g_Params.y, 1e-3)));
+    // separate は 0 か 1 なので、lerp(1, fade, separate) と lerp(fade, 1, separate) を max で求めます。
+    float separate = saturate(g_Blend.y - 1);
+    float castFade = max(fade, 1 - separate);
+    float lookFade = max(fade, separate);
     bool faded = fade <= 0;
 
     float visibility = 1;
@@ -501,8 +525,9 @@ float4 PSMain(PSInput input) : COLOR0
     float3 shadowCoord = float3(0, 0, 0);
     bool outside = true;
 
-    // 遠景の影マップへ移る割合です。最後のカスケードの帯 (g_Far.x〜g_Far.y) で 0 から 1 へ増え、その奥は遠景の影マップだけを引きます。
-    float farWeight = g_FarParams.w > 0.5 ? saturate((depth - g_Far.x) / max(g_Far.y - g_Far.x, 1e-3)) : 0;
+    // 遠景の影マップへ移る割合です。最後のカスケードの帯 (g_Far.x〜g_Far.y) で 0 から 1 へなめらかに増え、その奥は遠景の影マップだけを引きます。
+    bool farOn = g_FarParams.w > 0.5;
+    float farWeight = farOn ? Smooth01(saturate((radial - g_Far.x) / max(g_Far.y - g_Far.x, 1e-3))) : 0;
 
     // 光源に背を向けた面と、消えきった画素は、影マップを引く必要がありません。
     if (!turnedAway && !faded)
@@ -514,27 +539,35 @@ float4 PSMain(PSInput input) : COLOR0
         if (farWeight < 1)
         {
         float lastIndex = g_Atlas.z - 1;
-        float index = min(CascadeIndex(depth), lastIndex);
+        float index = min(CascadeIndex(radial), lastIndex);
 
         float farHere = CascadeFarOf(index);
         float nearHere = index < 0.5 ? 0 : CascadeFarOf(index - 1);
 
-        // 境界の手前に帯を設け、そこだけ隣のカスケードと混ぜます。
+        // 境界の手前に帯を設け、そこだけ隣のカスケードと混ぜます。両端で傾きが 0 になる形で混ぜます。
         // 切り替えが一瞬で起きると、走行中に地面を横切る線が手前へ流れていきます。
         float band = (farHere - nearHere) * g_Blend.x;
-        float blend = band > 1e-3 && index < lastIndex - 0.5
-            ? saturate((depth - (farHere - band)) / band)
+        bool hasNext = index < lastIndex - 0.5;
+        float blend = band > 1e-3 && hasNext
+            ? Smooth01(saturate((radial - (farHere - band)) / band))
             : 0;
 
+        // 深度の許容差は、カスケードの中で距離とともに、そのカスケードの値から次の物 (次のカスケードか遠景の影マップ) の値へ
+        // 少しずつ増やし (grow)、混ぜる帯の始まりで次の物の値になります。帯の中は 2 枚とも次の物の値で引きます (次のカスケードは grow = 0 で引きます)。
+        // カスケードごとに決まった値のままだと、境界で影の先や接地する所が跳びます (朝夕の低い太陽のとき)。
+        // 法線方向のずらし量も同じように寄せると、カスケードの奥側で細い物の影が痩せ、走行中の影の揺れもかえって増えたので (段階 6 の計測)、寄せません。
+        float growEnd = hasNext ? farHere - band : (farOn ? g_Far.x : farHere);
+        float grow = saturate((radial - nearHere) / max(growEnd - nearHere, 1e-3));
+
         tileIndex = index;
-        visibility = SampleCascade(index, input.CameraPosition, offsetNormal, slope, shadowCoord, outside, nearestOccluder);
+        visibility = SampleCascade(index, input.CameraPosition, offsetNormal, slope, grow, shadowCoord, outside, nearestOccluder);
 
         if (blend > 0)
         {
             float3 nextCoord = float3(0, 0, 0);
             bool nextOutside = false;
             float nextOccluder = 1;
-            float nextVisibility = SampleCascade(index + 1, input.CameraPosition, offsetNormal, slope,
+            float nextVisibility = SampleCascade(index + 1, input.CameraPosition, offsetNormal, slope, 0,
                 nextCoord, nextOutside, nextOccluder);
 
             // 手前のカスケードから外れている画素は、隣の結果をそのまま使います。
@@ -584,7 +617,7 @@ float4 PSMain(PSInput input) : COLOR0
         outside = false;
     }
 
-    if (faded)
+    if (lookFade <= 0)
     {
         return visibilityView ? float4(0.2, 0.2, 0.2, 1) : float4(1, 1, 1, 1);
     }
@@ -621,7 +654,8 @@ float4 PSMain(PSInput input) : COLOR0
     }
 
     // 日が当たっている割合は、影マップから見た見え方と、面が太陽の側へ向いている度合いの積です。
-    float occlusion = g_Params.x * (1 - visibility * sunFacing) * fade;
+    // 奥で薄めるのは、影マップから見た見え方 (落ちた影) だけです (castFade)。lookFade は全体を薄めます。
+    float occlusion = g_Params.x * (1 - lerp(1, visibility, castFade) * sunFacing) * lookFade;
 
     // BVE がこの画素を描いた明るさと、日陰での明るさです。
     // モデルの法線で計算するときは、BVE の陰影も同じ法線で求め直します (0.1.8 までの動き)。
@@ -655,12 +689,12 @@ float4 PSMain(PSInput input) : COLOR0
     // ここでは、BVE が実際に描いた明るさ (頂点ごとに頭打ちしてから補間した値) を、面の向きで求め直した明るさに置き換えます。
     // 法線が正しい面では、求め直した値は BVE の値とほぼ同じなので、明るさは変わりません。
     // 照らし直しは影マップを使わないので、影を薄くしていく範囲でも薄めません。重ね描きを打ち切る距離の手前 5% だけで、
-    // BVE の法線の値へつなぎます (それより遠くは BVE の絵のままです)。
+    // BVE の法線の値へなめらかにつなぎます (それより遠くは BVE の絵のままです)。奥に物が無いとき (g_Blend.y が 2) は、描く所まで薄めません。
     bool relight = !meshNormals && !noNormals && g_Forward.z > 0.5;
     if (relight)
     {
         float3 bveLit = g_Glow.z > 0.5 ? input.BveLit : saturate(g_BaseTerm.rgb + g_DirectTerm.rgb * input.BveDirect);
-        float relightFade = saturate((g_Params.z - depth) / max(g_Params.z * 0.05, 1e-3));
+        float relightFade = max(Smooth01(saturate((g_Params.z - radial) / max(g_Params.z * 0.05, 1e-3))), separate);
         float relitDirect = lerp(input.BveDirect, saturate(dot(normal, g_BveLightPS.xyz)), relightFade);
         float3 target = saturate(g_BaseTerm.rgb + g_DirectTerm.rgb * (relitDirect * (1 - occlusion)));
         // マスクは 2 倍まで表せます (合成が 2 倍乗算)。
@@ -742,7 +776,7 @@ float4 PSMain(PSInput input) : COLOR0
     factor = min(factor, 1);
 
     factor *= 1 - g_Shadow.x * occlusion * sunShare;
-    factor *= 1 - g_Shadow.y * (1 - nDotL) * fade * sunShare;
+    factor *= 1 - g_Shadow.y * (1 - nDotL) * lookFade * sunShare;
 
     // 影に青みを足します。空からの光だけで照らされた日陰の色に近づきます。
     factor = 1 - (1 - factor) * float3(1 + 0.3 * g_Shadow.w, 1, 1 - 0.5 * g_Shadow.w);

@@ -235,6 +235,37 @@ namespace ShadowBench
             return Expression.Lambda<Func<ShadowRenderer, Query>>(body, renderer).Compile();
         }
 
+        // ---- 原点の移し替えと、1 フレームの長さ ----
+
+        private static readonly MethodInfo ReoriginMethod = typeof(FrameRecorder).GetMethod("Reorigin", AnyInstance, null, new[] { typeof(NVector3) }, null);
+
+        /// <summary>
+        /// 地面に固定した座標系の原点を shift だけ移したことを、FrameRecorder.Reorigin で知らせます (移す前の座標 = 移したあとの座標 + shift)。
+        /// Reorigin が無い版 (37c3106 から 5e86e1c まで) では偽を返します。そのときは呼ぶ側が、その版の TrackAnchor と同じく AnchorEpoch を進めます。
+        /// </summary>
+        public static bool Reorigin(FrameRecorder recorder, NVector3 shift)
+        {
+            if (ReoriginMethod is null)
+            {
+                Note("FrameRecorder.Reorigin が見つからないので、原点の移し替えは AnchorEpoch を進めて知らせます (その版の TrackAnchor と同じです)。");
+                return false;
+            }
+            ReoriginMethod.Invoke(recorder, new object[] { shift });
+            return true;
+        }
+
+        /// <summary>
+        /// ShadowRenderer.FixedFrameSeconds があれば、1 フレームを seconds 秒として描かせます (時間で寄せる値が、測るたびに変わらないように)。
+        /// 無い版では何もしません (その版はフレームごとに決まった割合で寄せるので、もともと測るたびに同じです)。
+        /// </summary>
+        public static void FixFrameSeconds(ShadowRenderer renderer, float seconds)
+        {
+            if (FixedFrameSeconds is null || !FixedFrameSeconds.CanWrite) return;
+            FixedFrameSeconds.SetValue(renderer, seconds);
+        }
+
+        private static readonly PropertyInfo FixedFrameSeconds = typeof(ShadowRenderer).GetProperty("FixedFrameSeconds", AnyInstance);
+
         private static Type MemberType(MemberInfo member) => member is PropertyInfo p ? p.PropertyType : ((FieldInfo)member).FieldType;
 
         private static bool IsNumber(Type t)

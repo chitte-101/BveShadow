@@ -171,7 +171,7 @@ namespace BveShadow.Rendering
                 CabPoint = cab,
                 CabSpread = spread,
                 CabBias = bias,
-                CabFollow = CabProbeFollow,
+                CabFollow = ProbeCabFollow,
                 CoverMap = cover ? CoverTexture : null,
                 CoverTaps = cover ? CoverTaps : null,
                 ForceUnderground = CoverForcesUnderground,

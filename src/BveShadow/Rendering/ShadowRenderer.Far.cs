@@ -203,7 +203,9 @@ namespace BveShadow.Rendering
             }
             if (resuming) return;
 
-            BoundingSphere sphere = FarShadowMath.FarSphere(scene.Projection, Math.Max(FarBandStart, scene.Projection.Near), distance);
+            // 遠景の影マップへ混ぜる帯は、カメラからのまっすぐな距離で始まるので、画面の隅のその距離の画素 (視線の向きにはもっと手前) も入るようにします。
+            float farNear = FarBandStart * CascadeBands.MinForwardRatio(scene.Projection);
+            BoundingSphere sphere = FarShadowMath.FarSphere(scene.Projection, Math.Max(farNear, scene.Projection.Near), distance);
             NVector3 center = NVector3.Transform(sphere.Center, scene.StableFromCamera);
             if (FarTracked)
             {
@@ -253,7 +255,7 @@ namespace BveShadow.Rendering
                 FarRedrawAfterBuild = false;
                 var fitSphere = new BoundingSphere(sphere.Center, radius);
                 NVector3 lead = ShadowMath.FitLead(FarVelocity, scene.LightRotation, sphere.Radius, radius, FitLeadFrames * 4);
-                FarBuildFit = ShadowMath.FitCascade(fitSphere, lead, scene.StableFromCamera, scene.LightRotation, FarSize, Settings.CasterBackDistance, 1);
+                FarBuildFit = ShadowMath.FitCascade(fitSphere, lead, scene.StableFromCamera, scene.LightRotation, FarSize, Settings.CasterBackDistance, 1, SeenOrigin);
                 FarBuildRadius = radius;
                 FarBuildTravel = scene.TravelStable;
                 FarBuildNext = 0;
@@ -467,6 +469,7 @@ namespace BveShadow.Rendering
                 device.SetPixelShaderConstant(38, MatrixConvert.ToSlimDX(fit.CameraToClip * ShadowMath.ClipToAtlas(0, 1)));
                 float texel = fit.TexelSize(FarSize);
                 SetPixelConstant(device, 42, FarBandStart, lastNear, FarSize, fade);
+                // 深度の許容差は、最後のカスケードの中でこの値 (x × z [m]) まで少しずつ寄せます (シェーダーが求めます)。
                 SetPixelConstant(device, 43, Settings.DepthBiasTexels * texel * FarBiasScale / fit.DepthRange, Settings.NormalOffset * texel * FarOffsetScale, fit.DepthRange, 1);
             }
             else

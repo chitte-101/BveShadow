@@ -1316,8 +1316,9 @@ namespace BveShadow
                     Recorder.AnchorOrientationEpoch++;
                 }
 
-                // 原点から遠ざかると float の精度が落ちるので、数 km ごとに原点だけを今の場所へ移します。影は一度だけ跳びます。
+                // 原点から遠ざかると float の精度が落ちるので、数 km ごとに原点だけを今の場所へ移します。
                 // 向きまで戻すと、覚えている光の向きが別の向きを指してしまうので、向きは保ちます。
+                // 移した分は描き手へ知らせ (Recorder.Reorigin)、取っておいた影と光の向きは捨てずに、位置合わせだけをずらして使い続けます。
                 if (!Settings.StableAnchor)
                 {
                     if (!BaseToAnchor.IsIdentity) Recorder.AnchorOrientationEpoch++;
@@ -1326,11 +1327,12 @@ namespace BveShadow
                 else if (BaseToAnchor.Translation.Length() > 4000)
                 {
                     System.Numerics.Matrix4x4 kept = BaseToAnchor;
+                    // 移す前の座標 = 移したあとの座標 + 移す前の平行移動 です。
+                    Recorder.Reorigin(kept.Translation);
                     kept.M41 = 0;
                     kept.M42 = 0;
                     kept.M43 = 0;
                     BaseToAnchor = kept;
-                    Recorder.AnchorEpoch++;
                 }
 
                 // 次のフレームで比べるブロックは、自列車のいるブロックにします。BVE が描画の基準 (行列が単位行列) にするブロックで、

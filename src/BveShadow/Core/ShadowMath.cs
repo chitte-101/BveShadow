@@ -99,6 +99,36 @@ namespace BveShadow.Core
     }
 
     /// <summary>1 つのカスケード (距離帯) の影マップを作るための行列です。</summary>
+    /// <summary>
+    /// 地面に固定した座標系の原点を、数 km ごとに今の場所へ移した分の合計です (倍精度)。移す前の座標 = 移したあとの座標 + この値です。
+    /// 影マップのテクセルの格子を、原点を移す前と同じ所でそろえるのに使います (<see cref="ShadowMath.FitCascade(BoundingSphere, Vector3, Matrix4x4, Matrix4x4, int, float, int, StableOrigin)"/>)。
+    /// </summary>
+    public readonly struct StableOrigin
+    {
+        public StableOrigin(double x, double y, double z)
+        {
+            X = x;
+            Y = y;
+            Z = z;
+        }
+
+        public double X { get; }
+        public double Y { get; }
+        public double Z { get; }
+
+        public bool IsZero => X == 0 && Y == 0 && Z == 0;
+
+        /// <summary>shift だけ原点を移したあとの合計です。</summary>
+        public StableOrigin Add(Vector3 shift) => new StableOrigin(X + shift.X, Y + shift.Y, Z + shift.Z);
+
+        /// <summary>光源空間 (lightRotation で回した座標) の x と y です。</summary>
+        public void ToLight(Matrix4x4 lightRotation, out double x, out double y)
+        {
+            x = X * lightRotation.M11 + Y * lightRotation.M21 + Z * lightRotation.M31;
+            y = X * lightRotation.M12 + Y * lightRotation.M22 + Z * lightRotation.M32;
+        }
+    }
+
     public readonly struct CascadeFit
     {
         public CascadeFit(Matrix4x4 cameraToClip, float halfExtent, float depthRange)
@@ -123,6 +153,14 @@ namespace BveShadow.Core
         /// <summary>同じ影マップを、いまのカメラから見た変換に直します。</summary>
         public CascadeFit Rebase(Matrix4x4 stableFromCamera)
             => new CascadeFit(stableFromCamera * StableToClip, StableToClip, HalfExtent, DepthRange);
+
+        /// <summary>
+        /// 地面に固定した座標系の原点を shift だけ移した (移す前の座標 = 移したあとの座標 + shift) あとでも、同じ影マップを同じ地点に使えるよう、
+        /// 地面に固定した座標系からの変換を移したあとの座標系の物に直します (StableToClip' = 平行移動 (shift) × StableToClip)。
+        /// カメラからの変換は、次に Rebase するまで今のままです。
+        /// </summary>
+        public CascadeFit Reorigin(Vector3 shift)
+            => new CascadeFit(CameraToClip, Matrix4x4.CreateTranslation(shift) * StableToClip, HalfExtent, DepthRange);
 
         /// <summary>カメラ空間から光源のクリップ空間 (x, y は -1..1、z は 0..1) への変換です。</summary>
         public Matrix4x4 CameraToClip { get; }
@@ -363,6 +401,14 @@ namespace BveShadow.Core
         /// (<see cref="FitLead"/>)。半幅とテクセルの格子はずらしても変わりません。leadStable が 0 なら、ずらさない物と同じ結果です。
         /// </summary>
         public static CascadeFit FitCascade(BoundingSphere cameraSphere, Vector3 leadStable, Matrix4x4 stableFromCamera, Matrix4x4 lightRotation, int resolution, float casterBackDistance, int filterTexels = 1)
+            => FitCascade(cameraSphere, leadStable, stableFromCamera, lightRotation, resolution, casterBackDistance, filterTexels, default);
+
+        /// <summary>
+        /// <see cref="FitCascade(BoundingSphere, Vector3, Matrix4x4, Matrix4x4, int, float, int)"/> と同じですが、テクセルの格子を、地面に固定した座標系の
+        /// 原点を移した分 (origin) を足した位置でそろえます。原点を移しても (<see cref="StableOrigin"/>)、同じ地点は同じテクセルの格子に乗るので、
+        /// 移す前に描いた影マップと、移したあとで描き直した影マップの格子が変わりません。origin が 0 なら、足さない物と同じ結果です。
+        /// </summary>
+        public static CascadeFit FitCascade(BoundingSphere cameraSphere, Vector3 leadStable, Matrix4x4 stableFromCamera, Matrix4x4 lightRotation, int resolution, float casterBackDistance, int filterTexels, StableOrigin origin)
         {
             if (resolution <= 2) throw new ArgumentOutOfRangeException(nameof(resolution));
             if (filterTexels < 0) throw new ArgumentOutOfRangeException(nameof(filterTexels));
@@ -379,8 +425,19 @@ namespace BveShadow.Core
 
             // 1 テクセル単位でそろえます。影を引くタップも 1 テクセル間隔なので、
             // カスケードが動いても同じ地点は同じタップを引きます。
-            float cx = (float)Math.Floor(centerLight.X / texel) * texel;
-            float cy = (float)Math.Floor(centerLight.Y / texel) * texel;
+            float cx, cy;
+            if (origin.IsZero)
+            {
+                cx = (float)Math.Floor(centerLight.X / texel) * texel;
+                cy = (float)Math.Floor(centerLight.Y / texel) * texel;
+            }
+            else
+            {
+                // 原点を移した分を光源空間へ回し、倍精度のまま足してからそろえ、また引きます。
+                origin.ToLight(lightRotation, out double ox, out double oy);
+                cx = (float)(Math.Floor((centerLight.X + ox) / texel) * texel - ox);
+                cy = (float)(Math.Floor((centerLight.Y + oy) / texel) * texel - oy);
+            }
             float zNear = centerLight.Z - halfExtent - casterBackDistance;
             float depthRange = halfExtent * 2 + casterBackDistance;
 
