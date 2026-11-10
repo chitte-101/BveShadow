@@ -27,6 +27,10 @@
     <!-- 時刻による変化の夜に、背景の暗さの手がかりが路線のもとの光 (RouteBaseLight) と比べるかを確かめるためです。 -->
     <None Include="..\..\src\BveShadow\Rendering\BackgroundDarkness.cs" Link="BackgroundDarkness.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\src\BveShadow\ShadowExtension.Light.cs" Link="ShadowExtension.Light.cs" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 光の向きが跳ぶ設定で遠景の影マップを捨てるか、低い太陽の覆いの決まりが覆いの読めるフレームだけかを確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\RuntimeControls.cs" Link="RuntimeControls.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\BveShadow\Rendering\SkyCoverMap.cs" Link="SkyCoverMap.cs" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\BveShadow\Rendering\SunProbe.cs" Link="SunProbe.cs" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する車両の灯火の指定の見本と、同梱のプリセット (車両の仕様 14 章) も、そのまま警告なしで読めるかを確かめます。 -->

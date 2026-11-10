@@ -132,6 +132,14 @@ namespace BveShadow.Rendering
             RequestFarRedraw();
         }
 
+        /// <summary>
+        /// 運転中に、影を落とす光の向きが跳ぶ設定 (季節、時刻のずれ、天候など。RuntimeItemCatalog.LightDirectionKeys) を変えたときに呼びます。
+        /// 遠景の影マップを捨てます。前の向きの影を出したまま描き直すと、描き終えたフレームで遠くの影の向きと長さが跳ぶためです。
+        /// 描き上がるまでは最後のカスケードの手前で影を薄め、描き上がったら少しずつ濃くします (ジャンプのあとと同じです)。
+        /// 手前のカスケードは、光が動いたフレームで描き直されるので、ここでは捨てません。
+        /// </summary>
+        public void DropFarShadows() => InvalidateFar();
+
         /// <summary>手前のカスケードの、取っておいた影マップと間引くための範囲を捨てます。</summary>
         private void ClearNearCache()
         {
@@ -3084,7 +3092,18 @@ namespace BveShadow.Rendering
         /// 太陽の高さによる効きです。地平線より下なら 0 を返し、影を出しません。
         /// 夜のシナリオで、本来は日が当たらない時間に影が落ちるのを防ぎます。
         /// </summary>
-        private float DaylightFactor(SceneState scene) => DaylightFactor(scene.RawLightDirection);
+        /// <remarks>
+        /// 装置の光の向きはカメラの座標で渡されるので (BVE のビュー行列は単位行列)、そのまま高さを読むと、勾配やカメラの傾きのぶんずれます。
+        /// 時刻による変化の夜は、地平線の少し上 (1.5 度) に留めた太陽を装置の光に書くので、カメラが 0.5 度傾くだけで MinSunElevation (2 度) を超え、
+        /// 日没後なのに薄い影が出て、受け手の描画も省けなくなります。地面に固定した座標系が取れるフレームでは、その座標系に直してから高さを読みます。
+        /// </remarks>
+        private float DaylightFactor(SceneState scene)
+        {
+            NVector3 direction = scene.RawLightDirection;
+            if (scene.HasStableSpace)
+                direction = ShadowMath.TransformDirection(ShadowMath.TransformDirection(direction, scene.ViewMatrix), scene.StableFromCamera);
+            return DaylightFactor(direction);
+        }
 
         /// <summary>光の向き direction (装置の座標。光が進む向き) の高さによる効きです。</summary>
         private float DaylightFactor(NVector3 direction)

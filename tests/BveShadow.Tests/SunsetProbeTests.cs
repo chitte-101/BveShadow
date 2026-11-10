@@ -108,6 +108,62 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void NightReceiverSkipReadsTheSunHeightInTheGroundFrame()
+        {
+            // 装置の光はカメラの座標で渡されます。勾配やカメラの傾きで、地平線の 1.5 度上に留めた太陽が、カメラの座標では 2 度 (MinSunElevation) を超えます。
+            ShadowSettings defaults = ShadowSettings.Default;
+            double pitch = 1.5 * Math.PI / 180;
+            var travelStable = -new Vector3(0, (float)Math.Sin(pitch), (float)Math.Cos(pitch));
+            foreach (double tiltDegrees in new[] { -5.0, -1.0, 0.6, 3.0, 10.0 })
+            {
+                // カメラを横の軸で傾けます (上り・下り勾配、見上げた運転台)。
+                Matrix4x4 stableFromCamera = Matrix4x4.CreateRotationX((float)(tiltDegrees * Math.PI / 180)) * Matrix4x4.CreateTranslation(120, 4, -900);
+                Assert.True(Matrix4x4.Invert(stableFromCamera, out Matrix4x4 cameraFromStable));
+                Vector3 device = ShadowMath.TransformDirection(travelStable, cameraFromStable);
+                Vector3 back = ShadowMath.TransformDirection(ShadowMath.TransformDirection(device, Matrix4x4.Identity), stableFromCamera);
+                double elevation = Math.Asin(-back.Y / back.Length()) * 180 / Math.PI;
+                Assert.InRange(elevation, 1.49, 1.51);
+                Assert.True((elevation - defaults.MinSunElevation) / 3.0 <= 0, $"カメラの傾き {tiltDegrees} 度");
+            }
+            // カメラの座標のまま読むと、0.6 度の傾きで 2 度を超えることがあります (この修正の前の式)。
+            {
+                Matrix4x4 stableFromCamera = Matrix4x4.CreateRotationX((float)(-0.6 * Math.PI / 180));
+                Assert.True(Matrix4x4.Invert(stableFromCamera, out Matrix4x4 cameraFromStable));
+                Vector3 a = ShadowMath.TransformDirection(travelStable, cameraFromStable);
+                Matrix4x4.Invert(Matrix4x4.CreateRotationX((float)(0.6 * Math.PI / 180)), out Matrix4x4 other);
+                Vector3 b = ShadowMath.TransformDirection(travelStable, other);
+                double worst = Math.Max(Math.Asin(-a.Y), Math.Asin(-b.Y)) * 180 / Math.PI;
+                Assert.True(worst > defaults.MinSunElevation, $"カメラの座標での高さ {worst}");
+            }
+
+            string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ShadowRenderer.cs"));
+            int at = source.IndexOf("private float DaylightFactor(SceneState scene)", StringComparison.Ordinal);
+            Assert.True(at > 0);
+            string body = source.Substring(at, 500);
+            Assert.Contains("if (scene.HasStableSpace)", body);
+            Assert.Contains("ShadowMath.TransformDirection(ShadowMath.TransformDirection(direction, scene.ViewMatrix), scene.StableFromCamera)", body);
+        }
+
+        [Fact]
+        public void LowSunCoverRuleNeedsACoverReading()
+        {
+            // 覆いの割合が出ないフレーム (地図が無い、地図の中の点が足りない) では、覆いを見ません。SunProbe.hlsl は覆いを 0 と読むので、
+            // 見させると低い光のトンネルを地上とみなし、覆いの判定 (SkyCoverJudge) も働かないので、地下と判定する手がかりが無くなります。
+            Assert.Equal(DayLight.LowSunCover, DayLight.SunProbeCoverNeeded(6, true, SkyCover.MinTaps, SkyCover.MinTaps));
+            Assert.Equal(DayLight.LowSunCover, DayLight.SunProbeCoverNeeded(6, true, SkyCover.TapCount, SkyCover.MinTaps));
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(6, false, SkyCover.TapCount, SkyCover.MinTaps));
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(6, true, SkyCover.MinTaps - 1, SkyCover.MinTaps));
+            // 線路が見つからないとき (カメラが線路から離れている) の点は、運転台の上の 3 つだけです。
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(6, true, 3, SkyCover.MinTaps));
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(35, true, SkyCover.TapCount, SkyCover.MinTaps));
+
+            string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SkyCoverMap.cs"));
+            Assert.Contains("SunTestCover = DayLight.SunProbeCoverNeeded(DayLight.ElevationOf(scene.TravelStable.Y), cover, CoverTapCount, SkyCover.MinTaps),", source);
+            // シェーダーが数える点の数の下限も同じ値です。
+            Assert.Contains("extras.CabBias, SkyCover.MinTaps,", File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SunProbe.cs")));
+        }
+
+        [Fact]
         public void LowSunNeedsCoverBeforeTheShadowMapMayCallItUnderground()
         {
             // 低い光 (路線の Light.Direction が低い路線、朝夕) は、開けた所でも線路脇の建物に遮られます。上に物が無ければ地下とみなしません。

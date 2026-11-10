@@ -619,5 +619,36 @@ namespace BveShadow.Tests
             Assert.True(RuntimeItemCatalog.TouchesShadowMaps(new[] { "Temperature", "Resolution" }));
             Assert.False(RuntimeItemCatalog.TouchesShadowMaps(null));
         }
+
+        [Fact]
+        public void LightDirectionKeysDropTheFarShadowMap()
+        {
+            // 季節や時刻のずれを変えると、光の向きが跳びます。遠景の影マップを出したまま描き直すと、描き終えたフレームで遠くの影の向きが跳ぶので、捨てます。
+            foreach (string key in new[] { "SunSeason", "SunTimeOffset", "SunClock", "SunNorth", "SunLatitude", "SunLongitude", "TimeZoneMeridian", "LightOverride", "LightPitch", "LightYaw", "Weather" })
+                Assert.True(RuntimeItemCatalog.TouchesLightDirection(key), key);
+            Assert.True(RuntimeItemCatalog.TouchesLightDirection("sunseason"));
+            Assert.True(RuntimeItemCatalog.TouchesLightDirection(new[] { "Temperature", "SunSeason" }));
+            // 運転中の切り替えの項目 (季節、時刻のずれ、天候) のキーです。
+            foreach (RuntimeItem item in RuntimeItemCatalog.Items)
+                if (item.Key == "SunSeason" || item.Key == "SunTimeOffset" || item.Key == "Weather")
+                    Assert.True(RuntimeItemCatalog.TouchesLightDirection(item.Key), item.Id);
+            // 色や明るさだけのキーと、向きを変えない時刻による変化の入り切りでは捨てません。
+            Assert.False(RuntimeItemCatalog.TouchesLightDirection(new[] { "Temperature", "HeadlightColor", "Bloom", "DayCycle", "Quality", "FarShadow" }));
+            Assert.False(RuntimeItemCatalog.TouchesLightDirection((string)null));
+            Assert.False(RuntimeItemCatalog.TouchesLightDirection((System.Collections.Generic.IEnumerable<string>)null));
+            // どれも設定のキーで、影マップを描き直すキーとは重なりません (描き直しは別に頼みます)。
+            foreach (string key in RuntimeItemCatalog.LightDirectionKeys)
+            {
+                Assert.True(IniKeyCatalog.Contains(key), key);
+                Assert.False(RuntimeItemCatalog.TouchesShadowMap(key), key);
+            }
+
+            // 切り替えを当てる所と、設定ファイルの値に戻す所の両方で、遠景の影マップを捨てます。捨てるだけで、手前の取っておいた影は捨てません。
+            string controls = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "RuntimeControls.cs"));
+            Assert.Contains("if (lightJumps) Renderer.DropFarShadows();", controls);
+            Assert.Contains("if (light) Renderer.DropFarShadows();", controls);
+            string renderer = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ShadowRenderer.cs"));
+            Assert.Contains("public void DropFarShadows() => InvalidateFar();", renderer);
+        }
     }
 }

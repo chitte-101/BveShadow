@@ -28,14 +28,20 @@ static const float3 Luma = float3(0.299, 0.587, 0.114);
 // 黒 (0) と白 (1) と中間の灰色 (0.5) を動かさないコントラストです。y = x^c ÷ (x^c + (1 − x)^c)。
 // c が 1 より大きいと S 字に締まり、1 より小さいとなだらかになります。c = 1 ならそのままです (Core の ToneCurve.Contrast と同じ式です)。
 // 以前の (x − 0.5) × c + 0.5 は暗い所を下へ押し出し、c = 1.06 (晴れの天候) でも 0.048 の暗部が 0.021 に沈んで、暗いトンネルが真っ黒になっていました。
+//
+// 速さのために、同じ曲線を 1 ÷ (1 + ((1 − x) ÷ x)^c) の形で求めます (pow が 1 回で済みます)。c は画面全体で同じ値なので、
+// c = 1 (既定のコントラストで、逆光でもないとき) は本当の分岐で pow を飛ばします。分岐を平らにされると、c = 1 でも毎画素 pow を払います。
 float Contrast(float x, float c)
 {
     x = saturate(x);
-    if (abs(c - 1) < 1e-4) return x;
-    float k = max(c, 0.01);
-    float a = pow(x, k);
-    float b = pow(saturate(1 - x), k);
-    return a / max(a + b, 1e-6);
+    [branch]
+    if (abs(c - 1) >= 1e-4)
+    {
+        float k = max(c, 0.01);
+        float r = (1 - x) / max(x, 1e-12);
+        x = 1 / (1 + pow(r, k));
+    }
+    return x;
 }
 
 float4 PSMain(float2 texCoord : TEXCOORD0) : COLOR0

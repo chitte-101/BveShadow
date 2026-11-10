@@ -243,7 +243,7 @@ namespace ShadowBench
             }
 
             Device.BeginScene();
-            PrepareDevice(worldToCamera);
+            PrepareDevice(worldToCamera, renderer);
 
             long allocated = Domain.MonitoringTotalAllocatedMemorySize;
             long t = Stopwatch.GetTimestamp();
@@ -388,7 +388,7 @@ namespace ShadowBench
         private static int Refresh(int[] state, int i) => state != null && i < state.Length ? state[i] : -1;
 
         /// <summary>BVE が描き始める前の装置の状態です。光源 0 は地面に固定した向きの太陽を、カメラの座標で渡します (ビュー行列が単位行列なので)。</summary>
-        private void PrepareDevice(DMatrix worldToCamera)
+        private void PrepareDevice(DMatrix worldToCamera, ShadowRenderer renderer)
         {
             Device.SetRenderTarget(0, BackBuffer);
             Device.DepthStencilSurface = DepthBuffer;
@@ -396,6 +396,12 @@ namespace ShadowBench
             Device.SetTransform(TransformState.View, Matrix.Identity);
             Device.SetTransform(TransformState.Projection, Projection);
             NVector3 travel = NVector3.Normalize(worldToCamera.TransformDirection(TravelWorld));
+            // --follow-sun: 時刻による変化で地上にいるときは、本体と同じく、前のフレームで描画側が求めた太陽の向きにします。
+            if (Options.FollowSun)
+            {
+                NVector3? sun = BenchAccess.SunTowardCamera(renderer);
+                if (sun.HasValue) travel = -NVector3.Normalize(sun.Value);
+            }
             Device.SetLight(0, new Light
             {
                 Type = LightType.Directional,

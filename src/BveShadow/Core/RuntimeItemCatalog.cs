@@ -185,6 +185,32 @@ namespace BveShadow.Core
             return false;
         }
 
+        /// <summary>
+        /// 運転中に変えると、影を落とす光の向きが跳ぶキーです (季節・時刻のずれ・太陽の位置を決めるキー、設定した向きの太陽、曇りで光を真上へ寄せる天候、
+        /// 路線の光の扱い)。手前のカスケードは光が動いたフレームで描き直されますが、遠景の影マップは描き直しに数十フレームかかり、その間は前の向きの
+        /// 影が出たままになって、描き終えたフレームで向きが跳びます。これらのキーを変えたときは遠景の影マップを捨て、描き上がってから少しずつ濃くします
+        /// (ShadowRenderer.DropFarShadows)。取っておいた手前の影は捨てません。時刻による変化の入り切り (DayCycle) は向きを変えないので含みません。
+        /// </summary>
+        public static readonly string[] LightDirectionKeys =
+        {
+            "SunSeason", "SunClock", "SunTimeOffset", "SunLatitude", "SunLongitude", "TimeZoneMeridian", "SunNorth",
+            "LightOverride", "LightPitch", "LightYaw", "Weather", "RouteLightFollowsTrack", "FlatLightSun",
+        };
+
+        private static readonly HashSet<string> LightDirectionKeySet = new HashSet<string>(LightDirectionKeys, StringComparer.OrdinalIgnoreCase);
+
+        /// <summary>影を落とす光の向きが跳ぶキー (<see cref="LightDirectionKeys"/>) かどうかです。大文字と小文字は区別しません。</summary>
+        public static bool TouchesLightDirection(string key) => key != null && LightDirectionKeySet.Contains(key);
+
+        /// <summary>変えたキーのどれかが、影を落とす光の向きが跳ぶキー (<see cref="LightDirectionKeys"/>) かどうかです。</summary>
+        public static bool TouchesLightDirection(IEnumerable<string> keys)
+        {
+            if (keys == null) return false;
+            foreach (string key in keys)
+                if (TouchesLightDirection(key)) return true;
+            return false;
+        }
+
         /// <summary>値を持つ項目は、どれも BVE を閉じると ini の値に戻ります。</summary>
         public const string Persist = "session";
 

@@ -288,12 +288,18 @@ namespace BveShadow
                 PendingReset = false;
                 // 戻すのは運転中に変えたキーだけなので、その中に影マップに関わるキーがあるときだけ影マップを描き直します。
                 bool redraw = false;
+                bool light = false;
                 foreach (KeyValuePair<string, string> pair in RuntimeOverrides)
+                {
                     if (RuntimeItemCatalog.TouchesShadowMap(pair.Key)) redraw = true;
+                    if (RuntimeItemCatalog.TouchesLightDirection(pair.Key)) light = true;
+                }
                 RuntimeOverrides.Clear();
                 Settings.CopyFrom(FileSettings);
                 RuntimeBase = FileBase;
                 if (redraw) Renderer.RedrawShadowMaps();
+                // 光の向きが跳ぶキー (季節など) を戻したときは、遠景の影マップを捨てます (下の切り替えと同じです)。
+                if (light) Renderer.DropFarShadows();
                 UpdateProfileActivation();
                 Log.Write("運転中に変えた値を、設定ファイルの値に戻しました。");
             }
@@ -323,6 +329,7 @@ namespace BveShadow
 
             var changes = new List<string>();
             bool redrawMaps = RuntimeItemCatalog.TouchesShadowMaps(PendingOverrides.Keys);
+            bool lightJumps = RuntimeItemCatalog.TouchesLightDirection(PendingOverrides.Keys);
             foreach (KeyValuePair<string, string> pair in PendingOverrides)
             {
                 RuntimeOverrides.RemoveAll(e => e.Key.Equals(pair.Key, StringComparison.OrdinalIgnoreCase));
@@ -340,6 +347,9 @@ namespace BveShadow
             // カスケードの数やぼかしの幅など、影マップに関わるキー (RuntimeItemCatalog.ShadowMapKeys) を変えたときだけ、取っておいた影を描き直します。
             // 色温度や前照灯の色のようなキーでは描き直しません。遠景の影マップは、描き直す間も今の 1 枚を出したままにします。
             if (redrawMaps) Renderer.RedrawShadowMaps();
+            // 季節や時刻のずれのように光の向きが跳ぶキーでは、遠景の影マップを捨てます。前の向きの影を出したまま描き直すと、描き終えたフレームで
+            // 遠くの影の向きが跳ぶためです。描き上がるまでは最後のカスケードの手前で薄め、描き上がったら少しずつ濃くします。
+            if (lightJumps) Renderer.DropFarShadows();
             Log.Write("運転中に切り替えました: " + string.Join("、", changes));
             // 路線の指定 (RouteProfile) の入り切りです。区間の状態は設定とは別に持つので、ほかの切り替えでは消えません。
             UpdateProfileActivation();

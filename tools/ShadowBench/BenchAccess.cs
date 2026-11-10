@@ -302,6 +302,28 @@ namespace ShadowBench
             SceneTimeHoursProperty.SetValue(renderer, hours);
         }
 
+        private static readonly PropertyInfo SunTowardCameraProperty = typeof(ShadowRenderer).GetProperty("SunTowardCamera", AnyInstance);
+        private static readonly PropertyInfo DayCycleActiveProperty = typeof(ShadowRenderer).GetProperty("DayCycleActive", AnyInstance);
+        private static readonly PropertyInfo UndergroundFactorProperty = typeof(ShadowRenderer).GetProperty("UndergroundFactor", AnyInstance);
+
+        /// <summary>
+        /// --follow-sun: 本体 (ShadowExtension.Light の UseSunDirection) が光源 0 に書く太陽の向き (カメラの座標で、光源へ向かう向き) です。
+        /// 時刻による変化が働いていて、地下の度合いが半分より小さいときだけ返します。それ以外と、その仕組みの無い版では null です。
+        /// </summary>
+        public static NVector3? SunTowardCamera(ShadowRenderer renderer)
+        {
+            if (SunTowardCameraProperty is null || DayCycleActiveProperty is null || UndergroundFactorProperty is null
+                || SunTowardCameraProperty.PropertyType != typeof(NVector3?))
+            {
+                Note("ShadowRenderer.SunTowardCamera か DayCycleActive か UndergroundFactor が見つからないので、--follow-sun は使いません。");
+                return null;
+            }
+            if (!(bool)DayCycleActiveProperty.GetValue(renderer)) return null;
+            if (!(1 - Convert.ToSingle(UndergroundFactorProperty.GetValue(renderer)) > 0.5f)) return null;
+            var sun = (NVector3?)SunTowardCameraProperty.GetValue(renderer);
+            return sun.HasValue && sun.Value.LengthSquared() > 1e-8f ? sun : null;
+        }
+
         private static readonly MethodInfo CopyFromMethod = typeof(ShadowSettings).GetMethod("CopyFrom", AnyInstance, null, new[] { typeof(ShadowSettings) }, null);
         private static readonly MethodInfo RedrawShadowMapsMethod = typeof(ShadowRenderer).GetMethod("RedrawShadowMaps", AnyInstance, null, Type.EmptyTypes, null);
         private static readonly MethodInfo InvalidateCascadeCacheMethod = typeof(ShadowRenderer).GetMethod("InvalidateCascadeCache", AnyInstance, null, Type.EmptyTypes, null);
@@ -316,6 +338,7 @@ namespace ShadowBench
         /// <summary>
         /// --switch: 運転中の切り替え (RuntimeControls.ApplyRuntimeChanges) と同じく、組み直した設定 changed を、描画の部品が持つ設定 target へ
         /// CopyFrom で写し、変えたキーが影マップに関わるときだけ ShadowRenderer.RedrawShadowMaps を呼びます。
+        /// 光の向きが跳ぶキー (RuntimeItemCatalog.TouchesLightDirection) では ShadowRenderer.DropFarShadows も呼びます ("far"、"redraw+far")。
         /// 何をしたかを返します: "redraw" (描き直し)、"none" (描き直さない)、"invalidate" (選んで描き直す仕組みの無い版。その版の
         /// ApplyRuntimeChanges と同じく、いつも InvalidateCascadeCache)、"skip" (CopyFrom の無い版。何もしません)。
         /// </summary>
@@ -338,10 +361,17 @@ namespace ShadowBench
                 InvalidateCascadeCacheMethod.Invoke(renderer, null);
                 return "invalidate";
             }
-            if (!(bool)TouchesShadowMapsMethod.Invoke(null, new object[] { keys })) return "none";
-            RedrawShadowMapsMethod.Invoke(renderer, null);
-            return "redraw";
+            // 光の向きが跳ぶキー (季節など) では、遠景の影マップを捨てます (その仕組みのある版だけ)。
+            bool far = TouchesLightDirectionMethod != null && DropFarShadowsMethod != null && (bool)TouchesLightDirectionMethod.Invoke(null, new object[] { keys });
+            bool redraw = (bool)TouchesShadowMapsMethod.Invoke(null, new object[] { keys });
+            if (redraw) RedrawShadowMapsMethod.Invoke(renderer, null);
+            if (far) DropFarShadowsMethod.Invoke(renderer, null);
+            return redraw ? (far ? "redraw+far" : "redraw") : (far ? "far" : "none");
         }
+
+        private static readonly MethodInfo DropFarShadowsMethod = typeof(ShadowRenderer).GetMethod("DropFarShadows", AnyInstance, null, Type.EmptyTypes, null);
+        private static readonly MethodInfo TouchesLightDirectionMethod = typeof(ShadowSettings).Assembly.GetType("BveShadow.Core.RuntimeItemCatalog")
+            ?.GetMethod("TouchesLightDirection", AnyStatic, null, new[] { typeof(IEnumerable<string>) }, null);
 
         private static Type MemberType(MemberInfo member) => member is PropertyInfo p ? p.PropertyType : ((FieldInfo)member).FieldType;
 

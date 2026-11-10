@@ -148,6 +148,14 @@ namespace BveShadow.Core
         /// </summary>
         public static float SunProbeCoverNeeded(double lightElevation) => lightElevation < LowSunElevation ? LowSunCover : 0f;
 
+        /// <summary>
+        /// 上と同じですが、このフレームで上から見た覆いの割合が出るとき (地図があり、地図の中の点が coverTaps 個で、minTaps 個以上) だけ覆いを見ます。
+        /// 覆いが分からないフレーム (地面に固定した座標系が取れない、カメラが線路から離れていて点が足りない、地図をまだ描いていない) は 0 を返し、
+        /// 影マップの判定だけで決めます (今までどおり)。覆いが分からないのに地上とみなすと、低い光のトンネルを地下と判定する手がかりが無くなるためです。
+        /// </summary>
+        public static float SunProbeCoverNeeded(double lightElevation, bool coverMap, int coverTaps, int minTaps)
+            => coverMap && coverTaps >= minTaps ? SunProbeCoverNeeded(lightElevation) : 0f;
+
         /// <summary>光の進む向き (長さ 1、上が +Y) の Y 成分 travelY から、光の高さ [度] を求めます。真上から差す光は 90 度、水平な光は 0 度です。</summary>
         public static double ElevationOf(float travelY) => Math.Asin(Math.Max(-1.0, Math.Min(1.0, -travelY))) * 180 / Math.PI;
 

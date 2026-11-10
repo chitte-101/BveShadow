@@ -72,6 +72,13 @@ namespace ShadowBench
         /// <summary>--time-rate: 速さの走行のあいだ、場面の時刻を 1 秒 (60 フレーム) あたりこの時間 [時] ずつ進めます (日の出や日の入りを走行の中で通すため)。0 なら進めません。</summary>
         public double TimeRate;
 
+        /// <summary>
+        /// --follow-sun: 時刻による変化 (DayCycle) で地上にいるとき、本体 (ShadowExtension の UseSunDirection) と同じく、光源 0 の向きを、
+        /// 前のフレームで描画側が季節と時刻から求めた太陽 (ShadowRenderer.SunTowardCamera。日没後は地平線の 1.5 度上) にします。
+        /// 無ければ、光源 0 は --sun の向きのままです (夜の受け手の省略が効きません)。
+        /// </summary>
+        public bool FollowSun;
+
         /// <summary>--switch: 走行のフレームを決めて、運転中の切り替えと同じように設定を変えます (速さの走行と、走行中の変化)。</summary>
         public List<RuntimeSwitch> Switches = new List<RuntimeSwitch>();
 
@@ -145,6 +152,7 @@ namespace ShadowBench
                         break;
                     case "--time": o.TimeHours = D(Next()); break;
                     case "--time-rate": o.TimeRate = D(Next()); break;
+                    case "--follow-sun": o.FollowSun = true; break;
                     case "--switch": o.Switches.Add(RuntimeSwitch.Parse(Next())); break;
                     default: throw new ArgumentException("分からない引数です: " + a);
                 }
@@ -241,6 +249,7 @@ namespace ShadowBench
                 // JSON に NaN は書けないので、--time が無いときは null にします。
                 timeHours = double.IsNaN(O.TimeHours) ? (object)null : O.TimeHours,
                 O.TimeRate,
+                O.FollowSun,
                 tunnel = double.IsNaN(O.TunnelStart) ? null : new[] { O.TunnelStart, O.TunnelEnd },
                 switches = O.Switches.Select(s => s.ToString()).ToArray(),
             };
