@@ -89,6 +89,43 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void DayCycleNightKeepsTheCueOnARouteBuiltForDaytime()
+        {
+            // 時刻による変化の夜 (今の光の昼の度合いは 0) でも、路線がもともと昼として作られていれば、真っ黒な背景の所は地下です。
+            // 日没後は SunProbe が影マップの判定を使わないので、天井の物が無い地下を見分けられるのはこの手がかりだけです。
+            BackgroundCue cue = SubwayLike();
+            float night = BackgroundCue.DayFactor(0f, true, 1f);
+            Assert.Equal(1f, night);
+            Assert.True(cue.Update(19995, night));
+            Assert.True(cue.Underground);
+            // 朝夕 (太陽の強さが入る値に届かない) も同じです。昼は今までどおり、今の光で決まります。
+            Assert.Equal(1f, BackgroundCue.DayFactor(0.3f, true, 1f));
+            Assert.Equal(0.9f, BackgroundCue.DayFactor(0.9f, true, 0.6f));
+            // 地上に出て空の背景に戻ったら、夜でもやめます。
+            Assert.True(cue.Update(22100, night));
+            Assert.False(cue.Underground);
+
+            // 夜として作られた路線 (BVE の光が暗い) では、背景が暗くて当たり前なので使いません。
+            cue = SubwayLike();
+            Assert.False(cue.Update(19995, BackgroundCue.DayFactor(0f, true, 0.1f)));
+            Assert.False(cue.Underground);
+            // 時刻による変化を使わないときと、路線の光が分からないときは、今までどおりです。
+            Assert.Equal(0f, BackgroundCue.DayFactor(0f, false, 1f));
+            Assert.Equal(0.2f, BackgroundCue.DayFactor(0.2f, true, float.NaN));
+        }
+
+        [Fact]
+        public void RendererComparesTheRouteLightWhenTheDayCycleIsOn()
+        {
+            // 描画側は、時刻による変化を使うときだけ、BVE が付けたままの光 (RouteBaseLight) の昼の度合いと比べます。
+            string source = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "BackgroundDarkness.cs"));
+            Assert.Contains("day = BackgroundCue.DayFactor(day, true, routeDay);", source);
+            Assert.Contains("RouteBaseLight.Value", source);
+            string light = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "ShadowExtension.Light.cs"));
+            Assert.Contains("Renderer.RouteBaseLight = TrainBaseLight;", light);
+        }
+
+        [Fact]
         public void DayFactorHasHysteresis()
         {
             BackgroundCue cue = SubwayLike();

@@ -3084,9 +3084,11 @@ namespace BveShadow.Rendering
         /// 太陽の高さによる効きです。地平線より下なら 0 を返し、影を出しません。
         /// 夜のシナリオで、本来は日が当たらない時間に影が落ちるのを防ぎます。
         /// </summary>
-        private float DaylightFactor(SceneState scene)
+        private float DaylightFactor(SceneState scene) => DaylightFactor(scene.RawLightDirection);
+
+        /// <summary>光の向き direction (装置の座標。光が進む向き) の高さによる効きです。</summary>
+        private float DaylightFactor(NVector3 direction)
         {
-            NVector3 direction = scene.RawLightDirection;
             float length = direction.Length();
             if (!(length > 1e-4f)) return 1;
 

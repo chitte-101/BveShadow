@@ -605,6 +605,12 @@ namespace BveShadow.Tests
                 Assert.True(RuntimeItemCatalog.TouchesShadowMap(key), key);
             Assert.True(RuntimeItemCatalog.TouchesShadowMap("Quality"));
             Assert.True(RuntimeItemCatalog.TouchesShadowMap("softness"));
+            // 抜けのある絵の描かせ方は、影を抜く境目 (記録する AlphaRef) を変えます。後ろの描画距離は、影の元になる物を変えます。
+            foreach (string key in new[] { "CutoutRender", "CutoutRenderAlpha", "ShadowBackDistance", "CutoutShadow", "AlphaThreshold" })
+                Assert.True(RuntimeItemCatalog.TouchesShadowMap(key), key);
+            // 運転中の切り替えの項目 (透過物の縁、透過の境目、後ろの建物の影も出す) のキーです。
+            foreach (string id in new[] { "bveshadow.behind" })
+                Assert.True(RuntimeItemCatalog.TouchesShadowMap(RuntimeItemCatalog.Find(id).Key), id);
             // どれも設定のキーです。
             foreach (string key in RuntimeItemCatalog.ShadowMapKeys)
                 Assert.True(IniKeyCatalog.Contains(key), key);

@@ -264,6 +264,7 @@ namespace BveShadow
             ZoneJumped = false;
             BeginFrameBlocks(0, 0);
             Renderer.SceneLightOverride = null;
+            Renderer.RouteBaseLight = null;
         }
 
         /// <summary>
@@ -631,6 +632,7 @@ namespace BveShadow
             if (!TrainLightValid)
             {
                 Renderer.SceneLightOverride = null;
+                Renderer.RouteBaseLight = null;
                 return;
             }
             if (PerBlockLight)
@@ -644,6 +646,7 @@ namespace BveShadow
                 }
             }
             Renderer.SceneLightOverride = TrainUndimmedLight;
+            Renderer.RouteBaseLight = TrainBaseLight;
         }
     }
 }

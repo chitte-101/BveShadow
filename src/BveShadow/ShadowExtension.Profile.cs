@@ -870,6 +870,7 @@ namespace BveShadow
             ProfileFailed = false;
             ProfileInUse = Settings.RouteProfile != "off";
             Renderer.SceneLightOverride = null;
+            Renderer.RouteBaseLight = null;
         }
 
         private sealed class ReferenceComparer : IEqualityComparer<object>

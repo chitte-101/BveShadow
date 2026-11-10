@@ -113,9 +113,11 @@ namespace BveShadow.Rendering
         /// <summary>
         /// 夜の度合い (0〜1) です。路線の光 (平行光の拡散色と環境光) の明るさが NightThreshold より暗いと 0 より大きくなります。
         /// </summary>
-        private float NightFactor(SceneState scene)
+        private float NightFactor(SceneState scene) => NightFactor(scene.LightDiffuse + scene.LightAmbient);
+
+        /// <summary>光 (平行光の拡散色と環境光の和) の明るさから求めた、夜の度合い (0〜1) です。</summary>
+        private float NightFactor(NVector3 light)
         {
-            NVector3 light = scene.LightDiffuse + scene.LightAmbient;
             float brightness = 0.2126f * light.X + 0.7152f * light.Y + 0.0722f * light.Z;
             float threshold = Math.Max(Settings.NightThreshold, 1e-3f);
             return 1 - Smooth(threshold * 0.5f, threshold, brightness);

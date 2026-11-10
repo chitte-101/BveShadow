@@ -11,6 +11,8 @@ namespace BveShadow.Core
     /// 影マップを引く判定 (SunProbe) も上から見た覆い (SkyCover) も地上と取り違え、地下駅に太陽の影が落ちます。
     /// そこで、自列車の位置で使う背景が真っ黒 (平均の明るさが <see cref="DarkLuminance"/> 未満) なのに、
     /// 時刻や路線の光が昼を示しているなら、その所を地下とみなします。夜は背景が暗くて当たり前なので使いません。
+    /// 時刻による変化 (DayCycle) を使うときは、路線がもともと昼として作られているか (BVE が付けたままの光) も見ます (<see cref="DayFactor"/>)。
+    /// 背景の絵は路線が作ったときのままなので、昼の路線の真っ黒な背景は、時計が夜になっても地下です。
     ///
     /// 背景の平均の明るさは、背景のモデルごとに、読み込みのときにテクスチャから 1 回だけ求めます (毎フレームの読み戻しはしません)。
     /// 地下とみなした所では、上から見た覆いと同じように SunProbe を地下へ寄せます (前の値から少しずつ寄せるのも同じです)。
@@ -26,6 +28,16 @@ namespace BveShadow.Core
 
         /// <summary>地下とみなしたあと、昼の度合いがこれを下回ったら (夜になったら) やめます。夕方に行ったり来たりしないよう、入る値より低くします。</summary>
         public const float DayLeave = 0.25f;
+
+        /// <summary>
+        /// 判定に使う昼の度合いです。day は今の光 (時刻による変化を当てたあと) の昼の度合い、routeDay は路線がもともと付けた光
+        /// (BVE が付けたままの向きと明るさ) の昼の度合いです。時刻による変化 (cycle) を使うときは、大きいほうを使います。
+        /// 日没後や太陽が低いときは、SunProbe が影マップの判定を使わない (DayLight.SunProbeUsable・SunProbeCoverNeeded) ので、
+        /// 天井の物が無い地下を見分けられるのはこの手がかりだけです。昼として作られた路線なら、時計が夜でも真っ黒な背景の所を地下とみなし、
+        /// 地下の駅に夜の暗さを掛けないようにします。夜として作られた路線 (routeDay が低い) では、今までどおり使いません。
+        /// 時刻による変化を使わないときと、routeDay が分からない (NaN) ときは day のままです。
+        /// </summary>
+        public static float DayFactor(float day, bool cycle, float routeDay) => cycle && routeDay > day ? routeDay : day;
 
         private static readonly double[] NoLocations = new double[0];
         private static readonly int[] NoModels = new int[0];

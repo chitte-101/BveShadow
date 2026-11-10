@@ -43,6 +43,12 @@ namespace BveShadow.Rendering
         /// <summary>テクスチャの平均の色を求めるときに、D3DX で縮める大きさの上限 [px] です。</summary>
         private const int BackgroundSampleSize = 64;
 
+        /// <summary>
+        /// 自列車のブロックに BVE が付けたままの光 (時刻・天候・暗いトンネルの扱いを当てる前の、向きと色) です。ShadowExtension が描画の前に渡します。
+        /// null なら装置の光のままです。時刻による変化の夜に、路線がもともと昼として作られているかを見るのに使います。
+        /// </summary>
+        public Light? RouteBaseLight { get; set; }
+
         /// <summary>自列車の位置の背景が真っ黒で昼なので、地下とみなしているかどうかです (調査用)。</summary>
         public bool BackgroundForcesUnderground => Backgrounds.Underground;
 
@@ -166,6 +172,7 @@ namespace BveShadow.Rendering
         /// 自列車の位置の背景と昼の度合いから、地下とみなすかを決め直します。毎フレーム、SunProbe を描く前に呼びます。確保しません
         /// (テクスチャがまだ無かった背景の明るさを、間を空けて求め直すときだけ確保します)。
         /// 昼の度合いは、運転台の明暗と同じく、太陽の高さ・路線の光の明るさ・時刻による変化の太陽の強さを掛けたものです。
+        /// 時刻による変化を使うときは、路線がもともと付けた光 (<see cref="RouteBaseLight"/>) の昼の度合いと比べて、大きいほうを使います。
         /// </summary>
         private void UpdateBackgroundCue(Device device, SceneState scene)
         {
@@ -183,6 +190,20 @@ namespace BveShadow.Rendering
 
             bool cycle = DayCycleActive && !double.IsNaN(LastSunElevation);
             float day = DaylightFactor(scene) * (1 - SceneNightFactor) * (cycle ? DayLight.SunPower(LastSunElevation) : 1f);
+            if (cycle)
+            {
+                // 時刻による変化では、路線がもともと昼として作られているかも見ます (BackgroundCue.DayFactor)。日没後と太陽が低いときは、
+                // SunProbe が影マップの判定を使わないので、天井の物が無い地下を見分けられるのは背景の暗さだけです。
+                // BVE が付けたままの光が渡されていなければ、装置の光は BVE のままなので、それで求めます。
+                float routeDay = DaylightFactor(scene) * (1 - SceneNightFactor);
+                if (RouteBaseLight.HasValue)
+                {
+                    Light route = RouteBaseLight.Value;
+                    routeDay = DaylightFactor(new NVector3(route.Direction.X, route.Direction.Y, route.Direction.Z))
+                        * (1 - NightFactor(new NVector3(route.Diffuse.Red + route.Ambient.Red, route.Diffuse.Green + route.Ambient.Green, route.Diffuse.Blue + route.Ambient.Blue)));
+                }
+                day = BackgroundCue.DayFactor(day, true, routeDay);
+            }
             if (Backgrounds.Update(TraceLocation, day))
             {
                 Log.Write(Backgrounds.Underground

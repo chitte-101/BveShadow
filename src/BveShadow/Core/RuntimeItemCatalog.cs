@@ -157,10 +157,13 @@ namespace BveShadow.Core
         /// <summary>
         /// 運転中に変えると、取っておいた影マップを描き直すキーです。影マップの範囲・解像度・描く物・ずらし方を変えるキーで、
         /// Quality と、Quality がまとめて決めるキー (ShadowSettings.QualityKeys) と、遠景の影マップのキー (Far で始まるもの) を含みます。
+        /// 抜けのある絵の描かせ方 (CutoutRender・CutoutRenderAlpha) は、記録する AlphaRef (影を抜く境目) を変え、後ろの描画距離 (ShadowBackDistance) は、
+        /// BVE が描く物 (影の元) を変えるので、これらも含みます。
         /// 色温度や前照灯の色のような、影マップに関わらないキーでは描き直しません (TS HUD で ←→ を押し続けても、遠くの影が描き直されないようにするため)。
         /// </summary>
         public static readonly string[] ShadowMapKeys =
         {
+            "CutoutRender", "CutoutRenderAlpha", "ShadowBackDistance",
             "Quality", "Resolution", "Cascades", "CascadeUpdateInterval", "ReceiverMinPixels", "AoDistance", "StaticCacheMargin", "ReceiverBatchDistance",
             "Softness", "DepthBiasTexels", "NormalOffset", "CasterBackDistance", "CasterMaxHeight",
             "OwnTrainShadow", "OwnTrainLength", "OwnTrainWidth", "OwnTrainHeight", "OwnTrainNose",
