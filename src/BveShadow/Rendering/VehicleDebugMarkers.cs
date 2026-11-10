@@ -60,10 +60,10 @@ namespace BveShadow.Rendering
             SetCommonStates(device, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             device.SetTexture(0, null);
             // シェーダーを使わず、頂点の色をそのまま出します (描き終えたら、ステートブロックが元に戻します)。
             device.SetTextureStageState(0, TextureStage.ColorOperation, TextureOperation.SelectArg1);

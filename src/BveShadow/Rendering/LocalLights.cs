@@ -102,6 +102,14 @@ namespace BveShadow.Rendering
             public NVector4 Axis;
         }
 
+        /// <summary>光源を Score の大きい順に並べる決まりです。並べるたびに物を作らないよう、1 つを使い回します。</summary>
+        private sealed class ScoreComparer : IComparer<LightCandidate>
+        {
+            public int Compare(LightCandidate a, LightCandidate b) => b.Score.CompareTo(a.Score);
+        }
+
+        private static readonly ScoreComparer ScoreOrder = new ScoreComparer();
+
         /// <summary>
         /// 夜の度合い (0〜1) です。路線の光 (平行光の拡散色と環境光) の明るさが NightThreshold より暗いと 0 より大きくなります。
         /// </summary>
@@ -188,10 +196,10 @@ namespace BveShadow.Rendering
             device.SetRenderState(RenderState.AlphaBlendEnable, !buffered);
             device.SetRenderState(RenderState.SeparateAlphaBlendEnable, false);
             // 画面へ直接足すときも、明るい所ほど足し分が小さくなるよう重ねます (AddLightBuffer と同じ)。
-            device.SetRenderState(RenderState.SourceBlend, Blend.InverseDestinationColor);
-            device.SetRenderState(RenderState.DestinationBlend, Blend.One);
-            device.SetRenderState(RenderState.BlendOperation, BlendOperation.Add);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.SourceBlend, (int)Blend.InverseDestinationColor);
+            device.SetRenderState(RenderState.DestinationBlend, (int)Blend.One);
+            device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             device.SetRenderState(RenderState.DepthBias, Settings.ReceiverDepthBias);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, Settings.ReceiverSlopeBias);
             SetModelTextureSampler(device);
@@ -263,7 +271,7 @@ namespace BveShadow.Rendering
                 DrawRecord draw = draws[drawIndex];
                 ModelInfo model = draw.Model;
                 // 半透明の面 (2 回目) と光芒の板には足しません。
-                if (draw.TransparentPass || draw.IsSignalGlare || model.Mesh.Disposed) continue;
+                if (draw.TransparentPass || draw.IsSignalGlare || model.MeshDisposed) continue;
 
                 // 光の届く範囲にある物だけを描きます。
                 BoundingSphere bounds = DrawBounds[drawIndex];
@@ -272,7 +280,7 @@ namespace BveShadow.Rendering
 
                 if (draw.CullMode != currentCull)
                 {
-                    device.SetRenderState(RenderState.CullMode, draw.CullMode);
+                    device.SetRenderState(RenderState.CullMode, (int)draw.CullMode);
                     currentCull = draw.CullMode;
                 }
                 if (model.Variant != currentVariant)
@@ -293,7 +301,7 @@ namespace BveShadow.Rendering
                     if (subset.IsLightSource && !lamp) continue;
                     if (subset.Alpha < Settings.AlphaThreshold) continue;
 
-                    Texture texture = subset.Texture is null || subset.Texture.Disposed ? null : subset.Texture;
+                    Texture texture = subset.UsableTexture;
                     if (!textureSet || !ReferenceEquals(texture, currentTexture))
                     {
                         device.SetTexture(0, texture);
@@ -337,15 +345,15 @@ namespace BveShadow.Rendering
             SetTarget(device, target, null, viewport);
             device.SetRenderState(RenderState.ZEnable, 0);
             device.SetRenderState(RenderState.ZWriteEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.AlphaBlendEnable, true);
             device.SetRenderState(RenderState.SeparateAlphaBlendEnable, false);
             // 光は「スクリーン」で重ねます (足す光 × (1 − 画面) + 画面)。もとから明るい所ほど足し分が小さくなり、
             // 地下駅の白い壁のように明るい面が、前照灯や照明で真っ白に飛ばないようにします (三田線 内幸町)。
-            device.SetRenderState(RenderState.SourceBlend, Blend.InverseDestinationColor);
-            device.SetRenderState(RenderState.DestinationBlend, Blend.One);
-            device.SetRenderState(RenderState.BlendOperation, BlendOperation.Add);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.SourceBlend, (int)Blend.InverseDestinationColor);
+            device.SetRenderState(RenderState.DestinationBlend, (int)Blend.One);
+            device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
             SetSampler(device, 0, TextureFilter.Point, TextureAddress.Clamp);
             device.SetTexture(0, MaskTexture);
             device.VertexShader = null;
@@ -375,7 +383,7 @@ namespace BveShadow.Rendering
         {
             cameraToSpotClip = NMatrix.Identity;
             LastSpotCasterDraws = 0;
-            if (ShadowDepth is null || ShadowDepth.Disposed) return false;
+            if (ComObjects.IsDisposed(ShadowDepth)) return false;
             if (!EnsureSpotResources(device)) return false;
             int size = SpotSize;
 
@@ -404,8 +412,8 @@ namespace BveShadow.Rendering
             SetCommonStates(device, 1);
             device.SetRenderState(RenderState.ZWriteEnable, true);
             device.SetRenderState(RenderState.AlphaBlendEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)ColorWriteEnable.Red);
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
             SetModelTextureSampler(device);
@@ -421,7 +429,7 @@ namespace BveShadow.Rendering
             {
                 DrawRecord draw = draws[drawIndex];
                 ModelInfo model = draw.Model;
-                if (draw.TransparentPass || draw.IsSignalGlare || !model.CanCast || model.Mesh.Disposed) continue;
+                if (draw.TransparentPass || draw.IsSignalGlare || !model.CanCast || model.MeshDisposed) continue;
                 if (!InCone(DrawBounds[drawIndex], center, z, range, outerCos)) continue;
 
                 if (model.Variant != currentVariant)
@@ -438,7 +446,7 @@ namespace BveShadow.Rendering
                     if (subset.Alpha < (Settings.CastFromTranslucent ? 0.05f : Settings.AlphaThreshold)) continue;
                     if (!model.ForceCast && !subset.ForceCast && IsCutoutDraw(subset, draw) && (Settings.CutoutShadow == CutoutShadowMode.None || Settings.CutoutShadow == CutoutShadowMode.ReceiveOnly)) continue;
 
-                    Texture texture = subset.Texture is null || subset.Texture.Disposed ? null : subset.Texture;
+                    Texture texture = subset.UsableTexture;
                     if (!textureSet || !ReferenceEquals(texture, currentTexture))
                     {
                         device.SetTexture(0, texture);
@@ -561,7 +569,7 @@ namespace BveShadow.Rendering
             {
                 DrawRecord draw = draws[drawIndex];
                 ModelInfo model = draw.Model;
-                if (draw.TransparentPass || !model.HasLightSource || draw.IsOwnSignal || draw.IsSignalGlare || model.Mesh.Disposed) continue;
+                if (draw.TransparentPass || !model.HasLightSource || draw.IsOwnSignal || draw.IsSignalGlare || model.MeshDisposed) continue;
 
                 BoundingSphere bounds = DrawBounds[drawIndex];
                 // 空や遠景の板のような大きな物は、光源として扱いません。
@@ -602,7 +610,7 @@ namespace BveShadow.Rendering
             }
             if (LightCandidates.Count == 0) return;
 
-            LightCandidates.Sort((a, b) => b.Score.CompareTo(a.Score));
+            LightCandidates.Sort(ScoreOrder);
             foreach (LightCandidate candidate in LightCandidates)
             {
                 // 近い光源 (1 つの照明器具の複数の面や、光芒の板) は 1 つにまとめます。自列車のにじみ (頭の own 灯) とはまとめません
@@ -635,7 +643,7 @@ namespace BveShadow.Rendering
         {
             if (float.IsNaN(subset.TextureColor.X))
             {
-                subset.TextureColor = subset.Texture is null || subset.Texture.Disposed ? NVector3.One : TextureAverage(device, subset.Texture);
+                subset.TextureColor = ComObjects.IsDisposed(subset.Texture) ? NVector3.One : TextureAverage(device, subset.Texture);
             }
             NVector3 source = lamp ? subset.Diffuse : subset.Emissive;
             NVector3 color = NVector3.Clamp(source, NVector3.Zero, NVector3.One) * subset.TextureColor;
@@ -770,15 +778,15 @@ namespace BveShadow.Rendering
             SetTarget(device, target, depth, viewport);
             SetCommonStates(device, 1);
             device.SetRenderState(RenderState.ZWriteEnable, false);
-            device.SetRenderState(RenderState.CullMode, Cull.None);
+            device.SetRenderState(RenderState.CullMode, (int)Cull.None);
             device.SetRenderState(RenderState.DepthBias, 0f);
             device.SetRenderState(RenderState.SlopeScaleDepthBias, 0f);
             device.SetRenderState(RenderState.AlphaBlendEnable, true);
             device.SetRenderState(RenderState.SeparateAlphaBlendEnable, false);
-            device.SetRenderState(RenderState.SourceBlend, Blend.DestinationColor);
-            device.SetRenderState(RenderState.DestinationBlend, Blend.SourceColor);
-            device.SetRenderState(RenderState.BlendOperation, BlendOperation.Add);
-            device.SetRenderState(RenderState.ColorWriteEnable, ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue);
+            device.SetRenderState(RenderState.SourceBlend, (int)Blend.DestinationColor);
+            device.SetRenderState(RenderState.DestinationBlend, (int)Blend.SourceColor);
+            device.SetRenderState(RenderState.BlendOperation, (int)BlendOperation.Add);
+            device.SetRenderState(RenderState.ColorWriteEnable, (int)(ColorWriteEnable.Red | ColorWriteEnable.Green | ColorWriteEnable.Blue));
 
             NVector3 sun = scene.TowardLight;
             SetPixelConstant(device, 0, scene.Projection.XScale, scene.Projection.YScale, scene.Projection.Forward, 0);
