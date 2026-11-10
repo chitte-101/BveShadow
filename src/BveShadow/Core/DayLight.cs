@@ -118,6 +118,16 @@ namespace BveShadow.Core
         /// </summary>
         public static double CabBrightness(double elevation) => Smooth(-6f, 2f, (float)elevation);
 
+        /// <summary>
+        /// SunProbe の影マップによる「日が当たっているか」の判定を使える、太陽の高さの下限 [度] です。
+        /// 描画側は太陽を 1.5 度より下へは向けない (影が際限なく伸びるため) ので、日没後の影マップは、地平線すれすれの光で描いたものです。
+        /// その光は遠くの物にもほとんど遮られ、開けた所でも「地下」と判定してしまいます。2 倍の余裕を見て 3 度にします。
+        /// </summary>
+        public const double ProbeMinElevation = 3;
+
+        /// <summary>太陽の高さ elevation [度] で、SunProbe の影マップの判定を使えるかどうかです。NaN (季節を選んでいない) なら使えます (今までどおり)。</summary>
+        public static bool SunProbeUsable(double elevation) => double.IsNaN(elevation) || elevation >= ProbeMinElevation;
+
         /// <summary>昼夜の変化で、何も変えない (日中の) 太陽の高さかどうかです。</summary>
         public static bool IsFullDay(double elevation) => elevation >= 60;
 

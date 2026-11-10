@@ -66,6 +66,9 @@ namespace ShadowBench
         /// <summary>--time: 場面の時刻 [時] です (ShadowRenderer.SceneTimeHours)。NaN なら書きません (本体の BVE の時刻が無いときと同じです)。</summary>
         public double TimeHours = double.NaN;
 
+        /// <summary>--time-rate: 速さの走行のあいだ、場面の時刻を 1 秒 (60 フレーム) あたりこの時間 [時] ずつ進めます (日の出や日の入りを走行の中で通すため)。0 なら進めません。</summary>
+        public double TimeRate;
+
         /// <summary>--switch: 走行のフレームを決めて、運転中の切り替えと同じように設定を変えます (速さの走行と、走行中の変化)。</summary>
         public List<RuntimeSwitch> Switches = new List<RuntimeSwitch>();
 
@@ -134,6 +137,7 @@ namespace ShadowBench
                         o.Overrides.Add(new KeyValuePair<string, string>(pair.Substring(0, eq).Trim(), pair.Substring(eq + 1).Trim()));
                         break;
                     case "--time": o.TimeHours = D(Next()); break;
+                    case "--time-rate": o.TimeRate = D(Next()); break;
                     case "--switch": o.Switches.Add(RuntimeSwitch.Parse(Next())); break;
                     default: throw new ArgumentException("分からない引数です: " + a);
                 }
@@ -229,6 +233,7 @@ namespace ShadowBench
                 overrides = O.Overrides.Select(p => p.Key + "=" + p.Value).ToArray(),
                 // JSON に NaN は書けないので、--time が無いときは null にします。
                 timeHours = double.IsNaN(O.TimeHours) ? (object)null : O.TimeHours,
+                O.TimeRate,
                 switches = O.Switches.Select(s => s.ToString()).ToArray(),
             };
             try
@@ -459,6 +464,8 @@ namespace ShadowBench
                         double time = f * Options.FrameSeconds;
                         driver.OtherTrainHead = meetS + 20 * (meetTime - time);
                         if (switcher != null && f >= 0) switcher.Apply(f, renderer);
+                        // --time-rate: 走行のフレームごとに時刻を進めます (書くたびに少し割り当てます)。
+                        if (O.TimeRate != 0 && !double.IsNaN(O.TimeHours) && f >= 0) BenchAccess.SetSceneTime(renderer, O.TimeHours + O.TimeRate * f * Options.FrameSeconds);
                         Frame(runStart + f * step, false, f < 0 ? "warmup" : "run", f);
                     }
                     driver.OtherTrainHead = double.NaN;

@@ -21,6 +21,9 @@
     <None Include="..\..\src\BveShadow\Shaders\ColorGrade.hlsl" Link="ColorGrade.hlsl" CopyToOutputDirectory="PreserveNewest" />
     <!-- 局所光のシェーダーの定数の番号と、にじみの向きの項が Core の GlowCone と同じ式かを確かめるためです。 -->
     <None Include="..\..\src\BveShadow\Shaders\LocalLight.hlsl" Link="LocalLight.hlsl" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 日没後に SunProbe が影マップの判定を使わない分岐 (季節を冬へ変えたあと明るく戻る不具合) と、そのとき夜の受け手の省略が効くかを確かめるためです。 -->
+    <None Include="..\..\src\BveShadow\Shaders\SunProbe.hlsl" Link="SunProbe.hlsl" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\src\BveShadow\Rendering\ShadowRenderer.cs" Link="ShadowRenderer.cs" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する車両の灯火の指定の見本と、同梱のプリセット (車両の仕様 14 章) も、そのまま警告なしで読めるかを確かめます。 -->

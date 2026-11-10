@@ -1,0 +1,110 @@
+using System;
+using System.IO;
+using System.Numerics;
+
+using BveShadow.Core;
+using BveShadow.Core.Profile;
+
+using Xunit;
+
+namespace BveShadow.Tests
+{
+    /// <summary>
+    /// 季節を選んだ時刻による変化で、日没後 (夏 → 冬に変えた夕方など) に画面が一度暗くなってから明るく戻る不具合の試験です。
+    /// 描画側は太陽を 1.5 度より下へ向けないので、日没後の影マップは地平線すれすれの光で描かれ、SunProbe が開けた所でも「地下」と判定していました。
+    /// 地下の度合いの分だけ時刻の倍率を 1 へ戻すので (BlockLight)、夜の光が路線の昼の光に戻っていました。
+    /// </summary>
+    public class SunsetProbeTests
+    {
+        private static readonly LightColors Bve = new LightColors(new Vector3(0.9f, 0.85f, 0.8f), new Vector3(0.45f, 0.5f, 0.55f));
+
+        private static float Luminance(Vector3 c) => 0.2126f * c.X + 0.7152f * c.Y + 0.0722f * c.Z;
+
+        private static LightColors Applied(double elevation, float probeAbove)
+        {
+            BlockLightParams p = BlockLightParams.Neutral;
+            p.TimeDiffuseGain = DayLight.SunGain(elevation);
+            p.TimeAmbientGain = DayLight.AmbientGain(elevation);
+            BlockLight.Compute(in Bve, BlockLightSample.Outside(0f), probeAbove, true, false, in p, out LightColors undimmed, out LightColors applied);
+            return applied;
+        }
+
+        [Fact]
+        public void UndergroundProbeUndoesTheNightLight()
+        {
+            // 冬の 17:30 (東京) の太陽は高さ −11 度ほどです。地上と判定していれば夜の光、地下と判定すると路線の昼の光のままです。
+            // これが「暗くなったあと、線路も物も明るく戻る」見え方です (SunProbe が地下へ寄るのに 1〜2 秒かかります)。
+            LightColors above = Applied(-11.3, 1f);
+            LightColors underground = Applied(-11.3, 0f);
+            Assert.True(Luminance(above.Diffuse + above.Ambient) < 0.25f * Luminance(Bve.Diffuse + Bve.Ambient));
+            Assert.Equal(Bve.Diffuse, underground.Diffuse);
+            Assert.Equal(Bve.Ambient, underground.Ambient);
+        }
+
+        [Fact]
+        public void ProbeIsNotTrustedBelowTheClampedSun()
+        {
+            // 描画側が影マップに使う太陽の高さの下限 (ShadowRenderer の Math.Max(elevation, 1.5)) より上で、余裕を見た値です。
+            Assert.True(DayLight.ProbeMinElevation > 1.5);
+            Assert.True(DayLight.SunProbeUsable(double.NaN));
+            Assert.True(DayLight.SunProbeUsable(3));
+            Assert.True(DayLight.SunProbeUsable(15.6));
+            Assert.False(DayLight.SunProbeUsable(2.9));
+            Assert.False(DayLight.SunProbeUsable(1.5));
+            Assert.False(DayLight.SunProbeUsable(-11.3));
+        }
+
+        [Fact]
+        public void ProbeUsableCoversEveryElevationWhereTheSunStillCastsShadows()
+        {
+            // 判定を使わない高さでは、直射光はもう弱いはずです (日なたと日陰の差が小さいので、地上とみなしても見た目は変わりません)。
+            for (double e = -30; e < DayLight.ProbeMinElevation; e += 0.25)
+                Assert.True(DayLight.SunPower(e) < 0.45f, $"高さ {e} 度で直射光 {DayLight.SunPower(e)}");
+        }
+
+        [Fact]
+        public void ShaderIgnoresTheShadowMapAfterSunsetButKeepsTheForcedUnderground()
+        {
+            string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SunProbe.hlsl"));
+            int gate = source.IndexOf("if (g_CabParams.w > 0.5)", StringComparison.Ordinal);
+            int force = source.IndexOf("target *= 1 - force;", StringComparison.Ordinal);
+            Assert.True(gate > 0, "日没後の分岐がありません。");
+            Assert.True(force > gate, "覆いと背景の判定 (force) は、日没後の分岐のあとに掛けます (夜のトンネルを地下とみなすため)。");
+            Assert.Contains("target = 1;", source.Substring(gate, force - gate));
+        }
+
+        [Fact]
+        public void NightReceiverSkipStillFiresWhenTheSunTestIsOff()
+        {
+            // 日没後に地上とみなすと、時刻による変化の光の向き (ShadowExtension の UseSunDirection) は、描画側が地平線の 1.5 度上に留めた太陽になります。
+            // その向きでは DaylightFactor (光の高さから MinSunElevation を引いて 3 度で割った値) が 0 以下なので、夜の受け手の省略
+            // (nightReceivers: CoveredShadow == 0 && DaylightFactor <= 0) が効き、この修正で夜の GPU の仕事は増えません。曇りで真上へ寄せる分も、地平線近くでは寄せません。
+            ShadowSettings defaults = ShadowSettings.Default;
+            Assert.Equal(0f, defaults.CoveredShadow);
+            const double clampedPitch = 1.5;
+            Assert.False(DayLight.SunProbeUsable(clampedPitch));
+            foreach (float tilt in new[] { 0f, 0.3f, 0.7f, 1f })
+            {
+                for (double yaw = 0; yaw < 360; yaw += 45)
+                {
+                    double pitch = clampedPitch * Math.PI / 180, y = yaw * Math.PI / 180;
+                    var toLight = new Vector3((float)(Math.Cos(pitch) * Math.Sin(y)), (float)Math.Sin(pitch), (float)(Math.Cos(pitch) * Math.Cos(y)));
+                    toLight = ShadowMath.TiltTowardZenith(toLight, tilt, Vector3.UnitY, defaults.MinSunElevation);
+                    double elevation = Math.Asin(Math.Max(-1, Math.Min(1, toLight.Y / toLight.Length()))) * 180 / Math.PI;
+                    double daylight = Math.Max(0, Math.Min(1, (elevation - defaults.MinSunElevation) / 3.0));
+                    Assert.True(daylight <= 0, $"曇り {tilt}、方位 {yaw} 度で DaylightFactor {daylight}");
+                }
+            }
+
+            // 描画側の式と省略の条件が、上の前提のままかを確かめます。省略の条件は SunProbe の値に依りません。
+            string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "ShadowRenderer.cs"));
+            Assert.Contains("pitchDegrees = Math.Max(elevation, 1.5);", source);
+            Assert.Contains("double t = (elevation - start) / 3.0;", source);
+            string skip = Array.Find(source.Split('\n'), line => line.Contains("bool nightReceivers ="));
+            Assert.NotNull(skip);
+            Assert.Contains("Settings.CoveredShadow == 0 && DaylightFactor(scene) <= 0", skip);
+            Assert.DoesNotContain("ProbeAbove", skip);
+            Assert.DoesNotContain("SunTestOff", skip);
+        }
+    }
+}

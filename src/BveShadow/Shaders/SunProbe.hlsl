@@ -22,7 +22,7 @@ float4 g_Spread[2] : register(c8);   // 各点の、判定を散らす幅 (4 点
 float4 g_Bias[2]   : register(c10);  // 各点の、深度の許容差 (4 点ずつ)
 float4 g_Sample    : register(c12);  // x: 前の値から寄せる速さ、y: 運転台の日なたを寄せる速さ、z: 1 なら地下とみなす、w: 1 なら上から見た地図がある
 float4 g_Cab       : register(c13);  // 運転台の点の影マップ座標 (xy)、深度 (z)、w: 1 なら影マップの中
-float4 g_CabParams : register(c14);  // x: 運転台の点を散らす幅、y: その深度の許容差、z: 覆いの割合を出すのに要る点の数
+float4 g_CabParams : register(c14);  // x: 運転台の点を散らす幅、y: その深度の許容差、z: 覆いの割合を出すのに要る点の数、w: 1 なら影マップの判定を使わない (日没後)
 float4 g_Cover[16] : register(c15);  // 覆いを調べる点: xy 地図の座標 (x < 0 なら使わない)、z 覆いの下限の深度、w 覆いの上限の深度
 
 sampler2D s_Shadow : register(s0);
@@ -71,6 +71,14 @@ float4 PSMain(float2 texCoord : TEXCOORD0) : COLOR0
     bool wasAbove = previous.r > 0.5;
 
     float target = nearSun > 0.3 || (wasAbove && farSun > 0.3) ? 1 : 0;
+
+    // 日没後 (時刻による変化で太陽が地平線の近くか下) の影マップは地平線すれすれの光で描いたもので、開けた所でも遮られます。
+    // 影マップの判定は使わずに地上とみなし、下の覆いと背景の判定 (force) だけで地下へ寄せます。
+    if (g_CabParams.w > 0.5)
+    {
+        target = 1;
+        nearSun = 1;
+    }
 
     // 上から見て全部覆われたまま進んだ所 (トンネル) は、太陽の向きによらず地下へ寄せます。近くの開け具合も閉じていきます。
     float force = saturate(g_Sample.z);
