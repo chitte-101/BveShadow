@@ -128,6 +128,29 @@ namespace BveShadow.Core
         /// <summary>太陽の高さ elevation [度] で、SunProbe の影マップの判定を使えるかどうかです。NaN (季節を選んでいない) なら使えます (今までどおり)。</summary>
         public static bool SunProbeUsable(double elevation) => double.IsNaN(elevation) || elevation >= ProbeMinElevation;
 
+        /// <summary>
+        /// 影マップに使う光がこの高さ [度] より低いときは、SunProbe の影マップの判定だけでは地下とみなしません (上から見た覆いも要ります)。
+        /// 低い光は線路脇の建物や遠くの物にも遮られ (高さ 6 度で、物の高さの約 10 倍の長さの影)、開けた所でも、判定に使う 8 点が
+        /// どれも日陰になります。測定道具の場面では 6 度と 3 度で開けた所を地下と判定し、10 度では判定しませんでした。6 度の 2 倍の余裕を見て 12 度にします。
+        /// 時刻による変化を使わない路線の光 (Light.Direction) が低い路線にも、時刻による変化の朝夕にも当てはめます。
+        /// </summary>
+        public const double LowSunElevation = 12;
+
+        /// <summary>
+        /// 光が低いときに、影マップの判定を使うのに要る、上から見た覆いの割合です。覆いを調べる 16 点 (運転台の上と左右、前 72 m まで、後ろ 48 m まで) の半分です。
+        /// トンネルに入るときは、運転台が入口に着くころに届き、出るときは運転台が出口に着くころに下回ります。跨線橋や駅の短い屋根では届きません。
+        /// </summary>
+        public const float LowSunCover = 0.5f;
+
+        /// <summary>
+        /// 影マップに使う光の高さ lightElevation [度] で、SunProbe が影マップの判定を使うのに要る、上から見た覆いの割合です。
+        /// 光が <see cref="LowSunElevation"/> 以上か、高さが分からなければ 0 (覆いを見ません。今までどおり) です。
+        /// </summary>
+        public static float SunProbeCoverNeeded(double lightElevation) => lightElevation < LowSunElevation ? LowSunCover : 0f;
+
+        /// <summary>光の進む向き (長さ 1、上が +Y) の Y 成分 travelY から、光の高さ [度] を求めます。真上から差す光は 90 度、水平な光は 0 度です。</summary>
+        public static double ElevationOf(float travelY) => Math.Asin(Math.Max(-1.0, Math.Min(1.0, -travelY))) * 180 / Math.PI;
+
         /// <summary>昼夜の変化で、何も変えない (日中の) 太陽の高さかどうかです。</summary>
         public static bool IsFullDay(double elevation) => elevation >= 60;
 

@@ -178,6 +178,9 @@ namespace BveShadow.Rendering
                 ForceUnderground = CoverForcesUnderground || BackgroundForcesUnderground,
                 // 時刻による変化で太陽が地平線の近くか下にあるときは、影マップの判定を使いません (地上とみなし、覆いと背景の判定だけで地下へ寄せます)。
                 SunTestOff = DayCycleActive && !DayLight.SunProbeUsable(LastSunElevation),
+                // 影マップに使う光が低いときは、上から見た覆いが半分に届く所でだけ影マップの判定を使います (開けた所を地下とみなさないため)。
+                // 上から見た覆いを使わない設定 (SkyCover = false) か、地図を作れない装置では、手がかりが影マップしか無いので今までどおりです。
+                SunTestCover = Settings.SkyCover && !CoverUnsupported ? DayLight.SunProbeCoverNeeded(DayLight.ElevationOf(scene.TravelStable.Y)) : 0f,
             };
         }
 

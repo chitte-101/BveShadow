@@ -304,6 +304,8 @@ namespace ShadowBench
 
             renderer.MeasurePerformance = true;
             renderer.LocationJumped = jumped;
+            // 本体は毎フレーム自列車の距離程を書きます。上から見た覆いの判定 (全部覆われたまま 40 m 進んだら地下) が、進んだ距離を測るのに使います。
+            renderer.TraceLocation = s;
             allocated = Domain.MonitoringTotalAllocatedMemorySize;
             t = Stopwatch.GetTimestamp();
             renderer.Render(Device, Recorder);

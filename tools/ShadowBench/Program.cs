@@ -42,6 +42,9 @@ namespace ShadowBench
         public double XScale = 2, ShiftX = 0.139, ShiftY = 0.4545;
         public int Seed = 1;
         public double Density = 1;
+
+        /// <summary>トンネルを置く範囲 [m] です (--tunnel 始まり,終わり)。NaN なら置きません。</summary>
+        public double TunnelStart = double.NaN, TunnelEnd = double.NaN;
         public int ReferenceResolution = 4096;
         public int DumpFrom = int.MaxValue, DumpTo = int.MinValue;
         public bool Hidden;
@@ -121,6 +124,10 @@ namespace ShadowBench
                         break;
                     case "--seed": o.Seed = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--density": o.Density = D(Next()); break;
+                    case "--tunnel":
+                        string[] tunnel = Next().Split(',');
+                        o.TunnelStart = D(tunnel[0]); o.TunnelEnd = D(tunnel[1]);
+                        break;
                     case "--ref-resolution": o.ReferenceResolution = int.Parse(Next(), CultureInfo.InvariantCulture); break;
                     case "--hidden": o.Hidden = true; break;
                     case "--normal-priority": o.NormalPriority = true; break;
@@ -234,6 +241,7 @@ namespace ShadowBench
                 // JSON に NaN は書けないので、--time が無いときは null にします。
                 timeHours = double.IsNaN(O.TimeHours) ? (object)null : O.TimeHours,
                 O.TimeRate,
+                tunnel = double.IsNaN(O.TunnelStart) ? null : new[] { O.TunnelStart, O.TunnelEnd },
                 switches = O.Switches.Select(s => s.ToString()).ToArray(),
             };
             try
@@ -252,7 +260,7 @@ namespace ShadowBench
                         PresentationInterval = PresentInterval.Immediate, Multisample = MultisampleType.None,
                     };
                     using (var device = new Device(d3d, 0, DeviceType.Hardware, form.Handle, CreateFlags.HardwareVertexProcessing | CreateFlags.FpuPreserve, Parameters.Clone()))
-                    using (var scene = new Scene(device, O.Seed, O.Density))
+                    using (var scene = new Scene(device, O.Seed, O.Density, O.TunnelStart, O.TunnelEnd))
                     using (var driver = new Driver(device, scene, O))
                     {
                         Report["scene"] = new { models = scene.Models.Count, staticInstances = scene.StaticInstances, blocks = scene.Blocks.Length };

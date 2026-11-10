@@ -275,7 +275,9 @@ namespace ShadowBench
         public const double OverpassAt = 1180, OverpassAt2 = 2900;
         public int StaticInstances;
 
-        public Scene(Device device, int seed, double density)
+        /// <param name="tunnelStart">トンネルの始まり [m] です (--tunnel)。NaN なら置きません (ふだんの場面は変わりません)。</param>
+        /// <param name="tunnelEnd">トンネルの終わり [m] です。</param>
+        public Scene(Device device, int seed, double density, double tunnelStart = double.NaN, double tunnelEnd = double.NaN)
         {
             var random = new Random(seed);
             Texture gravel = Noise(device, random, 0x8A8378, 40, false);
@@ -367,6 +369,17 @@ namespace ShadowBench
             }
             TrainCar = Add(device, "train", b => b.Box(0, 1, new NVector3(-1.45f, 0.2f, 0), new NVector3(1.45f, 3.9f, 20), 0.5f), M(concrete, 0.9f), M(null, 0.5f));
 
+            // トンネルです (--tunnel)。5 本の線路をまとめて覆う天井と両側の壁を、25 m ずつ置きます。
+            // 太陽が低いときにも、トンネルの中は地下、外は地上と判定するかを見るための物です。乱数は使わないので、ほかの物の置き方は変わりません。
+            BenchModel tunnel = tunnelEnd > tunnelStart
+                ? Add(device, "tunnel", b =>
+                {
+                    b.Box(0, 0, new NVector3(-4.6f, 6.2f, 0), new NVector3(21.4f, 6.8f, 25), 0.25f);
+                    b.Box(0, 0, new NVector3(-4.6f, -0.4f, 0), new NVector3(-4.0f, 6.2f, 25), 0.25f);
+                    b.Box(0, 0, new NVector3(20.8f, -0.4f, 0), new NVector3(21.4f, 6.2f, 25), 0.25f);
+                }, M(concrete, 0.6f))
+                : null;
+
             // 線路は左から順に 0、4.2、8.4、12.6、16.8 m です。自列車は 0 m の線路を走ります。
             float[] tracks = { 0, 4.2f, 8.4f, 12.6f, 16.8f };
             const double rightEdge = 16.8;
@@ -402,6 +415,7 @@ namespace ShadowBench
                 Put(list, road, s0, rightEdge + 26, 0, 0);
                 if (k == (int)(OverpassAt / Track.BlockLength) || k == (int)(OverpassAt2 / Track.BlockLength))
                     Put(list, overpass, k == (int)(OverpassAt / Track.BlockLength) ? OverpassAt : OverpassAt2, 0, 0, 0);
+                if (tunnel != null && s0 >= tunnelStart && s0 < tunnelEnd) Put(list, tunnel, s0, 0, 0, 0);
                 if (station)
                 {
                     Put(list, platform, s0, -3.6, 0, 0);

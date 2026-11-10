@@ -538,7 +538,7 @@ namespace BveShadow.Rendering
             SetConstant(device, 12, follow, extras.CabFollow, extras.ForceUnderground ? 1 : 0, hasCover ? 1 : 0);
             System.Numerics.Vector4 cab = extras.CabPoint;
             SetConstant(device, 13, cab.X, cab.Y, cab.Z, cab.W);
-            SetConstant(device, 14, extras.CabSpread, extras.CabBias, SkyCover.MinTaps, extras.SunTestOff ? 1 : 0);
+            SetConstant(device, 14, extras.CabSpread, extras.CabBias, SkyCover.MinTaps, extras.SunTestOff ? 1 : extras.SunTestCover);
             for (int i = 0; i < SkyCover.TapCount; i++)
             {
                 System.Numerics.Vector4 tap = hasCover && i < extras.CoverTaps.Length ? extras.CoverTaps[i] : SkyCover.Unused;
@@ -596,5 +596,11 @@ namespace BveShadow.Rendering
 
         /// <summary>影マップによる太陽の判定を使わず、地上とみなすかどうかです (時刻による変化で、太陽が地平線の近くか下にあるとき)。</summary>
         public bool SunTestOff;
+
+        /// <summary>
+        /// 影マップによる太陽の判定を使うのに要る、上から見た覆いの割合 (0〜1 未満) です。0 なら覆いを見ません (今までどおり)。
+        /// 太陽が低いとき (DayLight.SunProbeCoverNeeded) に、覆いがこの割合に届かない所を地上とみなすために使います。
+        /// </summary>
+        public float SunTestCover;
     }
 }

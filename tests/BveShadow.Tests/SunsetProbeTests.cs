@@ -66,7 +66,7 @@ namespace BveShadow.Tests
         public void ShaderIgnoresTheShadowMapAfterSunsetButKeepsTheForcedUnderground()
         {
             string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SunProbe.hlsl"));
-            int gate = source.IndexOf("if (g_CabParams.w > 0.5)", StringComparison.Ordinal);
+            int gate = source.IndexOf("if (g_CabParams.w > 0.95 || (g_CabParams.w > 0 && cover < g_CabParams.w))", StringComparison.Ordinal);
             int force = source.IndexOf("target *= 1 - force;", StringComparison.Ordinal);
             Assert.True(gate > 0, "日没後の分岐がありません。");
             Assert.True(force > gate, "覆いと背景の判定 (force) は、日没後の分岐のあとに掛けます (夜のトンネルを地下とみなすため)。");
@@ -105,6 +105,57 @@ namespace BveShadow.Tests
             Assert.Contains("Settings.CoveredShadow == 0 && DaylightFactor(scene) <= 0", skip);
             Assert.DoesNotContain("ProbeAbove", skip);
             Assert.DoesNotContain("SunTestOff", skip);
+        }
+
+        [Fact]
+        public void LowSunNeedsCoverBeforeTheShadowMapMayCallItUnderground()
+        {
+            // 低い光 (路線の Light.Direction が低い路線、朝夕) は、開けた所でも線路脇の建物に遮られます。上に物が無ければ地下とみなしません。
+            Assert.Equal(DayLight.LowSunCover, DayLight.SunProbeCoverNeeded(1.5));
+            Assert.Equal(DayLight.LowSunCover, DayLight.SunProbeCoverNeeded(3));
+            Assert.Equal(DayLight.LowSunCover, DayLight.SunProbeCoverNeeded(6));
+            Assert.Equal(DayLight.LowSunCover, DayLight.SunProbeCoverNeeded(11.9));
+            // 高い光と、高さが分からないときは今までどおり (覆いを見ません) です。
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(12));
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(35));
+            Assert.Equal(0f, DayLight.SunProbeCoverNeeded(double.NaN));
+            // シェーダーは 0.95 より大きい値を「判定を使わない」(日没後) と読むので、覆いの割合はそれより小さくします。
+            Assert.InRange(DayLight.LowSunCover, 0.05f, 0.9f);
+            Assert.True(DayLight.LowSunElevation > DayLight.ProbeMinElevation);
+        }
+
+        [Fact]
+        public void LowSunCoverIsReachedInATunnelButNotUnderABridge()
+        {
+            // 覆いを調べる点は 16 点 (運転台 3、前 9、後ろ 4) です。トンネルの中では全部、運転台が入口に着いたときは前の 9 点が覆われます。
+            Assert.Equal(16, SkyCover.TapCount);
+            Assert.True(16 / 16f >= DayLight.LowSunCover);
+            Assert.True(9 / 16f >= DayLight.LowSunCover);
+            // 運転台が出口を出たとき (後ろの 4 点と運転台の 3 点だけ) と、幅 25 m ほどの跨線橋の下 (運転台の 3 点と前後 2 点ずつ) では届きません。
+            Assert.True(7 / 16f < DayLight.LowSunCover);
+            // 全部覆われた所を地下とみなす判定 (SkyCoverJudge) より先に効きます。
+            Assert.True(DayLight.LowSunCover < SkyCoverJudge.ReleaseCover);
+        }
+
+        [Theory]
+        [InlineData(-1f, 90.0)]
+        [InlineData(0f, 0.0)]
+        [InlineData(-0.5f, 30.0)]
+        [InlineData(-0.052336f, 3.0)]
+        public void ElevationComesFromTheDownwardPartOfTheLight(float travelY, double expected)
+        {
+            Assert.Equal(expected, DayLight.ElevationOf(travelY), 3);
+        }
+
+        [Fact]
+        public void ShaderKeepsTheForcedUndergroundAfterTheLowSunGateAndReadsTheCoverFirst()
+        {
+            string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "SunProbe.hlsl"));
+            int cover = source.IndexOf("float cover = g_Sample.w > 0.5 && counted >= g_CabParams.z ? covered / max(counted, 1) : 0;", StringComparison.Ordinal);
+            int gate = source.IndexOf("cover < g_CabParams.w", StringComparison.Ordinal);
+            int force = source.IndexOf("target *= 1 - force;", StringComparison.Ordinal);
+            Assert.True(cover > 0 && gate > cover, "覆いの割合は、低い太陽の分岐より前に求めます。");
+            Assert.True(force > gate, "覆いと背景の判定 (force) は、低い太陽の分岐のあとに掛けます (低い太陽のトンネルを地下とみなすため)。");
         }
     }
 }
