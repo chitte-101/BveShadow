@@ -427,7 +427,7 @@ namespace BveShadow.Rendering
             if (fresh)
             {
                 FarFading = true;
-                FarFadeStart = Stopwatch.GetTimestamp();
+                FarFadeStart = RenderClockTicks();
                 FarFade = 0;
             }
         }
@@ -436,7 +436,7 @@ namespace BveShadow.Rendering
         private float UpdateFarFade()
         {
             if (!FarFading) return FarFade = 1;
-            double seconds = (Stopwatch.GetTimestamp() - FarFadeStart) / (double)Stopwatch.Frequency;
+            double seconds = (RenderClockTicks() - FarFadeStart) / (double)Stopwatch.Frequency;
             float t = (float)Math.Min(1, Math.Max(0, seconds / FarFadeSeconds));
             if (t >= 1) FarFading = false;
             return FarFade = t;

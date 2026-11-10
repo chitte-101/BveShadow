@@ -117,6 +117,12 @@ namespace BveShadow.Rendering
         private IntPtr PollSurfacePointer;
 
         /// <summary>
+        /// 真なら、積んだ写しを GPU が終えるまで待って読みます (調べる道具用)。読み戻しは、積んだ次のフレームに必ず届きます。
+        /// ふだん (偽) は待たないので、届くフレームは GPU の進み具合で前後し、同じ場面を描いても判定の遅れが 1〜数フレーム変わります。
+        /// </summary>
+        public bool BlockingRead { get; set; }
+
+        /// <summary>
         /// デバイスが作り直されたときに、前のデバイスで作った面を破棄せずに手放します。
         /// 失われたデバイスの面を Dispose すると、既に無い COM を解放しようとして落ちます。
         /// </summary>
@@ -170,14 +176,19 @@ namespace BveShadow.Rendering
             if (!PollIssued || PollQuery is null || PollUnsupported) return;
             try
             {
-                if (!PollQuery.CheckStatus(false)) return;
+                if (BlockingRead)
+                {
+                    // 積んだ処理を GPU へ流し、印が終わるまで待ちます。
+                    while (!PollQuery.CheckStatus(true)) { }
+                }
+                else if (!PollQuery.CheckStatus(false)) return;
                 if (PollSurfacePointer == IntPtr.Zero || PollLock is null)
                 {
                     PollIssued = false;
                     return;
                 }
                 // 開ける描画先は、印が終わっていても装置が使用中と言うことがあります。そのときは待たずに次のフレームでもう一度開きます。
-                bool wait = !PollViaTarget || PollBusyFrames >= PollBusyLimit;
+                bool wait = BlockingRead || !PollViaTarget || PollBusyFrames >= PollBusyLimit;
                 int result = PollLock(PollSurfacePointer, out LockedRect locked, IntPtr.Zero, wait ? LockReadOnly : LockReadOnly | LockDoNotWait);
                 if (result == WasStillDrawing)
                 {

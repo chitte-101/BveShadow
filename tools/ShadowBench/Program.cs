@@ -267,8 +267,10 @@ namespace ShadowBench
                         Counters = BenchAccess.RendererCounters();
                         Report["counters"] = Counters.Select(c => c.Name + (c.Exists ? "" : " (この版に無い)")).ToArray();
                         if (O.Modes.Contains("timing")) RunTiming(driver, form);
+                        BlockingProbe = true;
                         if (O.Modes.Contains("look")) RunLook(driver, form);
                         if (O.Modes.Contains("motion")) RunMotion(driver, form);
+                        BlockingProbe = false;
                     }
                 }
             }
@@ -326,10 +328,17 @@ namespace ShadowBench
             return settings;
         }
 
+        /// <summary>
+        /// 真の間に作る描画の部品は、日の差さない場所の判定の読み戻しを待って読みます (見た目と走行中の変化。画像を測るたびに同じにするため)。
+        /// 時間の計測では偽です (BVE と同じく待たずに読みます)。
+        /// </summary>
+        private static bool BlockingProbe;
+
         private static ShadowRenderer CreateRenderer(ShadowSettings settings)
         {
             var renderer = new ShadowRenderer(settings, new DiagnosticsCapture(O.Output, false)) { CanSeparateDynamic = true };
             if (!double.IsNaN(O.TimeHours)) BenchAccess.SetSceneTime(renderer, O.TimeHours);
+            BenchAccess.SetBlockingProbeRead(renderer, BlockingProbe);
             return renderer;
         }
 

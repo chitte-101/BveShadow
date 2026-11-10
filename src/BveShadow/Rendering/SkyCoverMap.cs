@@ -83,7 +83,8 @@ namespace BveShadow.Rendering
         /// <summary>運転台の明暗の影の重みを、毎フレームならす時定数 [秒] です。6 フレームに 1 回の読み戻しの段差をならします。</summary>
         private const float CabShadeTimeConstant = 0.2f;
 
-        private readonly Stopwatch CabShadeTimer = Stopwatch.StartNew();
+        /// <summary>前に運転台の明暗を求めたときの、描画の時計 (RenderClockTicks) です。</summary>
+        private long CabShadeLastTicks;
 
         /// <summary>
         /// 運転台の明暗に使う影の重み (0〜1) です: (1 − 運転台の日なた) × 昼の度合い × 地上らしさ × 影の見え方 を、時間方向にならした値です。
@@ -104,8 +105,9 @@ namespace BveShadow.Rendering
         /// </summary>
         private void UpdateCabShade(SceneState scene)
         {
-            float elapsed = (float)CabShadeTimer.Elapsed.TotalSeconds;
-            CabShadeTimer.Restart();
+            long cabNow = RenderClockTicks();
+            float elapsed = (float)((cabNow - CabShadeLastTicks) / (double)Stopwatch.Frequency);
+            CabShadeLastTicks = cabNow;
             if (Settings.CabShadowMode == CabShadowMode.Route)
             {
                 CabShadeWeight = 0;

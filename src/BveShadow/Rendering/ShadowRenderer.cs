@@ -84,7 +84,7 @@ namespace BveShadow.Rendering
         private readonly SunProbe Probe = new SunProbe();
         private readonly Bloom Bloom;
         private readonly ColorGrade Grade;
-        private readonly System.Diagnostics.Stopwatch GlareTimer = System.Diagnostics.Stopwatch.StartNew();
+        private long GlareLastTicks;
         private readonly CascadeFit[] Fits = new CascadeFit[MaxCascades];
 
         /// <summary>カスケードごとの、最後に描いた影マップの位置合わせです。間引くフレームはこれを使い回します。</summary>
@@ -584,6 +584,8 @@ namespace BveShadow.Rendering
             Zone = outside;
             Frame = Core.Profile.TrainFrame.Compute(settings, in outside, 1f, 0f);
             PrepareReorigin();
+            // 時間で進める物 (まぶしさのちらつき、運転台の明暗) は、今までどおり作ったときから測り始めます。
+            FixedClockTicks = GlareLastTicks = CabShadeLastTicks = Stopwatch.GetTimestamp();
         }
 
         /// <summary>
@@ -2290,9 +2292,23 @@ namespace BveShadow.Rendering
         private float FrameSeconds = LightFollow.ReferenceFrameSeconds;
         private long LastFrameTimestamp;
 
+        /// <summary>
+        /// 1 フレームを決まった長さとして描くとき (<see cref="FixedFrameSeconds"/> が 0 より大きい) の時計です (Stopwatch の刻み)。
+        /// フレームごとに、その長さだけ進めます。
+        /// </summary>
+        private long FixedClockTicks;
+
+        /// <summary>
+        /// 描画の中で時間を測る時計 (Stopwatch の刻み) です。遠景の影を濃くしていく時間、まぶしさのちらつき、運転台の明暗のならしに使います。
+        /// ふだんは実際の時計 (Stopwatch) そのものです。1 フレームを決まった長さとして描くとき (調べる道具) は、フレームの数で進む時計にします。
+        /// 実際の時計のままだと、同じ場面を描いても、描くのにかかった時間で結果が変わるためです。
+        /// </summary>
+        private long RenderClockTicks() => FixedFrameSeconds > 0 ? FixedClockTicks : Stopwatch.GetTimestamp();
+
         private void MeasureFrameSeconds()
         {
             long now = Stopwatch.GetTimestamp();
+            if (FixedFrameSeconds > 0) FixedClockTicks += (long)Math.Round(FixedFrameSeconds * (double)Stopwatch.Frequency);
             if (FixedFrameSeconds > 0) FrameSeconds = FixedFrameSeconds;
             else if (LastFrameTimestamp != 0) FrameSeconds = Math.Min((float)((now - LastFrameTimestamp) / (double)Stopwatch.Frequency), LightFollow.MaxFrameSeconds);
             LastFrameTimestamp = now;
@@ -2437,8 +2453,9 @@ namespace BveShadow.Rendering
 
         private void RenderGlare(Device device, SceneState scene, Viewport viewport)
         {
-            float elapsed = (float)GlareTimer.Elapsed.TotalSeconds;
-            GlareTimer.Restart();
+            long glareNow = RenderClockTicks();
+            float elapsed = (float)((glareNow - GlareLastTicks) / (double)Stopwatch.Frequency);
+            GlareLastTicks = glareNow;
             if (elapsed > 0.5f) elapsed = 0.5f;
 
             GetSunProbe(scene, out NVector3 cameraShadow, out float sampleStep, out float depthBias);
@@ -3763,6 +3780,16 @@ namespace BveShadow.Rendering
         /// BVE がこのフレームの 3D を GPU へ積む前 (ObjectDrawer.Draw の入口) に呼びます。
         /// 読み出し (GetRenderTargetData) は、それまでに積んだ処理が終わるまで待つことがあるので、積む前に済ませます。
         /// </summary>
+        /// <summary>
+        /// 真なら、日の差さない場所の判定結果を、GPU を待って次のフレームで必ず読みます (調べる道具が、描くたびに同じ結果にするため)。
+        /// ふだん (偽) は待たずに読める分だけ読むので、読めるフレームは GPU の進み具合で前後します。BVE では使いません。
+        /// </summary>
+        public bool BlockingProbeRead
+        {
+            get => Probe.BlockingRead;
+            set => Probe.BlockingRead = value;
+        }
+
         public void PollProbe(Device device)
         {
             Probe.Poll(device);

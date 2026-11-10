@@ -271,6 +271,19 @@ namespace ShadowBench
 
         private static readonly PropertyInfo FixedFrameSeconds = typeof(ShadowRenderer).GetProperty("FixedFrameSeconds", AnyInstance);
 
+        /// <summary>
+        /// ShadowRenderer.BlockingProbeRead があれば、日の差さない場所の判定の読み戻しを、GPU を待って次のフレームで必ず読ませます。
+        /// 見た目と走行中の変化の画像が、測るたびに同じになるようにするためです (待たない読み戻しは、届くフレームが GPU の進み具合で変わります)。
+        /// 無い版では何もしません。時間の計測では使いません (BVE での動きと変わるため)。
+        /// </summary>
+        public static void SetBlockingProbeRead(ShadowRenderer renderer, bool on)
+        {
+            if (BlockingProbeRead is null || !BlockingProbeRead.CanWrite) return;
+            BlockingProbeRead.SetValue(renderer, on);
+        }
+
+        private static readonly PropertyInfo BlockingProbeRead = typeof(ShadowRenderer).GetProperty("BlockingProbeRead", AnyInstance);
+
         // ---- 場面の時刻と、運転中の切り替え ----
 
         private static readonly PropertyInfo SceneTimeHoursProperty = typeof(ShadowRenderer).GetProperty("SceneTimeHours", AnyInstance);
