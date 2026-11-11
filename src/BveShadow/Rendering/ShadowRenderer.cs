@@ -672,6 +672,18 @@ namespace BveShadow.Rendering
         /// <summary>BVE が今のフレームで付けた、路線の光の向き (デバイスの座標) です。BveShadow が向きを変える前の値です。</summary>
         public NVector3? RouteLightDirection { get; set; }
 
+        /// <summary>
+        /// 路線のもとの光の向き (デバイスの座標) です。時刻による変化や天候で向きを置き換える前の、BVE が付けたままの値です。
+        /// 路線の光から北を推定する記録を待っているあいだだけ書かれます (それ以外は null)。
+        /// </summary>
+        public NVector3? RawRouteLightDirection { get; set; }
+
+        /// <summary>RawRouteLightDirection を、地面に固定した座標系に直した向き (光の進む向き) です。その座標系が無いフレームは null です。</summary>
+        public NVector3? RawRouteLightStable { get; private set; }
+
+        /// <summary>調査データ (scene.txt) に添える「[太陽の向き]」を作る口です。</summary>
+        public Func<string> SunReport { get; set; }
+
         /// <summary>路線の光の指定 (Light.Direction の回転) です。変わったら、路線が光の向きを変えたとみなします。</summary>
         public Matrix? RouteLightTransform { get; set; }
 
@@ -1145,6 +1157,15 @@ namespace BveShadow.Rendering
                 hasStableSpace = false;
             }
             NVector3 travelStable = NVector3.Normalize(ShadowMath.TransformDirection(travel, stableFromCamera));
+
+            // 路線のもとの光を、同じ変換で地面に固定した座標系に直します (北の推定の記録に使います。描画には使いません)。
+            RawRouteLightStable = null;
+            if (RawRouteLightDirection.HasValue && hasStableSpace)
+            {
+                NVector3 rawTravel = ShadowMath.TransformDirection(RawRouteLightDirection.Value, view);
+                if (rawTravel.LengthSquared() >= 1e-8f)
+                    RawRouteLightStable = NVector3.Normalize(ShadowMath.TransformDirection(NVector3.Normalize(rawTravel), stableFromCamera));
+            }
 
             // 自車の箱は、いまのブロックの座標系 (線路の向きとレールの高さ) で組みます。
             NMatrix blockFromCamera = NMatrix.Identity;
@@ -3604,6 +3625,8 @@ namespace BveShadow.Rendering
             {
                 text.AppendLine($"季節から求めた太陽: 高さ {LastSunElevation:0.#} 度、方位 {LastSunAzimuth:0.#} 度 (時刻 {SceneTimeHours:0.00} 時、季節 {Settings.SunSeason})");
             }
+            string sun = SafeReport(SunReport);
+            if (!string.IsNullOrEmpty(sun)) text.Append(sun);
             text.AppendLine($"フォグ: {(scene.FogEnabled ? $"{scene.FogStart:0.#}〜{scene.FogEnd:0.#} m" : "なし")}");
             text.AppendLine();
             string profile = SafeReport(ProfileReport);

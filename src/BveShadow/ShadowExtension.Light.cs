@@ -375,6 +375,7 @@ namespace BveShadow
             if (!IsActive)
             {
                 Renderer.RouteLightDirection = null;
+                Renderer.RawRouteLightDirection = null;
                 return;
             }
             if (device is null) return;
@@ -467,6 +468,9 @@ namespace BveShadow
             bool flat, System.Numerics.Vector3? pinned, bool fixedToGround, bool hasMatrix, Matrix blockToCamera, bool writeRoute)
         {
             Light raw = light;
+            // 路線のもとの光の向きです。下で時刻による変化や天候が向きを置き換える前に控えます (北の推定の記録を待っているあいだだけ)。
+            if (writeRoute && SunWantsRawLight)
+                Renderer.RawRouteLightDirection = new System.Numerics.Vector3(raw.Direction.X, raw.Direction.Y, raw.Direction.Z);
             bool weather = Settings.Weather != WeatherKind.Route;
             if (!weather && !CycleActive && !pinned.HasValue && !flat && !Differs(in applied, in bve))
             {

@@ -217,6 +217,15 @@ namespace BveShadow.Rendering
         /// </summary>
         public int AnchorOrientationEpoch { get; set; }
 
+        /// <summary>
+        /// 地面に固定した座標系の +Z の、BVE の向き [度] (路線の初めの直線から時計回り) です。線路の形が分からなければ NaN です。
+        /// AnchorOrientationEpoch が変わったときにだけ求め直します。
+        /// </summary>
+        public double AnchorHeading { get; set; } = double.NaN;
+
+        /// <summary>自列車の所の線路の、BVE の向き [度] です。分からなければ NaN です。</summary>
+        public double TrainHeading { get; set; } = double.NaN;
+
         /// <summary>他の列車 (Train.DrawCars) を描いている最中かどうかです。入れ子に備えて数で持ちます。</summary>
         public int TrainDepth { get; set; }
 

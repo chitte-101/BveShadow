@@ -307,9 +307,12 @@ namespace BveShadow
             }
 
             // ファイルを読むかどうかは、ini に書いた RouteProfile だけで決めます (運転中に切っても、次のシナリオでは読みます)。
+            ResetSunSession();
             if (FileSettings.RouteProfile == "off")
             {
                 Log.Write("BveShadow.ini の RouteProfile = off なので、路線の指定のファイルを探しません (BveShadow.rules.txt は効きます)。");
+                // 路線の指定が無くても、線路の形と BveShadow.ini の値から太陽の向きの値を作ります。
+                ResolveSun(e.Scenario, null, null, PathPattern.Normalize(SelectedMapPath()), null);
                 return;
             }
 
@@ -322,6 +325,7 @@ namespace BveShadow
                 Session = null;
                 Log.Write("路線の指定を読めませんでした。このシナリオでは路線の指定を使いません。", ex);
             }
+            if (!SunResolved) ResolveSun(e.Scenario, null, null, PathPattern.Normalize(SelectedMapPath()), null);
         }
 
         private ProfileSession BuildProfileSession(Scenario scenario)
@@ -369,9 +373,10 @@ namespace BveShadow
                 session.Files.Add(file);
             }
 
+            List<StationPoint> stations = null;
             if (session.Files.Count > 0)
             {
-                List<StationPoint> stations = ReadStationPoints(scenario?.Map);
+                stations = ReadStationPoints(scenario?.Map);
                 // Zone ごとの範囲とその決まり方 (仕様 13.1) は、ZoneResolver が情報として diag に書き、下でログに出します。
                 session.Zones = ZoneResolver.Resolve(session.Files, stations, session.MapPath, diag);
                 if (session.Zones.Count > 0)
@@ -383,6 +388,9 @@ namespace BveShadow
                         ColorTemperature.ToMired(Settings.RouteTemperature), Settings.RouteTint);
                 }
             }
+
+            // 太陽の向き (真北の向き、緯度と経度、UTC との差) です。路線の指定に Sun{} が無くても、BveShadow.ini の値で作ります。
+            ResolveSun(scenario, session.Files, stations, session.MapPath, diag);
 
             ReportProfileDiagnostics(diag, true);
             return session;

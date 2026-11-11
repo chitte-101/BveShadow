@@ -29,6 +29,9 @@ namespace BveShadow.Core.Sun
 
         /// <summary>始まりの時刻の太陽が真上に近く、方位が決まりません (高さ 80 度より上)。</summary>
         SunNearZenith,
+
+        /// <summary>記録を取る前に、始まりの場所からジャンプしました。</summary>
+        Jumped,
     }
 
     /// <summary>
@@ -184,6 +187,18 @@ namespace BveShadow.Core.Sun
                 result.Note = $"路線の光の高さ ({F0(lightElevation)} 度) と始まりの時刻の太陽の高さ ({F0(sunElevation)} 度) が大きく違います。"
                     + "推定した北は当てにならないかもしれません。";
             return result;
+        }
+
+        /// <summary>
+        /// 記録が取れなかったときの結果です。jumped が真なら、記録を取る前にジャンプしたためです。
+        /// 路線の光は線路に付いて回るので、跳んだ先の光は、始まりの時刻の太陽とは別の向きを指します。
+        /// </summary>
+        public static SunInferenceResult NotCaptured(bool jumped, double iniNorth)
+        {
+            var result = new SunInferenceResult { North = iniNorth, LightElevation = double.NaN, SunElevation = double.NaN, SunAzimuth = double.NaN };
+            return jumped
+                ? Fail(result, SunInferenceReason.Jumped, "地上を走り始める前にジャンプしたので、推定できません。", iniNorth)
+                : Fail(result, SunInferenceReason.NoSnapshot, "地上を走らないうちに推定をあきらめました。", iniNorth);
         }
 
         /// <summary>
