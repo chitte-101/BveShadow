@@ -621,13 +621,13 @@ namespace BveShadow.Core
     internal static class SunPath
     {
         /// <summary>
-        /// 指定した時刻の太陽の高さと方位を返します。
+        /// 指定した時刻の太陽の高さと方位を返します。緯度は −90〜90 度のどこでも使えます (真上の太陽や極でも NaN になりません)。
         /// </summary>
-        /// <param name="hours">0 時からの経過時間 [時] です。</param>
+        /// <param name="hours">太陽の時刻 [時] です。0 時からの経過時間で、24 を超えても 0 より小さくても、同じ時刻として扱います。</param>
         /// <param name="declinationDegrees">季節による太陽の赤緯 [度] です。</param>
-        /// <param name="latitudeDegrees">緯度 [度] です。</param>
+        /// <param name="latitudeDegrees">緯度 [度] です。南緯は負の数です。</param>
         /// <param name="elevationDegrees">地平線からの高さ [度] です。</param>
-        /// <param name="azimuthDegrees">北から東回りに測った方位 [度] です。</param>
+        /// <param name="azimuthDegrees">北から東回りに測った方位 [度] (0 以上 360 未満) です。</param>
         public static void Compute(double hours, double declinationDegrees, double latitudeDegrees,
             out double elevationDegrees, out double azimuthDegrees)
         {
@@ -636,32 +636,44 @@ namespace BveShadow.Core
             double declination = declinationDegrees * ToRadians;
             double latitude = latitudeDegrees * ToRadians;
 
-            // 正午を 0 とした時角です。地球は 1 時間に 15 度回ります。
-            double hourAngle = (hours - 12) * 15 * ToRadians;
+            // 正午を 0 とした時角です。地球は 1 時間に 15 度回ります。−180〜180 度に直すので、24.3 時は 0.3 時と同じ向きになります。
+            double hourAngle = Wrap180((hours - 12) * 15) * ToRadians;
 
-            double sinElevation = Math.Sin(latitude) * Math.Sin(declination)
-                + Math.Cos(latitude) * Math.Cos(declination) * Math.Cos(hourAngle);
+            double sinLatitude = Math.Sin(latitude);
+            double cosLatitude = Math.Cos(latitude);
+            double sinDeclination = Math.Sin(declination);
+            double cosDeclination = Math.Cos(declination);
+            double cosHour = Math.Cos(hourAngle);
+
+            double sinElevation = sinLatitude * sinDeclination + cosLatitude * cosDeclination * cosHour;
             sinElevation = Math.Max(-1, Math.Min(1, sinElevation));
-            double elevation = Math.Asin(sinElevation);
+            elevationDegrees = Math.Asin(sinElevation) / ToRadians;
 
-            double cosAzimuth = Math.Cos(latitude) * Math.Cos(elevation);
-            if (Math.Abs(cosAzimuth) < 1e-6)
-            {
-                // 真上か真下にある場合です。方位は決まりません。
-                elevationDegrees = elevation / ToRadians;
-                azimuthDegrees = 180;
-                return;
-            }
-
-            cosAzimuth = (Math.Sin(declination) - sinElevation * Math.Sin(latitude)) / cosAzimuth;
-            cosAzimuth = Math.Max(-1, Math.Min(1, cosAzimuth));
-            double azimuth = Math.Acos(cosAzimuth) / ToRadians;
-
-            // 午前は東、午後は西にあります。
-            if (hourAngle > 0) azimuth = 360 - azimuth;
-
-            elevationDegrees = elevation / ToRadians;
+            // 太陽の向きを東の成分と北の成分に分けて、atan2 で方位にします。午前は東 (0〜180 度)、午後は西 (180〜360 度) です。
+            // acos を使う式と違って、太陽が真上に来る所 (熱帯) や極でも割り算が無く、値が跳びません。
+            double east = -cosDeclination * Math.Sin(hourAngle);
+            double north = sinDeclination * cosLatitude - cosDeclination * sinLatitude * cosHour;
+            double azimuth = Math.Atan2(east, north) / ToRadians;
+            if (azimuth < 0) azimuth += 360;
+            if (azimuth >= 360) azimuth -= 360;
             azimuthDegrees = azimuth;
+        }
+
+        /// <summary>
+        /// 時計の時刻 (標準時) を太陽の時刻 [時] に直します。経度 1 度で 4 分ずれます。経度の差は −180〜180 度に直すので、
+        /// 日付変更線をまたぐ所 (経度 −179.9 度で基準の経度 180 度など) でも 1 日ぶんずれません。
+        /// </summary>
+        /// <param name="clockHours">時計の時刻 [時] です。</param>
+        /// <param name="longitudeDegrees">その場所の経度 [度] です。西経は負の数です。</param>
+        /// <param name="meridianDegrees">標準時の基準の経度 [度] です (UTC との差 × 15)。</param>
+        public static double SolarHours(double clockHours, double longitudeDegrees, double meridianDegrees)
+            => clockHours + Wrap180(longitudeDegrees - meridianDegrees) / 15.0;
+
+        /// <summary>角度 [度] を −180 以上 180 未満に直します。</summary>
+        public static double Wrap180(double degrees)
+        {
+            if (degrees >= -180 && degrees < 180) return degrees;
+            return degrees - 360 * Math.Floor((degrees + 180) / 360);
         }
     }
 }

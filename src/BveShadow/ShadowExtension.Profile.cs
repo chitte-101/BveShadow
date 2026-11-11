@@ -787,10 +787,8 @@ namespace BveShadow
         {
             double hours = ReadSceneHours();
             if (double.IsNaN(hours)) return float.NaN;
-            double declination = float.IsNaN(Settings.SunDeclination) ? 0 : Settings.SunDeclination;
-            // 時計 (標準時) を太陽の時刻に直します。描画側 (季節の太陽) と同じ式です。
-            double solarHours = hours + (Settings.SunLongitude - Settings.TimeZoneMeridian) / 15.0;
-            return MaterialAlpha.SunSin(solarHours, declination, Settings.SunLatitude);
+            // 時計 (標準時) を太陽の時刻に直し、南半球ではその場所の季節に直します。描画側 (季節の太陽) と同じ式です。
+            return MaterialAlpha.SunSin(hours, Settings.SunDeclination, Settings.SunLatitude, Settings.SunLongitude, Settings.TimeZoneMeridian);
         }
 
         // ---- 入り切り -----------------------------------------------------------------------

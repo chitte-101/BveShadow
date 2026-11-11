@@ -119,6 +119,19 @@ namespace BveShadow.Core.Profile
         }
 
         /// <summary>
+        /// 時計の時刻と設定の値から求めた sin(太陽の高さ) です。clockHours は時計の時刻 [時] (分からなければ NaN)、
+        /// seasonDeclination は季節の赤緯 [度] (北半球での値。季節を選んでいなければ NaN で、春分・秋分の 0 度を使います)、
+        /// latitude と longitude は場所 [度]、meridian は標準時の基準の経度 [度] です。
+        /// 南半球ではその場所の季節に直し、経度の差は日付変更線をまたいで直します。描画側 (季節の太陽) と同じ式です。
+        /// </summary>
+        public static float SunSin(double clockHours, double seasonDeclination, double latitude, double longitude, double meridian)
+        {
+            if (double.IsNaN(clockHours)) return float.NaN;
+            double declination = double.IsNaN(seasonDeclination) ? 0 : Sun.SunSeasonMath.Declination(seasonDeclination, latitude);
+            return SunSin(SunPath.SolarHours(clockHours, longitude, meridian), declination, latitude);
+        }
+
+        /// <summary>
         /// いま書いてあるアルファ written を target に書き換えるかどうかです。差が 1/255 より小さければ書きません。
         /// ただし 0 と 1 には必ず合わせます (わずかに残った値で、隠したはずの面がうっすら見えないように)。まだ書いていなければ (NaN) 書きます。
         /// </summary>

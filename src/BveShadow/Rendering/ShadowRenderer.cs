@@ -1162,9 +1162,10 @@ namespace BveShadow.Rendering
 
             if (!float.IsNaN(Settings.SunDeclination) && !double.IsNaN(SceneTimeHours))
             {
-                // 時計 (標準時) を太陽の時刻に直します。経度 1 度で 4 分ずれます。
-                double solarHours = SceneTimeHours + (Settings.SunLongitude - Settings.TimeZoneMeridian) / 15.0;
-                SunPath.Compute(solarHours, Settings.SunDeclination, Settings.SunLatitude,
+                // 時計 (標準時) を太陽の時刻に直します。経度 1 度で 4 分ずれます。南半球では、季節をその場所の季節に直します。
+                double solarHours = SunPath.SolarHours(SceneTimeHours, Settings.SunLongitude, Settings.TimeZoneMeridian);
+                double declination = BveShadow.Core.Sun.SunSeasonMath.Declination(Settings.SunDeclination, Settings.SunLatitude);
+                SunPath.Compute(solarHours, declination, Settings.SunLatitude,
                     out double elevation, out double azimuth);
 
                 // 地平線すれすれでは影が際限なく伸びるので、少し上に留めます。

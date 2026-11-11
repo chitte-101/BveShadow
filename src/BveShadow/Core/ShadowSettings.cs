@@ -792,13 +792,16 @@ namespace BveShadow.Core
         /// <summary>標準時の基準の経度 [度] です。日本は 135 です。</summary>
         public float TimeZoneMeridian { get; private set; } = 135f;
 
-        /// <summary>季節による太陽の赤緯 [度] です。SunSeason から決まります。</summary>
+        /// <summary>
+        /// 季節による太陽の赤緯 [度] です。SunSeason から決まります。北半球での値です (夏が +23.44)。
+        /// 南半球の場所で使うときは SunSeasonMath.Declination で、その場所の季節に直します。
+        /// </summary>
         public float SunDeclination { get; private set; } = float.NaN;
 
         /// <summary>北を指す BVE の方位 [度] です。路線の向きに合わせます。</summary>
         public float SunNorth { get; private set; } = 0f;
 
-        /// <summary>緯度 [度] です。太陽の高さの計算に使います。既定は東京です。</summary>
+        /// <summary>緯度 [度] (−90〜90) です。太陽の高さの計算に使います。南緯は負の数で、季節はその場所の季節になります。既定は東京です。</summary>
         public float SunLatitude { get; private set; } = 35.7f;
 
         /// <summary>画面全体に掛ける色です。</summary>
@@ -1845,7 +1848,7 @@ namespace BveShadow.Core
                 case "sunlongitude": SunLongitude = Clamp(ParseFloat(value), -180, 180); return true;
                 case "timezonemeridian": TimeZoneMeridian = Clamp(ParseFloat(value), -180, 180); return true;
                 case "sunnorth": SunNorth = ParseFloat(value); return true;
-                case "sunlatitude": SunLatitude = Clamp(ParseFloat(value), -66, 66); return true;
+                case "sunlatitude": SunLatitude = Clamp(ParseFloat(value), -90, 90); return true;
                 case "minbrightness": MinBrightness = Clamp(ParseFloat(value), 0, 1); return true;
                 case "softness": Softness = Clamp(ParseFloat(value), 0, 4); return true;
                 case "depthbiastexels": DepthBiasTexels = Clamp(ParseFloat(value), 0, 8); return true;
