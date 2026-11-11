@@ -273,6 +273,8 @@ namespace BveShadow.Core.Profile
             Weather("LightOverride"),
             Weather("LightPitch"),
             Weather("LightYaw"),
+            Weather("SunNorthMode"),
+            Weather("SunNorthTrim"),
 
             // 太陽の向きを決める路線の事実 (作者は Sun{ … } で書く)
             new IniKeyInfo("SunLatitude", IniKeyKind.RouteFactSun, "路線の指定では Sun{ Latitude = …; } か Sun{ Point = …; } で書きます。"),

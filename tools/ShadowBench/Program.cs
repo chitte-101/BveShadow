@@ -85,6 +85,13 @@ namespace ShadowBench
         /// </summary>
         public double CameraPitch;
 
+        /// <summary>
+        /// --north-drift: 真北の向きが、距離程 10 km あたりこの角度 [度] ずつ変わる路線をまねます (路線の指定の Sun{} で Fit = Local のときの、
+        /// 距離程に沿った北の向きの変化です)。季節の太陽 (--set SunSeason=… と --time) と合わせて使います。0 なら使いません。
+        /// 地面に固定した座標系の向きは 0 度 (路線の初めの直線) とし、始まりの北は BveShadow.ini の SunNorth です。
+        /// </summary>
+        public double NorthDrift;
+
         /// <summary>--switch: 走行のフレームを決めて、運転中の切り替えと同じように設定を変えます (速さの走行と、走行中の変化)。</summary>
         public List<RuntimeSwitch> Switches = new List<RuntimeSwitch>();
 
@@ -160,6 +167,7 @@ namespace ShadowBench
                     case "--time-rate": o.TimeRate = D(Next()); break;
                     case "--follow-sun": o.FollowSun = true; break;
                     case "--camera-pitch": o.CameraPitch = D(Next()); break;
+                    case "--north-drift": o.NorthDrift = D(Next()); break;
                     case "--switch": o.Switches.Add(RuntimeSwitch.Parse(Next())); break;
                     default: throw new ArgumentException("分からない引数です: " + a);
                 }
@@ -258,6 +266,7 @@ namespace ShadowBench
                 O.TimeRate,
                 O.FollowSun,
                 O.CameraPitch,
+                O.NorthDrift,
                 tunnel = double.IsNaN(O.TunnelStart) ? null : new[] { O.TunnelStart, O.TunnelEnd },
                 switches = O.Switches.Select(s => s.ToString()).ToArray(),
             };

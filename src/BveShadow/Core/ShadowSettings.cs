@@ -798,8 +798,26 @@ namespace BveShadow.Core
         /// </summary>
         public float SunDeclination { get; private set; } = float.NaN;
 
-        /// <summary>北を指す BVE の方位 [度] です。路線の向きに合わせます。</summary>
+        /// <summary>
+        /// 北を指す BVE の向き [度] です。路線の初めの直線の向きから時計回りに測ります (走り始めの線路の向きではありません)。
+        /// 路線の指定の Sun{} からも、路線の光からの推定でも北が決まらないときに使います。SunNorthMode = legacy のときだけ、今までどおり走り始めの線路の向きから測ります。
+        /// </summary>
         public float SunNorth { get; private set; } = 0f;
+
+        /// <summary>
+        /// 北の向きの決め方です。auto: 路線の指定の Sun{}、無ければ路線の光 (Light.Direction) からの推定、それもできなければ SunNorth。
+        /// noinfer: 推定をしません (Sun{}、無ければ SunNorth)。ini: いつも BveShadow.ini の値 (SunNorth・SunLatitude・SunLongitude・TimeZoneMeridian) です。
+        /// legacy: 今までの式そのままで、走り始めの線路の向きから SunNorth を測ります (北の向きの補正も効きません)。
+        /// </summary>
+        public string SunNorthMode { get; private set; } = SunNorthAuto;
+
+        public const string SunNorthAuto = "auto";
+        public const string SunNorthNoInfer = "noinfer";
+        public const string SunNorthIni = "ini";
+        public const string SunNorthLegacy = "legacy";
+
+        /// <summary>北の向きの補正 [度] (−180〜180) です。どの決め方で決めた北にも足します (legacy を除きます)。</summary>
+        public float SunNorthTrim { get; private set; } = 0f;
 
         /// <summary>緯度 [度] (−90〜90) です。太陽の高さの計算に使います。南緯は負の数で、季節はその場所の季節になります。既定は東京です。</summary>
         public float SunLatitude { get; private set; } = 35.7f;
@@ -1349,6 +1367,19 @@ namespace BveShadow.Core
             HeadlightKeyAlt = alt;
         }
 
+        private void SetSunNorthMode(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            switch (mode)
+            {
+                case SunNorthAuto: SunNorthMode = SunNorthAuto; return;
+                case SunNorthNoInfer: SunNorthMode = SunNorthNoInfer; return;
+                case SunNorthIni: SunNorthMode = SunNorthIni; return;
+                case SunNorthLegacy: SunNorthMode = SunNorthLegacy; return;
+                default: throw new FormatException($"SunNorthMode の「{value}」は分かりません。auto、noinfer、ini、legacy のどれかです。");
+            }
+        }
+
         private void SetFlatLightSun(string value)
         {
             string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
@@ -1848,6 +1879,8 @@ namespace BveShadow.Core
                 case "sunlongitude": SunLongitude = Clamp(ParseFloat(value), -180, 180); return true;
                 case "timezonemeridian": TimeZoneMeridian = Clamp(ParseFloat(value), -180, 180); return true;
                 case "sunnorth": SunNorth = ParseFloat(value); return true;
+                case "sunnorthmode": SetSunNorthMode(value); return true;
+                case "sunnorthtrim": SunNorthTrim = Clamp(ParseFloat(value), -180, 180); return true;
                 case "sunlatitude": SunLatitude = Clamp(ParseFloat(value), -90, 90); return true;
                 case "minbrightness": MinBrightness = Clamp(ParseFloat(value), 0, 1); return true;
                 case "softness": Softness = Clamp(ParseFloat(value), 0, 4); return true;

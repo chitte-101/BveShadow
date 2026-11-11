@@ -86,8 +86,8 @@ namespace BveShadow.Tests
             Assert.Equal(RuntimeItemKind.Action, RuntimeItemCatalog.Find(RuntimeItemCatalog.ResetId).Kind);
             Assert.Equal(new[] { "bveshadow.lights", "bveshadow.headcolor", "bveshadow.marker", "bveshadow.vehicle" },
                 Items.Where(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelDetail).OrderBy(x => x.Order).Select(x => x.Id).ToArray());
-            // 数値で調整は、影と光が 27 行、前照灯と灯りが 5 行です。
-            Assert.Equal(27, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
+            // 数値で調整は、影と光が 28 行 (北の向きの補正を含む)、前照灯と灯りが 5 行です。
+            Assert.Equal(28, Items.Count(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
             Assert.Equal(5, Items.Count(x => x.Group == RuntimeItemCatalog.LightsGroup && x.Level == RuntimeItemCatalog.LevelNumbers));
             // 古い hub (版 1) に渡す項目は、今までの 20 項目から運転台の 2 項目を 1 つにした 19 項目に、遠くの影を足した 20 項目です。
             // 車両に指定があるときだけの 2 行は、版 1 の hub では隠せないので渡しません (RuntimeControls.RegisterVisualToolItems)。
@@ -624,13 +624,13 @@ namespace BveShadow.Tests
         public void LightDirectionKeysDropTheFarShadowMap()
         {
             // 季節や時刻のずれを変えると、光の向きが跳びます。遠景の影マップを出したまま描き直すと、描き終えたフレームで遠くの影の向きが跳ぶので、捨てます。
-            foreach (string key in new[] { "SunSeason", "SunTimeOffset", "SunClock", "SunNorth", "SunLatitude", "SunLongitude", "TimeZoneMeridian", "LightOverride", "LightPitch", "LightYaw", "Weather" })
+            foreach (string key in new[] { "SunSeason", "SunTimeOffset", "SunClock", "SunNorth", "SunNorthMode", "SunNorthTrim", "SunLatitude", "SunLongitude", "TimeZoneMeridian", "LightOverride", "LightPitch", "LightYaw", "Weather" })
                 Assert.True(RuntimeItemCatalog.TouchesLightDirection(key), key);
             Assert.True(RuntimeItemCatalog.TouchesLightDirection("sunseason"));
             Assert.True(RuntimeItemCatalog.TouchesLightDirection(new[] { "Temperature", "SunSeason" }));
             // 運転中の切り替えの項目 (季節、時刻のずれ、天候) のキーです。
             foreach (RuntimeItem item in RuntimeItemCatalog.Items)
-                if (item.Key == "SunSeason" || item.Key == "SunTimeOffset" || item.Key == "Weather")
+                if (item.Key == "SunSeason" || item.Key == "SunTimeOffset" || item.Key == "SunNorthTrim" || item.Key == "Weather")
                     Assert.True(RuntimeItemCatalog.TouchesLightDirection(item.Key), item.Id);
             // 色や明るさだけのキーと、向きを変えない時刻による変化の入り切りでは捨てません。
             Assert.False(RuntimeItemCatalog.TouchesLightDirection(new[] { "Temperature", "HeadlightColor", "Bloom", "DayCycle", "Quality", "FarShadow" }));

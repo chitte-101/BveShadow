@@ -684,6 +684,52 @@ namespace BveShadow.Rendering
         /// <summary>調査データ (scene.txt) に添える「[太陽の向き]」を作る口です。</summary>
         public Func<string> SunReport { get; set; }
 
+        /// <summary>
+        /// このシナリオの、太陽の向きを決める場所の値 (真北の BVE の向き、緯度と経度、UTC との差) です。シナリオを読み込んだときに ShadowExtension が渡します。
+        /// null のとき (BVE の外で動かすときなど) と SunNorthMode = legacy のときは、今までの式 (BveShadow.ini の値と、地面に固定した座標系の向き) で決めます。
+        /// </summary>
+        public Core.Sun.SunSite SunSite { get; set; }
+
+        /// <summary>自列車の距離程 [m] です。場所の値を距離程に沿って読むのに使います。分からなければ NaN (路線の初めの値) です。</summary>
+        public double SunLocation { get; set; } = double.NaN;
+
+        /// <summary>このフレームで、太陽の向きと設定した光の向きを、路線の初めの直線から測ったかどうかです (偽なら今までの式です)。</summary>
+        public bool SunInRouteFrame { get; private set; }
+
+        // 距離程に沿って変わる真北の向きを、ゆっくり追わせた値と、追い始めたときの場所の値・座標系・距離程です。
+        private double SunNorthFollowed = double.NaN;
+        private Core.Sun.SunSite SunNorthFollowedSite;
+        private int SunNorthFollowedEpoch;
+        private double SunNorthFollowedLocation = double.NaN;
+
+        /// <summary>
+        /// 距離程 location での真北の向き [度] です。北が距離程で変わらない路線では、求めた値そのままです。
+        /// 距離程で変わる路線 (Sun{} の Fit = Local) では、走るにつれて変わる分を、上限の速さ (SunYaw.NorthFollowRate) までで追います。
+        /// 場所の値が替わったとき、座標系の向きを作り直したとき (ジャンプ)、距離程が 100 m を超えて跳んだときは、追わずにその場の値にします
+        /// (そのフレームは、光の向きも影マップも作り直すフレームです)。メモリを確保しません。
+        /// </summary>
+        private double FollowSunNorth(Core.Sun.SunSite site, double location, int epoch)
+        {
+            double target = site.NorthAt(location);
+            if (!site.NorthVaries)
+            {
+                SunNorthFollowed = double.NaN;
+                SunNorthFollowedSite = null;
+                return target;
+            }
+
+            bool snap = double.IsNaN(SunNorthFollowed) || !ReferenceEquals(site, SunNorthFollowedSite) || epoch != SunNorthFollowedEpoch
+                || double.IsNaN(location) || double.IsNaN(SunNorthFollowedLocation) || Math.Abs(location - SunNorthFollowedLocation) > 100;
+            SunNorthFollowedSite = site;
+            SunNorthFollowedEpoch = epoch;
+            SunNorthFollowedLocation = location;
+            SunNorthFollowed = snap ? target : Core.Sun.SunYaw.Follow(SunNorthFollowed, target, Core.Sun.SunYaw.NorthFollowRate * FrameSeconds);
+            return SunNorthFollowed;
+        }
+
+        /// <summary>直前のフレームで描画に使った真北の向き [度] です。距離程で変わる北を追っていなければ NaN です (調査の出力用)。</summary>
+        public double SunNorthInUse => SunNorthFollowed;
+
         /// <summary>路線の光の指定 (Light.Direction の回転) です。変わったら、路線が光の向きを変えたとみなします。</summary>
         public Matrix? RouteLightTransform { get; set; }
 
@@ -1181,17 +1227,45 @@ namespace BveShadow.Rendering
             // 直射光の無い路線 (FlatLightSun) では、路線の光に向きが無いので、設定した向き (LightPitch・LightYaw) の太陽にします。
             bool overrideLight = Settings.LightOverride || FlatRoute;
 
+            // 北の向きは、路線の初めの直線の向き (BVE のマップの座標) から測ります。地面に固定した座標系は、走り始めやジャンプのたびに
+            // そのときの線路の向きで作り直すので、それを基準にすると、同じ路線でも始める駅で太陽の向きが変わってしまいます。
+            // 地面に固定した座標系が使えないフレームは、列車のいるブロックの座標で向きを決めます (太陽がカメラに付いて回らないようにします)。
+            // 場所の値が無いとき、座標系の向きが分からないとき、SunNorthMode = legacy のときは、今までの式のままです。
+            bool legacyMode = Settings.SunNorthMode == ShadowSettings.SunNorthLegacy;
+            Core.Sun.SunSite site = legacyMode ? null : SunSite;
+            bool blockFrame = !hasStableSpace && frame.StructureView.HasValue;
+            double frameHeading = hasStableSpace ? frame.AnchorHeading : blockFrame ? frame.BaseHeading : double.NaN;
+            bool routeFrame = Core.Sun.SunYaw.UsesRouteFrame(legacyMode, site, frameHeading);
+            SunInRouteFrame = routeFrame;
+            // 設定した向きの太陽 (LightOverride と、直射光の無い路線) も、同じ基準から測ります。
+            yawDegrees = Core.Sun.SunYaw.OverrideYaw(routeFrame, yawDegrees, frameHeading);
+
             if (!float.IsNaN(Settings.SunDeclination) && !double.IsNaN(SceneTimeHours))
             {
-                // 時計 (標準時) を太陽の時刻に直します。経度 1 度で 4 分ずれます。南半球では、季節をその場所の季節に直します。
-                double solarHours = SunPath.SolarHours(SceneTimeHours, Settings.SunLongitude, Settings.TimeZoneMeridian);
-                double declination = BveShadow.Core.Sun.SunSeasonMath.Declination(Settings.SunDeclination, Settings.SunLatitude);
-                SunPath.Compute(solarHours, declination, Settings.SunLatitude,
-                    out double elevation, out double azimuth);
+                double elevation, azimuth;
+                if (site != null)
+                {
+                    // 場所 (緯度と経度) は、自列車の距離程での値です。時計 (標準時) を太陽の時刻に直し、南半球では季節をその場所の季節に直します。
+                    double location = SunLocation;
+                    double latitude = site.LatitudeAt(location);
+                    double solarHours = site.SolarHoursAt(SceneTimeHours, location);
+                    double declination = BveShadow.Core.Sun.SunSeasonMath.Declination(Settings.SunDeclination, latitude);
+                    SunPath.Compute(solarHours, declination, latitude, out elevation, out azimuth);
+                    double north = routeFrame ? FollowSunNorth(site, location, frame.AnchorOrientationEpoch) : 0;
+                    yawDegrees = Core.Sun.SunYaw.SeasonYaw(routeFrame, site.Source, north, Settings.SunNorthTrim, azimuth, frameHeading, Settings.SunNorth);
+                }
+                else
+                {
+                    // 時計 (標準時) を太陽の時刻に直します。経度 1 度で 4 分ずれます。南半球では、季節をその場所の季節に直します。
+                    double solarHours = SunPath.SolarHours(SceneTimeHours, Settings.SunLongitude, Settings.TimeZoneMeridian);
+                    double declination = BveShadow.Core.Sun.SunSeasonMath.Declination(Settings.SunDeclination, Settings.SunLatitude);
+                    SunPath.Compute(solarHours, declination, Settings.SunLatitude,
+                        out elevation, out azimuth);
+                    yawDegrees = Settings.SunNorth + azimuth;
+                }
 
                 // 地平線すれすれでは影が際限なく伸びるので、少し上に留めます。
                 pitchDegrees = Math.Max(elevation, 1.5);
-                yawDegrees = Settings.SunNorth + azimuth;
                 overrideLight = true;
                 LastSunElevation = elevation;
                 LastSunAzimuth = azimuth;
@@ -1231,8 +1305,18 @@ namespace BveShadow.Rendering
                     (float)(Math.Cos(pitch) * Math.Cos(yaw)));
                 // 曇りの日は、上書きした太陽も BVE の光と同じだけ真上へ寄せます。地平線の下の太陽は寄せません。
                 toLight = ShadowMath.TiltTowardZenith(toLight, Settings.WeatherLightTilt, NVector3.UnitY, Settings.MinSunElevation);
-                travelStable = NVector3.Normalize(-toLight);
-                travel = NVector3.Normalize(ShadowMath.TransformDirection(travelStable, cameraFromStable));
+                if (routeFrame && blockFrame)
+                {
+                    // 地面に固定した座標系が無いフレームです。向きは列車のいるブロックの座標で決めたので、そこからカメラの座標へ移します
+                    // (このフレームは、影マップもカメラの座標で作ります)。
+                    travel = NVector3.Normalize(ShadowMath.TransformDirection(-toLight, frame.StructureView.Value * view));
+                    travelStable = travel;
+                }
+                else
+                {
+                    travelStable = NVector3.Normalize(-toLight);
+                    travel = NVector3.Normalize(ShadowMath.TransformDirection(travelStable, cameraFromStable));
+                }
             }
 
             // 光の向きが変わるたびに影マップを向け直すと、影の輪郭が揺れます。

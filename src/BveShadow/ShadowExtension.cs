@@ -685,6 +685,7 @@ namespace BveShadow
             // 一時停止中は Tick が呼ばれないので、TS HUD のメニューで選んだ値はフレームの描き始めにも当てます。
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
+            RefreshSunSettings();
             UpdateTrialSettingsDecision();
 
             // フレームの間隔は、影を切っているときも測ります。素の BVE と比べられるようにするためです。
@@ -806,9 +807,10 @@ namespace BveShadow
             if (!double.IsNaN(LastFrameLocation) && !double.IsNaN(location) && Math.Abs(location - LastFrameLocation) > ZoneOverlay.JumpDistance)
             {
                 Renderer.NotifyJump();
-                SunJumped = true;
+                NoteSunJump();
             }
             LastFrameLocation = location;
+            Renderer.SunLocation = location;
         }
 
         /// <summary>
@@ -2068,6 +2070,7 @@ namespace BveShadow
             UpdateVehicleProfileKey();
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
+            RefreshSunSettings();
             UpdateTrialSettingsDecision();
             UpdateSceneTime();
             UpdateStationFactor();

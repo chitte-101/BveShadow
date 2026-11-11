@@ -42,6 +42,21 @@ namespace BveShadow.Core.Sun
 
         /// <summary>推定に添える文 (高さが大きく違うとき) です。無ければ null です。</summary>
         public string InferenceNote { get; set; }
+
+        /// <summary>北の向きの補正 (SunNorthTrim) [度] です。</summary>
+        public double Trim { get; set; }
+
+        /// <summary>SunNorthMode = legacy かどうかです。</summary>
+        public bool LegacyMode { get; set; }
+
+        /// <summary>直前のフレームで、太陽の向きを路線の初めの直線から測って描いたかどうかです (ShadowRenderer.SunInRouteFrame)。</summary>
+        public bool DrawnInRouteFrame { get; set; }
+
+        /// <summary>
+        /// 距離程で変わる真北の向きを、描画がゆっくり追っているときの、いま描画に使っている向き [度] です (ShadowRenderer.SunNorthInUse)。
+        /// 追っていなければ NaN です。
+        /// </summary>
+        public double NorthInUse { get; set; }
     }
 
     /// <summary>
@@ -53,10 +68,8 @@ namespace BveShadow.Core.Sun
     {
         public const string Title = "[太陽の向き]";
 
-        /// <summary>
-        /// この版では、求めた向きをまだ描画に使っていないことを知らせる行です。描画を切り替えたら (計画の N7) 消します。
-        /// </summary>
-        public const string NotUsedYet = "描画: この版では、太陽の向きはまだ今までの式 (BveShadow.ini の SunNorth + 方位。走り始めの線路の向きから測ります) で決めています。下の値は求めただけです。";
+        /// <summary>北の向きが決まっているのに、今までの式で描いたフレームに書く行です (地面に固定した座標系の向きが分からないとき)。</summary>
+        public const string DrawnLegacy = "描画: このフレームは、座標系の向きが分からないので、今までの式 (走り始めの線路の向きから SunNorth を測ります) で描いています。";
 
         public static string Build(SunSite site, in SunSceneValues v)
         {
@@ -69,14 +82,20 @@ namespace BveShadow.Core.Sun
             }
 
             text.Append("出どころ: ").AppendLine(SourceLine(site, in v));
-            text.AppendLine(NotUsedYet);
 
             bool hasLocation = !double.IsNaN(v.TrainLocation);
             double location = hasLocation ? v.TrainLocation : 0;
-            bool hasNorth = site.Source != SunSource.Legacy;
+            bool hasNorth = site.Source != SunSource.Legacy && !v.LegacyMode;
+            if (hasNorth && !v.DrawnInRouteFrame) text.AppendLine(DrawnLegacy);
             double north = site.NorthAt(location);
             if (hasNorth)
-                text.Append("真北の BVE の向き: ").Append(Degrees(north)).AppendLine(site.NorthVaries ? " 度 (この距離程)" : " 度");
+            {
+                text.Append("真北の BVE の向き: ").Append(Degrees(north)).Append(site.NorthVaries ? " 度 (この距離程)" : " 度");
+                // 距離程で変わる北は、描画がゆっくり追います。追い付いていないときは、描画に使っている値も書きます。
+                if (site.NorthVaries && !double.IsNaN(v.NorthInUse) && Math.Abs(v.NorthInUse - north) >= 0.05)
+                    text.Append("、描画に使っている向き ").Append(Degrees(v.NorthInUse)).Append(" 度 (ゆっくり追っています)");
+                text.Append("、補正 SunNorthTrim ").Append(Fmt(v.Trim, "0.###")).AppendLine(" 度");
+            }
             else
                 text.AppendLine("真北の BVE の向き: 決めていません (今までどおり、走り始めの線路の向きから測ります)");
 
@@ -95,7 +114,7 @@ namespace BveShadow.Core.Sun
                 text.Append("、線路の向き BVE ").Append(Degrees(v.TrainHeading)).Append(" 度");
                 if (hasNorth)
                 {
-                    double bearing = SunYaw.BearingOf(v.TrainHeading, north, 0);
+                    double bearing = SunYaw.BearingOf(v.TrainHeading, north, v.Trim);
                     text.Append(" = 真北から ").Append(Degrees(bearing)).Append(" 度 (").Append(SunYaw.CompassName(bearing)).Append(')');
                 }
                 text.AppendLine();
@@ -153,6 +172,7 @@ namespace BveShadow.Core.Sun
 
         private static string SourceLine(SunSite site, in SunSceneValues v)
         {
+            if (v.LegacyMode) return "従来 (SunNorthMode = legacy なので、走り始めの線路の向きから測ります)";
             switch (site.Source)
             {
                 case SunSource.Profile:

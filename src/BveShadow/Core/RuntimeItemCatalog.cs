@@ -193,7 +193,7 @@ namespace BveShadow.Core
         /// </summary>
         public static readonly string[] LightDirectionKeys =
         {
-            "SunSeason", "SunClock", "SunTimeOffset", "SunLatitude", "SunLongitude", "TimeZoneMeridian", "SunNorth",
+            "SunSeason", "SunClock", "SunTimeOffset", "SunLatitude", "SunLongitude", "TimeZoneMeridian", "SunNorth", "SunNorthMode", "SunNorthTrim",
             "LightOverride", "LightPitch", "LightYaw", "Weather", "RouteLightFollowsTrack", "FlatLightSun",
         };
 
@@ -259,6 +259,23 @@ namespace BveShadow.Core
         /// <summary>シナリオ (車両) ごとに、行を出すか隠すかが変わる条件かどうかです。RuntimeControls がシナリオごとに条件を渡し直します。</summary>
         public static bool IsSessionRow(RuntimeCondition condition)
             => condition == RuntimeCondition.ProfileRead || condition == RuntimeCondition.VehicleRead || condition == RuntimeCondition.VehicleLampsRead;
+
+        public const string SunNorthTrimKey = "SunNorthTrim";
+        public const string SunNorthTrimId = Prefix + ".num.sunnorthtrim";
+
+        /// <summary>北の向きの補正の説明です (北の決め方がまだ分からないとき)。</summary>
+        public const string SunNorthTrimBaseHelp = "北の向きを回して直します (−180〜180 度、ini の SunNorthTrim)。";
+
+        /// <summary>
+        /// 北の向きの補正の説明に、今の北の決め方 (路線の指定、推定、ini、従来) を入れたものです。決め方はシナリオごとに決まります。
+        /// source が null なら決め方を書きません。legacy が真 (今までの式で描いている) なら、補正が効かないことを書きます。
+        /// </summary>
+        public static string SunNorthTrimHelp(string source, bool legacy)
+        {
+            if (legacy) return "今は北を従来の決め方で決めているので、効きません。";
+            if (string.IsNullOrEmpty(source)) return SunNorthTrimBaseHelp;
+            return "北の向きを回して直します。今の北: " + source + " (ini の SunNorthTrim)。";
+        }
 
         private static readonly string[] RouteStrengthSteps = { "使わない", "半分", "使う" };
         private static readonly string[] RouteStrengthValues = { "0", "0.5", "1" };
@@ -377,6 +394,7 @@ namespace BveShadow.Core
                 "レンズのゴーストの強さです。0 で出しません (0〜2、ini の LensFlare)。"),
             Number(ShadowGroup, 180, "SunTimeOffset", "時刻のずれ", -24, 24, 0.5, "{0:0.0} 時間", "0",
                 "太陽の位置を決める時刻をずらします (−24〜24 時間、ini の SunTimeOffset)。"),
+            Number(ShadowGroup, 190, SunNorthTrimKey, "北の向きの補正", -180, 180, 1, "{0:0} 度", "0", SunNorthTrimBaseHelp),
             NumberChoice(ShadowGroup, 210, "TunnelAmbient", "トンネルの中の明るさ",
                 new[] { "自動", "0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1.0" },
                 new[] { "auto", "0", "0.1", "0.2", "0.3", "0.4", "0.5", "0.6", "0.7", "0.8", "0.9", "1" }, "自動",

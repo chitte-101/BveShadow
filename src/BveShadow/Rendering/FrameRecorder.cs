@@ -226,6 +226,12 @@ namespace BveShadow.Rendering
         /// <summary>自列車の所の線路の、BVE の向き [度] です。分からなければ NaN です。</summary>
         public double TrainHeading { get; set; } = double.NaN;
 
+        /// <summary>
+        /// BVE の描画の基準 (列車のいるブロックの座標) の +Z の、BVE の向き [度] です。分からなければ NaN です。
+        /// 地面に固定した座標系が使えないフレームで、太陽の向きを列車のいるブロックの座標で決めるのに使います。
+        /// </summary>
+        public double BaseHeading { get; set; } = double.NaN;
+
         /// <summary>他の列車 (Train.DrawCars) を描いている最中かどうかです。入れ子に備えて数で持ちます。</summary>
         public int TrainDepth { get; set; }
 

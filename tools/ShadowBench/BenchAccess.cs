@@ -373,6 +373,76 @@ namespace ShadowBench
         private static readonly MethodInfo TouchesLightDirectionMethod = typeof(ShadowSettings).Assembly.GetType("BveShadow.Core.RuntimeItemCatalog")
             ?.GetMethod("TouchesLightDirection", AnyStatic, null, new[] { typeof(IEnumerable<string>) }, null);
 
+        // ---- 距離程に沿って変わる真北の向き (--north-drift) ----
+
+        private static ShadowRenderer DriftRenderer;
+        private static Action<ShadowRenderer, double> DriftLocation;
+        private static bool DriftMissing;
+
+        /// <summary>
+        /// --north-drift: 真北の向きが距離程 10 km あたり degreesPer10Km [度] ずつ変わる場所の値 (SunSite) を作って ShadowRenderer.SunSite に入れ、
+        /// 自列車の距離程 location を毎フレーム ShadowRenderer.SunLocation に書きます。地面に固定した座標系の向き (FrameRecorder.AnchorHeading) は 0 度にします。
+        /// 場所 (緯度と経度、標準時) と始まりの北は、その ShadowRenderer の設定 (BveShadow.ini) の値です。
+        /// その仕組みの無い版では何もせず、そのことを Notes に書きます。毎フレームの書き込みは、コンパイルした式でします (割り当てません)。
+        /// </summary>
+        public static void NorthDrift(ShadowRenderer renderer, FrameRecorder recorder, double location, double degreesPer10Km)
+        {
+            if (DriftMissing) return;
+            if (!ReferenceEquals(renderer, DriftRenderer))
+            {
+                try
+                {
+                    Assembly core = typeof(ShadowSettings).Assembly;
+                    Type siteType = core.GetType("BveShadow.Core.Sun.SunSite");
+                    Type resolver = core.GetType("BveShadow.Core.Sun.SunResolver");
+                    Type iniType = core.GetType("BveShadow.Core.Sun.SunIniValues");
+                    Type trackType = core.GetType("BveShadow.Core.Sun.TrackGeometry");
+                    Type methodType = core.GetType("BveShadow.Core.Sun.SunNorthMethod");
+                    PropertyInfo siteProperty = typeof(ShadowRenderer).GetProperty("SunSite", AnyInstance);
+                    PropertyInfo locationProperty = typeof(ShadowRenderer).GetProperty("SunLocation", AnyInstance);
+                    PropertyInfo anchorHeading = typeof(FrameRecorder).GetProperty("AnchorHeading", AnyInstance);
+                    FieldInfo settingsField = typeof(ShadowRenderer).GetField("Settings", AnyInstance);
+                    if (siteType is null || resolver is null || iniType is null || trackType is null || methodType is null
+                        || siteProperty is null || locationProperty is null || anchorHeading is null || settingsField is null)
+                    {
+                        DriftMissing = true;
+                        Note("ShadowRenderer.SunSite (路線の初めの直線から測る太陽の向き) が見つからないので、--north-drift は使いません。");
+                        return;
+                    }
+
+                    var settings = (ShadowSettings)settingsField.GetValue(renderer);
+                    double north = SettingNumber(settings, "SunNorth", 0), latitude = SettingNumber(settings, "SunLatitude", 35.7);
+                    double longitude = SettingNumber(settings, "SunLongitude", 139.7), meridian = SettingNumber(settings, "TimeZoneMeridian", 135);
+                    object ini = Activator.CreateInstance(iniType, north, latitude, longitude, meridian);
+                    object track = trackType.GetMethod("Build", AnyStatic).Invoke(null, new object[] { new double[0], new double[0] });
+                    object site = resolver.GetMethod("Resolve", AnyStatic).Invoke(null, new[] { null, track, null, null, ini, null });
+                    // 距離程 0 m から 1000 km まで、まっすぐに変わる折れ線です。
+                    const double length = 1000000;
+                    siteType.GetMethod("SetProfileNorth", AnyInstance).Invoke(site, new object[]
+                    {
+                        Enum.Parse(methodType, "Points"), north, new[] { 0.0, length }, new[] { north, north + degreesPer10Km * (length / 10000) },
+                    });
+                    siteProperty.SetValue(renderer, site);
+                    anchorHeading.SetValue(recorder, 0.0);
+                    if (DriftLocation is null) DriftLocation = Setter<ShadowRenderer, double>(locationProperty);
+                    DriftRenderer = renderer;
+                }
+                catch (Exception ex)
+                {
+                    DriftMissing = true;
+                    Note("--north-drift の用意に失敗したので、使いません: " + (ex.InnerException ?? ex).Message);
+                    return;
+                }
+            }
+            DriftLocation(renderer, location);
+        }
+
+        private static double SettingNumber(ShadowSettings settings, string name, double fallback)
+        {
+            PropertyInfo property = typeof(ShadowSettings).GetProperty(name, AnyInstance);
+            return property is null ? fallback : Convert.ToDouble(property.GetValue(settings));
+        }
+
         private static Type MemberType(MemberInfo member) => member is PropertyInfo p ? p.PropertyType : ((FieldInfo)member).FieldType;
 
         private static bool IsNumber(Type t)

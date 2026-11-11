@@ -100,6 +100,7 @@ namespace BveShadow
             if (!VisualToolV2) return;
             UpdateProfileRow();
             UpdateVehicleRows();
+            UpdateSunTrimRow();
         }
 
         private void RegisterVisualToolItems()

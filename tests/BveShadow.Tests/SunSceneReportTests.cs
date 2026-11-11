@@ -34,6 +34,8 @@ namespace BveShadow.Tests
                 ClockHours = double.NaN,
                 SeasonDeclination = double.NaN,
                 SeasonName = "off",
+                DrawnInRouteFrame = true,
+                NorthInUse = double.NaN,
             };
 
         // まっすぐな線路 (BVE の向き 0 度) が、真北から 330 度の向きへ 10 km 延びている世界の Sun{} です。真北は BVE の向きで 30 度です。
@@ -68,23 +70,73 @@ namespace BveShadow.Tests
 
             Assert.Equal("[太陽の向き]", lines[0]);
             Assert.Equal("出どころ: 路線の指定 (BveShadow.user.txt 2 行目、点 2 つ、Fit = Local)", lines[1]);
-            Assert.Equal(SunSceneReport.NotUsedYet, lines[2]);
-            Assert.Equal("真北の BVE の向き: 30.0 度", lines[3]);
-            Assert.StartsWith("場所: 北緯 35.03", lines[4]);
-            Assert.EndsWith("、UTC+9 (書いた値)", lines[4]);
-            Assert.Contains("、東経 138.97", lines[4]);
+            Assert.Equal("真北の BVE の向き: 30.0 度、補正 SunNorthTrim 0 度", lines[2]);
+            Assert.StartsWith("場所: 北緯 35.03", lines[3]);
+            Assert.EndsWith("、UTC+9 (書いた値)", lines[3]);
+            Assert.Contains("、東経 138.97", lines[3]);
             // 線路は BVE の向きで 0 度、真北は 30 度にあるので、線路は真北から 330 度 (北北西) を向いています。
-            Assert.Equal("自列車: 距離程 5000.0 m、線路の向き BVE 0.0 度 = 真北から 330.0 度 (北北西)", lines[5]);
-            Assert.Equal("地面に固定した座標系: BVE の向き 140.3 度 (epoch 7、確かめ 0.01 度)", lines[6]);
-            Assert.StartsWith("太陽 (この場所で求めた値): 時計 7:12、太陽の時刻 7:28、赤緯 -23.44 (winter、北半球)、方位 ", lines[7]);
-            Assert.EndsWith(" 度", lines[7]);
-            Assert.StartsWith("点: 0 m 35.0000/139.0000 ずれ 0 m | 10000 m 35.0779/138.94", lines[8]);
-            Assert.Equal(9, lines.Length);
+            Assert.Equal("自列車: 距離程 5000.0 m、線路の向き BVE 0.0 度 = 真北から 330.0 度 (北北西)", lines[4]);
+            Assert.Equal("地面に固定した座標系: BVE の向き 140.3 度 (epoch 7、確かめ 0.01 度)", lines[5]);
+            Assert.StartsWith("太陽 (この場所で求めた値): 時計 7:12、太陽の時刻 7:28、赤緯 -23.44 (winter、北半球)、方位 ", lines[6]);
+            Assert.EndsWith(" 度", lines[6]);
+            Assert.StartsWith("点: 0 m 35.0000/139.0000 ずれ 0 m | 10000 m 35.0779/138.94", lines[7]);
+            Assert.Equal(8, lines.Length);
 
             // 太陽の行の数は、同じ場所で求めた太陽と同じです。
             SunPath.Compute(site.SolarHoursAt(7.2, 5000), -23.44, site.LatitudeAt(5000), out double elevation, out double azimuth);
             Assert.Contains("方位 " + azimuth.ToString("0.0", CultureInfo.InvariantCulture) + " 度、高さ "
-                + elevation.ToString("0.0", CultureInfo.InvariantCulture) + " 度", lines[7]);
+                + elevation.ToString("0.0", CultureInfo.InvariantCulture) + " 度", lines[6]);
+        }
+
+        [Fact]
+        public void TrimMovesTheBearingAndIsWritten()
+        {
+            SunSite site = ProfileSite(35.0, 139.0);
+            SunSceneValues v = Values(5000, 0, 140.3);
+            v.Trim = 2.5;
+            string[] lines = Lines(SunSceneReport.Build(site, in v));
+            Assert.Equal("真北の BVE の向き: 30.0 度、補正 SunNorthTrim 2.5 度", lines[2]);
+            // 補正を足した北 (32.5 度) から測るので、線路は真北から 327.5 度です。
+            Assert.Equal("自列車: 距離程 5000.0 m、線路の向き BVE 0.0 度 = 真北から 327.5 度 (北北西)", lines[4]);
+        }
+
+        [Fact]
+        public void NorthStillBeingFollowedIsWritten()
+        {
+            // 3 点で Fit = Local のときは、北が距離程で変わります。描画が追い付いていないあいだは、描画に使っている向きも書きます。
+            var site = new SunSite();
+            site.SetProfileNorth(SunNorthMethod.Points, 31.0, new[] { 0.0, 10000.0 }, new[] { 30.0, 33.0 });
+            SunSceneValues v = Values(5000, 0, 140.3);
+            v.NorthInUse = 30.9;
+            string[] lines = Lines(SunSceneReport.Build(site, in v));
+            Assert.Equal("真北の BVE の向き: 31.5 度 (この距離程)、描画に使っている向き 30.9 度 (ゆっくり追っています)、補正 SunNorthTrim 0 度", lines[2]);
+            // 追い付いていれば書きません。
+            v.NorthInUse = 31.5;
+            lines = Lines(SunSceneReport.Build(site, in v));
+            Assert.Equal("真北の BVE の向き: 31.5 度 (この距離程)、補正 SunNorthTrim 0 度", lines[2]);
+        }
+
+        [Fact]
+        public void LegacyModeAndFramesDrawnTheOldWayAreWritten()
+        {
+            // SunNorthMode = legacy のときは、北の向きを書きません。
+            SunSite site = SunResolver.Resolve(null, StraightTrack(), null, MapPath, Ini, null);
+            site.SetFallbackNorth(SunSource.Legacy, Ini.North, null);
+            SunSceneValues v = Values(100, 10, 20);
+            v.LegacyMode = true;
+            v.DrawnInRouteFrame = false;
+            string[] lines = Lines(SunSceneReport.Build(site, in v));
+            Assert.Equal("出どころ: 従来 (SunNorthMode = legacy なので、走り始めの線路の向きから測ります)", lines[1]);
+            Assert.Equal("真北の BVE の向き: 決めていません (今までどおり、走り始めの線路の向きから測ります)", lines[2]);
+            Assert.Equal("自列車: 距離程 100.0 m、線路の向き BVE 10.0 度", lines[4]);
+
+            // 北の向きは決まっているのに、座標系の向きが分からず今までの式で描いたフレームは、そのことを書きます。
+            site = SunResolver.Resolve(null, StraightTrack(), null, MapPath, Ini, null);
+            v = Values(100, 10, double.NaN);
+            v.DrawnInRouteFrame = false;
+            lines = Lines(SunSceneReport.Build(site, in v));
+            Assert.Equal(SunSceneReport.DrawnLegacy, lines[2]);
+            Assert.Equal("真北の BVE の向き: 12.5 度、補正 SunNorthTrim 0 度", lines[3]);
         }
 
         [Fact]
@@ -96,9 +148,9 @@ namespace BveShadow.Tests
             v.SeasonDeclination = 23.44;
             v.SeasonName = "summer";
             string[] lines = Lines(SunSceneReport.Build(site, in v));
-            Assert.StartsWith("場所: 南緯 33.9000、西経 70.6000、UTC-5 (経度から推定)", lines[4]);
+            Assert.StartsWith("場所: 南緯 33.9000、西経 70.6000、UTC-5 (経度から推定)", lines[3]);
             // 南半球の夏は、赤緯が −23.44 度です。
-            Assert.Contains("赤緯 -23.44 (summer、南半球)", lines[7]);
+            Assert.Contains("赤緯 -23.44 (summer、南半球)", lines[6]);
         }
 
         [Fact]
@@ -111,12 +163,12 @@ namespace BveShadow.Tests
             v.InferencePending = true;
             string[] lines = Lines(SunSceneReport.Build(site, in v));
             Assert.Equal("出どころ: ini (BveShadow.ini の SunNorth 12.5 度)。路線の光からの推定は、地上を走り始めてから決めます", lines[1]);
-            Assert.Equal("真北の BVE の向き: 12.5 度", lines[3]);
-            Assert.Equal("場所: 北緯 35.7000、東経 139.7000、UTC+9 (BveShadow.ini)", lines[4]);
-            Assert.Equal("自列車: 距離程 (分かりません)、線路の向き (分かりません)", lines[5]);
-            Assert.Equal("地面に固定した座標系: 向きが分かりません", lines[6]);
-            Assert.Equal("太陽: 季節を選んでいないので、求めていません (路線の光のままです)。", lines[7]);
-            Assert.Equal(8, lines.Length);
+            Assert.Equal("真北の BVE の向き: 12.5 度、補正 SunNorthTrim 0 度", lines[2]);
+            Assert.Equal("場所: 北緯 35.7000、東経 139.7000、UTC+9 (BveShadow.ini)", lines[3]);
+            Assert.Equal("自列車: 距離程 (分かりません)、線路の向き (分かりません)", lines[4]);
+            Assert.Equal("地面に固定した座標系: 向きが分かりません", lines[5]);
+            Assert.Equal("太陽: 季節を選んでいないので、求めていません (路線の光のままです)。", lines[6]);
+            Assert.Equal(7, lines.Length);
         }
 
         [Fact]
@@ -138,15 +190,15 @@ namespace BveShadow.Tests
             v.AnchorCheck = new AnchorHeadingResult { Heading = 20, Verified = false, Difference = 3.2 };
             string[] lines = Lines(SunSceneReport.Build(site, in v));
             Assert.Equal("出どころ: 推定 (路線の光、9:30、距離程 13020 m)", lines[1]);
-            Assert.Equal("真北の BVE の向き: 33.7 度", lines[3]);
-            Assert.Equal("自列車: 距離程 13500.0 m、線路の向き BVE 45.0 度 = 真北から 11.3 度 (北北東)", lines[5]);
-            Assert.Equal("地面に固定した座標系: BVE の向き 20.0 度 (epoch 7、遠くのブロックとの差 3.20 度で確かめられていません)", lines[6]);
-            Assert.Equal("推定: " + result.Message, lines[8]);
+            Assert.Equal("真北の BVE の向き: 33.7 度、補正 SunNorthTrim 0 度", lines[2]);
+            Assert.Equal("自列車: 距離程 13500.0 m、線路の向き BVE 45.0 度 = 真北から 11.3 度 (北北東)", lines[4]);
+            Assert.Equal("地面に固定した座標系: BVE の向き 20.0 度 (epoch 7、遠くのブロックとの差 3.20 度で確かめられていません)", lines[5]);
+            Assert.Equal("推定: " + result.Message, lines[7]);
 
             // 高さが大きく違うときの文も、続けて書きます。
             v.InferenceNote = "路線の光の高さ (60 度) と始まりの時刻の太陽の高さ (9 度) が大きく違います。推定した北は当てにならないかもしれません。";
             lines = Lines(SunSceneReport.Build(site, in v));
-            Assert.Equal("推定: " + v.InferenceNote, lines[9]);
+            Assert.Equal("推定: " + v.InferenceNote, lines[8]);
         }
 
         [Fact]
@@ -158,8 +210,8 @@ namespace BveShadow.Tests
             SunSceneValues v = Values(100, double.NaN, double.NaN);
             string[] lines = Lines(SunSceneReport.Build(site, in v));
             Assert.Equal("出どころ: 従来 (線路の形を読めなかったので、走り始めの線路の向きから測ります)", lines[1]);
-            Assert.Equal("真北の BVE の向き: 決めていません (今までどおり、走り始めの線路の向きから測ります)", lines[3]);
-            Assert.Equal("自列車: 距離程 100.0 m、線路の向き (分かりません)", lines[5]);
+            Assert.Equal("真北の BVE の向き: 決めていません (今までどおり、走り始めの線路の向きから測ります)", lines[2]);
+            Assert.Equal("自列車: 距離程 100.0 m、線路の向き (分かりません)", lines[4]);
         }
 
         [Fact]
@@ -169,7 +221,7 @@ namespace BveShadow.Tests
             SunSceneValues v = Values(0, 0, 350);
             v.AnchorCheck = new AnchorHeadingResult { Heading = 350, Verified = true, Flipped = true, Difference = 0.2 };
             string[] lines = Lines(SunSceneReport.Build(site, in v));
-            Assert.Equal("地面に固定した座標系: BVE の向き 350.0 度 (epoch 7、確かめ 0.20 度、符号を逆として使っています)", lines[6]);
+            Assert.Equal("地面に固定した座標系: BVE の向き 350.0 度 (epoch 7、確かめ 0.20 度、符号を逆として使っています)", lines[5]);
         }
 
         [Fact]

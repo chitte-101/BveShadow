@@ -259,6 +259,8 @@ namespace ShadowBench
             Records.BeginFrame();
             Recorder.SetStructureView(MatrixConvert.ToSlimDX(baseToCamera.ToNumerics()));
             Recorder.AnchorToBase = (AnchorToWorld * worldToBase).ToNumerics();
+            // --north-drift: 距離程に沿って真北の向きが変わる路線をまねます (自列車の距離程を描画側へ渡します)。
+            if (Options.NorthDrift != 0) BenchAccess.NorthDrift(renderer, Recorder, s, Options.NorthDrift);
             Recorder.TrackPoints.Clear();
             int firstBlock = Math.Max(0, (int)Math.Floor((s - Options.BackDistance) / Track.BlockLength));
             int lastBlock = Math.Min(Scene.Blocks.Length - 1, (int)Math.Floor((s + Options.DrawDistance) / Track.BlockLength));

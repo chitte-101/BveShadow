@@ -789,13 +789,20 @@ namespace BveShadow
 
         /// <summary>
         /// ChangeAlpha の昼夜に使う sin(太陽の高さ) です。季節 (SunSeason) を選んでいればその太陽、選んでいなければシナリオの時刻と
-        /// 春分・秋分の太陽 (赤緯 0 度、緯度 SunLatitude) で求めます。時刻が分からなければ NaN (昼とみなします) です。
+        /// 春分・秋分の太陽 (赤緯 0 度) で求めます。場所 (緯度と経度、UTC との差) は、路線の指定の Sun{} で決まっていればその値、
+        /// 無ければ BveShadow.ini の値です。時刻が分からなければ NaN (昼とみなします) です。
         /// </summary>
         private float AlphaSunSin()
         {
             double hours = ReadSceneHours();
             if (double.IsNaN(hours)) return float.NaN;
             // 時計 (標準時) を太陽の時刻に直し、南半球ではその場所の季節に直します。描画側 (季節の太陽) と同じ式です。
+            Core.Sun.SunSite site = Settings.SunNorthMode == ShadowSettings.SunNorthLegacy ? null : Site;
+            if (site != null)
+            {
+                double location = LastFrameLocation;
+                return MaterialAlpha.SunSin(hours, Settings.SunDeclination, site.LatitudeAt(location), site.LongitudeAt(location), 15 * site.UtcOffsetHours);
+            }
             return MaterialAlpha.SunSin(hours, Settings.SunDeclination, Settings.SunLatitude, Settings.SunLongitude, Settings.TimeZoneMeridian);
         }
 
