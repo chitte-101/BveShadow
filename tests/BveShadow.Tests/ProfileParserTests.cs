@@ -528,5 +528,73 @@ namespace BveShadow.Tests
             Assert.Null(file);
             Assert.Equal(1, diag.Count(ProfileSeverity.Fatal));
         }
+
+        // ---- 緯度と経度を囲まずに書いたときの手がかり (どれも致命的なエラーのままです) ----
+
+        [Fact]
+        public void UnquotedCoordinateMarksGetAHint()
+        {
+            const string hint = "度分秒や北緯・東経は \"…\" で囲んで書きます (例: \"北緯35度40分52秒\")。";
+
+            Assert.Equal("使えない文字『°』です。" + hint, FatalText("Point = \"押上\", 35°40′52″, 139.8;"));
+            Assert.Equal("使えない文字『度』です。" + hint, FatalText("Point = \"押上\", 35度40分52秒, 139.8;"));
+            Assert.Equal("使えない文字『北』です。" + hint, FatalText("Latitude = 北緯35.68;"));
+            Assert.Equal("使えない文字『東』です。" + hint, FatalText("Longitude = 東経139.76;"));
+            Assert.Equal("使えない文字『南』です。" + hint, FatalText("Latitude = 南緯33.8;"));
+            Assert.Equal("使えない文字『西』です。" + hint, FatalText("Longitude = 西経151.2;"));
+            Assert.Equal("使えない文字『′』です。" + hint, FatalText("Latitude = 35 ′;"));
+
+            // 囲まずに書いた駅名は、今までどおりの知らせです。
+            Assert.Equal("使えない文字『北』です。名前は \"…\" で囲みます。", FatalText("Stations = 北千住;"));
+            Assert.Equal("使えない文字『東』です。名前は \"…\" で囲みます。", FatalText("Stations = 東京;"));
+            Assert.Equal("使えない文字『分』です。名前は \"…\" で囲みます。", FatalText("Stations = 分倍河原;"));
+            Assert.Equal("使えない文字『度』です。名前は \"…\" で囲みます。", FatalText("Latitude = 35 度;"));
+        }
+
+        [Fact]
+        public void QuoteInsideDmsGetsAHint()
+        {
+            // 地図から写した 35°40'52.4"N は、秒の " で文字列が終わります。
+            Assert.Equal("「;」がありません。秒を \" で書くと文字列がそこで終わります。秒は ″ か '' か 秒 で書きます。",
+                FatalText("Point = \"押上\", \"35°40'52.4\"N\", \"139°48'46.1\"E\";"));
+            Assert.Equal("「;」がありません。秒を \" で書くと文字列がそこで終わります。秒は ″ か '' か 秒 で書きます。",
+                FatalText("Point = \"押上\", \"35度40分52.4\"N\", \"139度48分46.1\"E\";"));
+
+            // 度分秒でない文字列のあとは、今までどおりです。
+            Assert.Equal("「;」がありません。", FatalText("Stations = \"押上\" \"浅草\";"));
+            Assert.Equal("「;」がありません。", FatalText("Position = (1, 2, 3)\nMirror = yes;"));
+        }
+
+        [Fact]
+        public void LeadingPlusGetsAHint()
+        {
+            const string hint = "ここに『+』は書けません。+ は書かずに数だけを書きます (TimeZone = 9; か \"UTC+9\")。";
+            Assert.Equal(hint, FatalText("TimeZone = +9;"));
+            Assert.Equal(hint, FatalText("Point = \"押上\", +35.7, +139.8;"));
+
+            // 式の + は、今までどおりです。
+            Assert.Equal("ここに『+』は書けません。", FatalText("From = 87432+382;"));
+            Assert.Equal("ここに『+』は書けません。", FatalText("TimeZone = + ;"));
+        }
+
+        [Fact]
+        public void CoordinatesThatNeedNoQuotes()
+        {
+            // 符号の付いた小数と、後ろに N・S・E・W を付けた小数は、囲まずに書けます。
+            ProfileNode root = Parse("Point = 12500m, -33.8688, 151.2093E;\nPoint = 12.5km, 35.68N, 139.77E;", out ProfileDiagnostics diag);
+            Assert.Empty(diag.Messages);
+
+            List<ProfileValue> first = root.Children[0].Values;
+            Assert.Equal(3, first.Count);
+            Assert.Equal("m", first[0].Suffix);
+            Assert.Equal(-33.8688, first[1].A);
+            Assert.Equal("-33.8688", first[1].Text);
+            Assert.Equal("E", first[2].Suffix);
+
+            List<ProfileValue> second = root.Children[1].Values;
+            Assert.Equal("km", second[0].Suffix);
+            Assert.Equal("N", second[1].Suffix);
+            Assert.Equal("35.68N", second[1].Display);
+        }
     }
 }

@@ -628,6 +628,101 @@ namespace BveShadow.Core.Profile
         }
     }
 
+    /// <summary>点が 3 つ以上あるときの、北の向きの決め方 (Sun の Fit) です。</summary>
+    public enum SunFit
+    {
+        /// <summary>隣り合う点の区間ごとに向きを決め、距離程に沿ってなめらかにつなぎます (既定)。</summary>
+        Local,
+
+        /// <summary>すべての点から 1 つの向きを決めます。</summary>
+        Global,
+    }
+
+    /// <summary>Sun の Point (線路の上の場所と、その場所の地図の緯度・経度) です。</summary>
+    public sealed class SunPointSpec
+    {
+        /// <summary>距離程 [m] です。駅の名前で書いたときは null です。</summary>
+        public double? Location;
+
+        /// <summary>駅の名前のパターンです。距離程で書いたときは null です。</summary>
+        public string Station;
+
+        /// <summary>緯度 [度] です。南緯は負の数です。</summary>
+        public double Latitude;
+
+        /// <summary>経度 [度] (−180〜180) です。西経は負の数です。</summary>
+        public double Longitude;
+
+        /// <summary>場所を書いたとおりの形です (知らせに使います)。</summary>
+        public string SourceText;
+
+        public int Line;
+
+        /// <summary>知らせに出す名前です (駅の名前か、距離程)。</summary>
+        public string DisplayName => Station ?? (ProfileText.FormatNumber(Location ?? 0) + " m");
+    }
+
+    /// <summary>Sun の Bearing (その場所で距離程が増える向きの、真北から時計回りの方位) です。</summary>
+    public sealed class SunBearingSpec
+    {
+        /// <summary>測った場所の距離程 [m] です。駅の名前で書いたときと、場所を書かなかったときは null です。</summary>
+        public double? Location;
+
+        /// <summary>測った場所の駅の名前のパターンです。無ければ null です。</summary>
+        public string Station;
+
+        /// <summary>方位 [度] (0 以上 360 未満) です。</summary>
+        public double Degrees;
+
+        public int Line;
+
+        /// <summary>場所を書いたかどうかです。書いていなければ、1 つだけある Point の場所で測ったものとします。</summary>
+        public bool HasPlace => Location.HasValue || Station != null;
+    }
+
+    /// <summary>
+    /// 太陽の向きを決める路線の事実 (Sun ブロック) です。線路の上の点と地図の緯度・経度の組から、真北の向きと場所 (緯度・経度・時差) が決まります。
+    /// 駅の名前は、読み込んだマップごとに SunResolver が距離程に直します。
+    /// </summary>
+    public sealed class SunSpec
+    {
+        /// <summary>書いたファイルのフルパスです。</summary>
+        public string SourceFile;
+
+        public ProfileLayer Layer;
+
+        /// <summary>Map ブロックの中に書いたときの条件です。ファイルの頭に書いたときは null です。</summary>
+        public MapCondition MapCondition;
+
+        public List<SunPointSpec> Points = new List<SunPointSpec>();
+        public List<SunBearingSpec> Bearings = new List<SunBearingSpec>();
+
+        /// <summary>点を書かないときの場所 (Latitude、Longitude) [度] です。書いていなければ null です。</summary>
+        public double? Latitude;
+        public double? Longitude;
+
+        /// <summary>TimeZone (UTC との差 [時間]) です。書いていなければ null (経度から見当を付けます)。</summary>
+        public double? UtcOffset;
+
+        /// <summary>North (BVE の向きでの真北 [度]。路線の初めの直線から時計回り) です。書いていなければ null です。</summary>
+        public double? North;
+
+        public SunFit Fit = SunFit.Local;
+
+        /// <summary>North、Latitude、Longitude を書いた行です (知らせに使います)。書いていなければ 0 です。</summary>
+        public int NorthLine;
+        public int LatitudeLine;
+        public int LongitudeLine;
+
+        public int Line;
+
+        /// <summary>使える欄が 1 つも無いかどうかです。</summary>
+        public bool IsEmpty
+            => Points.Count == 0 && Bearings.Count == 0 && !Latitude.HasValue && !Longitude.HasValue && !UtcOffset.HasValue && !North.HasValue;
+
+        public override string ToString() => $"Sun ({Line} 行目)";
+    }
+
     /// <summary>1 つの路線の指定のファイルを読んだ結果です。</summary>
     public sealed class RouteProfileFile
     {
@@ -658,6 +753,11 @@ namespace BveShadow.Core.Profile
 
         /// <summary>Structure を書いた順に並べたものです。誤りのある Structure も Invalid を立てて入れます。</summary>
         public List<StructureSpec> Structures = new List<StructureSpec>();
+
+        /// <summary>
+        /// Sun を書いた順に並べたものです。ファイルの頭に 1 つと、Map ブロックごとに 1 つまでです。使える欄の無い Sun は入れません。
+        /// </summary>
+        public List<SunSpec> Suns = new List<SunSpec>();
 
         public override string ToString() => $"{FileName} ({Layer})";
     }

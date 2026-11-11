@@ -54,6 +54,7 @@ namespace BveShadow.Core.Profile
             Range,
             Structure,
             ChangeMaterial,
+            Sun,
         }
 
         /// <summary>ブロックの種類ごとの、代入の形で書ける語です (仕様 4.2)。並びは Context と同じです。</summary>
@@ -78,27 +79,29 @@ namespace BveShadow.Core.Profile
                 "AlwaysCastShadow", "AlwaysReceiveShadow", "LightSource", "NotLightSource", "AutoShadow", "RestoreMaterial", "ChangeAlpha",
             },
             new[] { "MaterialID", "Diffuse", "Ambient", "Specular", "Emissive", "Power" },
+            new[] { "Point", "Bearing", "Latitude", "Longitude", "TimeZone", "North", "Fit" },
         };
 
         /// <summary>ブロックの種類ごとの、ブロックの形で書ける語です。並びは Context と同じです。</summary>
         private static readonly string[][] BlockWords =
         {
-            new[] { "PluginHeader", "Target", "Zone", "Structure", "Map" },
+            new[] { "PluginHeader", "Target", "Zone", "Structure", "Map", "Sun" },
             new string[0],
             new string[0],
-            new[] { "Zone", "Structure", "Map" },
+            new[] { "Zone", "Structure", "Map", "Sun" },
             new[] { "Range" },
             new string[0],
             new[] { "ChangeMaterial" },
             new string[0],
+            new string[0],
         };
 
         /// <summary>知らせに使うブロックの名前です。並びは Context と同じです。</summary>
-        private static readonly string[] PlaceNames = { "ファイルの頭", "PluginHeader", "Target", "Map ブロック", "Zone", "Range", "Structure", "ChangeMaterial" };
+        private static readonly string[] PlaceNames = { "ファイルの頭", "PluginHeader", "Target", "Map ブロック", "Zone", "Range", "Structure", "ChangeMaterial", "Sun" };
 
         /// <summary>「『X』は…には書けません」の … に入れる形です。並びは Context と同じです。</summary>
         private static readonly string[] InsideNames =
-            { "ファイルの頭", " PluginHeader の中", " Target の中", " Map ブロックの中", " Zone の中", " Range の中", " Structure の中", " ChangeMaterial の中" };
+            { "ファイルの頭", " PluginHeader の中", " Target の中", " Map ブロックの中", " Zone の中", " Range の中", " Structure の中", " ChangeMaterial の中", " Sun の中" };
 
         private static readonly Dictionary<string, MaterialKeyword> MaterialKeywords = new Dictionary<string, MaterialKeyword>(StringComparer.OrdinalIgnoreCase)
         {
@@ -122,8 +125,9 @@ namespace BveShadow.Core.Profile
 
         /// <summary>
         /// RailSim の環境プラグインのブロックの語です。LensFlare (太陽と前照灯の両方で使う語) と Headlight (車両などの語) は、別の知らせにします。
+        /// Sun は BveShadow でも使う語 (太陽の向きを決める路線の事実) なので、ここには入れません。
         /// </summary>
-        private static readonly string[] EnvironmentBlocks = { "Sun", "Lighting", "Whiteout" };
+        private static readonly string[] EnvironmentBlocks = { "Lighting", "Whiteout" };
 
         private static bool ContainsWord(string[] words, string name)
         {
@@ -148,6 +152,7 @@ namespace BveShadow.Core.Profile
                 case "map": return "Map \"パターン\"{ … }";
                 case "range": return "Range{ From = …; To = …; }";
                 case "changematerial": return "ChangeMaterial{ MaterialID = …; … }";
+                case "sun": return "Sun{ Point = …; }";
                 default: return word + "{ … }";
             }
         }
@@ -340,7 +345,9 @@ namespace BveShadow.Core.Profile
                 if (node.Is("ModelFileName"))
                     return "『ModelFileName』は RailSim では読み込むモデルの指定です。既にあるストラクチャーを .x で選ぶには XFile と書きます。";
                 if (node.Is("Object3D")) return "『Object3D』は RailSim で新しい物を作る語です。既にあるストラクチャーを選ぶには Structure と書きます。";
-                if (node.Is("Sun") || node.Is("Lighting") || (node.Kind == NodeKind.Block && ContainsWord(EnvironmentBlocks, name)))
+                // Sun のブロックは、ファイルの頭と Map ブロックで読みます。ほかの所に書いたブロックは、置き場所の誤りとして知らせます。
+                if (node.Kind == NodeKind.Assignment && node.Is("Sun")) return $"『{name}』は Sun{{ Point = …; }} の形で書きます。この文を飛ばします。";
+                if (node.Is("Lighting") || (node.Kind == NodeKind.Block && ContainsWord(EnvironmentBlocks, name)))
                     return $"『{name}』は環境プラグインの語です。BveShadow.ini で利用者が決めます。";
                 // RailSim の Headlight は車両などに付けるレンズフレアの語で、環境の語ではありません (車両の仕様 3.5)。
                 // 代入の形 (Headlight = …;) は、BveShadow.ini のキーとして知らせます。
@@ -351,7 +358,7 @@ namespace BveShadow.Core.Profile
                 if (node.Is("NightThreshold"))
                     return "『NightThreshold』はファイルの頭に書きます (ChangeAlpha の DayAlpha と NightAlpha の境です。RailSim と同じく sin(太陽の高さ) で −1〜1)。"
                         + "BveShadow.ini の同名キーは BVE の光の明るさ (0〜2) で意味が違います。この文を飛ばします。";
-                if (node.Is("EnvInfo")) return "『EnvInfo』は v1 では使えません (v1.1 で Latitude などを書けるようにします)。";
+                if (node.Is("EnvInfo")) return $"『{name}』は使えません。緯度と経度は Sun{{ Point = …; }} か Sun{{ Latitude = …; Longitude = …; }} で書きます。";
                 return null;
             }
 
@@ -673,6 +680,9 @@ namespace BveShadow.Core.Profile
                         case "map":
                             CompileMap(node, null);
                             return;
+                        case "sun":
+                            CompileSun(node, null);
+                            return;
                         case "vehicle":
                             // BveShadow.user.txt の Vehicle "パターン"{ … } は、車両の段が車両の読み方で読み直して使います。
                             // 路線の段では黙って飛ばします (車両の仕様 3.5)。路線のファイルでは警告します (Reject)。
@@ -787,9 +797,284 @@ namespace BveShadow.Core.Profile
                             CompileMap(child, condition);
                             continue;
                         }
+                        if (child.Is("Sun"))
+                        {
+                            CompileSun(child, condition);
+                            continue;
+                        }
                     }
                     Reject(child, Context.Map);
                 }
+            }
+
+            // ---- Sun ---------------------------------------------------------------
+
+            /// <summary>RailSim の環境プラグインの Sun の中に書く語です。BveShadow の Sun{} とは中身が違うので、別の知らせにします。</summary>
+            private static readonly string[] RailSimSunWords = { "LensFlare", "Color", "Size", "Texture", "Direction" };
+
+            /// <summary>
+            /// Sun ブロック (太陽の向きを決める路線の事実) を読みます。ファイルの頭と Map ブロックの中に、1 つずつ書けます。
+            /// 緯度と経度はここで読み、駅の名前は読み込んだマップごとに SunResolver が距離程に直します。
+            /// </summary>
+            private void CompileSun(ProfileNode node, MapCondition condition)
+            {
+                foreach (SunSpec other in File.Suns)
+                {
+                    if (!ReferenceEquals(other.MapCondition, condition)) continue;
+                    Warn(node, $"Sun は 1 つの場所に 1 つだけ書けます ({other.Line} 行目)。この Sun を飛ばします。");
+                    return;
+                }
+                if (node.BlockArgs.Count > 0) Warn(node, "Sun に名前は書けません。名前を無視しました。");
+
+                var sun = new SunSpec { SourceFile = FilePath, Layer = Layer, MapCondition = condition, Line = node.Line };
+                bool fitSeen = false, zoneSeen = false;
+                foreach (ProfileNode child in node.Children)
+                {
+                    if (ContainsWord(RailSimSunWords, child.Name) && child.Kind != NodeKind.Reserved)
+                    {
+                        Warn(child, $"『{child.Name}』は RailSim の環境プラグインの Sun の語です。BveShadow の Sun{{}} には Point、Bearing、TimeZone などを書きます。");
+                        continue;
+                    }
+                    if (child.Kind != NodeKind.Assignment)
+                    {
+                        Reject(child, Context.Sun);
+                        continue;
+                    }
+
+                    switch (child.Name.ToLowerInvariant())
+                    {
+                        case "point":
+                            {
+                                SunPointSpec point = ReadSunPoint(child);
+                                if (point != null) sun.Points.Add(point);
+                                continue;
+                            }
+                        case "bearing":
+                            {
+                                SunBearingSpec bearing = ReadSunBearing(child);
+                                if (bearing != null) sun.Bearings.Add(bearing);
+                                continue;
+                            }
+                        case "latitude":
+                        case "longitude":
+                            {
+                                bool isLatitude = child.Is("Latitude");
+                                string word = isLatitude ? "Latitude" : "Longitude";
+                                if (!CheckSunValues(child, "この文を飛ばします。") || !CheckCount(child, 1)) continue;
+                                Sun.CoordinateAxis axis = isLatitude ? Sun.CoordinateAxis.Latitude : Sun.CoordinateAxis.Longitude;
+                                if (!Sun.GeoCoordinate.TryParse(child.Values[0], axis, out double degrees, out Sun.CoordinateNote note, out string error))
+                                {
+                                    Warn(child.Values[0], error + "この文を飛ばします。");
+                                    continue;
+                                }
+                                if (note.Info != null) Diag?.Info(FilePath, child.Values[0].Line, child.Values[0].Column, note.Info);
+                                if ((isLatitude ? sun.Latitude : sun.Longitude).HasValue) Warn(child, $"『{word}』を 2 回書きました。後の値を使います。");
+                                if (isLatitude)
+                                {
+                                    sun.Latitude = degrees;
+                                    sun.LatitudeLine = child.Line;
+                                }
+                                else
+                                {
+                                    sun.Longitude = degrees;
+                                    sun.LongitudeLine = child.Line;
+                                }
+                                continue;
+                            }
+                        case "timezone":
+                            {
+                                if (!CheckSunValues(child, "この文を飛ばします。") || !CheckCount(child, 1)) continue;
+                                if (!Sun.UtcOffset.TryParse(child.Values[0], out double hours, out string info, out string error))
+                                {
+                                    Warn(child.Values[0], error + "この文を飛ばします。");
+                                    continue;
+                                }
+                                if (info != null) Diag?.Info(FilePath, child.Values[0].Line, child.Values[0].Column, info);
+                                if (zoneSeen) Warn(child, "『TimeZone』を 2 回書きました。後の値を使います。");
+                                sun.UtcOffset = hours;
+                                zoneSeen = true;
+                                continue;
+                            }
+                        case "north":
+                            {
+                                if (!CheckPlainValues(child) || !CheckCount(child, 1) || !IsPlainNumber(child, child.Values[0])) continue;
+                                if (sun.North.HasValue) Warn(child, "『North』を 2 回書きました。後の値を使います。");
+                                sun.North = WrapDegrees(child.Values[0].A);
+                                sun.NorthLine = child.Line;
+                                continue;
+                            }
+                        case "fit":
+                            {
+                                if (!CheckPlainValues(child) || !CheckCount(child, 1)) continue;
+                                ProfileValue value = child.Values[0];
+                                SunFit fit;
+                                if (value.IsWord("Local")) fit = SunFit.Local;
+                                else if (value.IsWord("Global")) fit = SunFit.Global;
+                                else
+                                {
+                                    Warn(value, "『Fit』は Local か Global で書きます。この文を飛ばします。");
+                                    continue;
+                                }
+                                if (fitSeen) Warn(child, "『Fit』を 2 回書きました。後の値を使います。");
+                                sun.Fit = fit;
+                                fitSeen = true;
+                                continue;
+                            }
+                    }
+                    Reject(child, Context.Sun);
+                }
+
+                if (sun.IsEmpty)
+                {
+                    // 中の文を 1 つずつ知らせてあるときは、重ねて知らせません。
+                    if (node.Children.Count == 0) Warn(node, "Sun に何も書いていません (Point、Bearing、Latitude などを書きます)。この Sun を飛ばします。");
+                    return;
+                }
+                File.Suns.Add(sun);
+            }
+
+            /// <summary>Sun の中の値に、範囲 (9-11)、組 ( … )、色が無いことを確かめます。あれば警告して偽を返します。</summary>
+            private bool CheckSunValues(ProfileNode node, string skipped)
+            {
+                foreach (ProfileValue value in node.Values)
+                {
+                    if (value.Group > 0 || value.Kind == ValueKind.Range)
+                    {
+                        Warn(value, $"{Canonical(AssignWords[(int)Context.Sun], node.Name)} の値に範囲や組は書けません。{skipped}");
+                        return false;
+                    }
+                    if (value.Kind == ValueKind.Color)
+                    {
+                        Warn(value, $"v1 には色を書く欄がありません。{skipped}");
+                        return false;
+                    }
+                }
+                return true;
+            }
+
+            /// <summary>Point = 場所, 緯度, 経度; か Point = 場所, "緯度, 経度"; を読みます。誤りなら警告して null を返します。</summary>
+            private SunPointSpec ReadSunPoint(ProfileNode node)
+            {
+                const string Skipped = "この点を飛ばします。";
+                const string HowTo = "Point には 場所 (距離程か \"駅名\")、緯度、経度 を書きます (例: Point = \"押上\", 35.7106, 139.8128;)。" + Skipped;
+                if (!CheckSunValues(node, Skipped)) return null;
+
+                List<ProfileValue> values = node.Values;
+                if (values.Count != 2 && values.Count != 3)
+                {
+                    Warn(node, HowTo);
+                    return null;
+                }
+
+                var point = new SunPointSpec { Line = node.Line };
+                if (!ReadSunPlace(node, values[0], Skipped, HowTo, out point.Location, out point.Station, out point.SourceText)) return null;
+
+                double latitude, longitude;
+                Sun.CoordinateNote note;
+                string error;
+                bool ok;
+                ProfileValue at = values[1];
+                if (values.Count == 3)
+                {
+                    ok = Sun.GeoCoordinate.TryParsePair(values[1], values[2], out latitude, out longitude, out note, out error);
+                }
+                else
+                {
+                    // 地図から写した "緯度, 経度" を、そのまま 1 つの文字列で書いた形です。
+                    if (values[1].Kind != ValueKind.String || !Sun.GeoCoordinate.TrySplitPair(values[1].Text, out string first, out string second))
+                    {
+                        Warn(node, HowTo);
+                        return null;
+                    }
+                    ok = Sun.GeoCoordinate.TryParsePair(first, second, out latitude, out longitude, out note, out error);
+                }
+                if (!ok)
+                {
+                    Warn(at, error + Skipped);
+                    return null;
+                }
+                if (note.Warning != null) Warn(at, note.Warning);
+                if (note.Info != null) Diag?.Info(FilePath, at.Line, at.Column, note.Info);
+
+                point.Latitude = latitude;
+                point.Longitude = longitude;
+                return point;
+            }
+
+            /// <summary>Bearing = 方位; か Bearing = 場所, 方位; を読みます。誤りなら警告して null を返します。</summary>
+            private SunBearingSpec ReadSunBearing(ProfileNode node)
+            {
+                const string Skipped = "この文を飛ばします。";
+                const string HowTo = "Bearing には方位 (真北から時計回りの度) を書きます (例: Bearing = 119.8; か Bearing = \"品川\", 119.8;)。" + Skipped;
+                if (!CheckSunValues(node, Skipped)) return null;
+
+                List<ProfileValue> values = node.Values;
+                if (values.Count != 1 && values.Count != 2)
+                {
+                    Warn(node, HowTo);
+                    return null;
+                }
+
+                var bearing = new SunBearingSpec { Line = node.Line };
+                if (values.Count == 2 && !ReadSunPlace(node, values[0], Skipped, HowTo, out bearing.Location, out bearing.Station, out _)) return null;
+
+                ProfileValue degrees = values[values.Count - 1];
+                if (degrees.Kind != ValueKind.Number || degrees.Suffix != null || double.IsNaN(degrees.A) || double.IsInfinity(degrees.A))
+                {
+                    Warn(degrees, HowTo);
+                    return null;
+                }
+                bearing.Degrees = WrapDegrees(degrees.A);
+                return bearing;
+            }
+
+            /// <summary>
+            /// 場所 (距離程の数か "駅名") を読みます。距離程は m (単位なしか m) か km で書けます。km で書いたときは、直した値を情報で知らせます。
+            /// </summary>
+            private bool ReadSunPlace(ProfileNode node, ProfileValue value, string skipped, string howTo,
+                out double? location, out string station, out string sourceText)
+            {
+                location = null;
+                station = null;
+                sourceText = value.Display;
+                if (value.Kind == ValueKind.String)
+                {
+                    string name = value.Text.Trim();
+                    if (name.Length == 0)
+                    {
+                        Warn(value, howTo);
+                        return false;
+                    }
+                    station = name;
+                    sourceText = name;
+                    return true;
+                }
+                if (value.Kind != ValueKind.Number)
+                {
+                    Warn(value, howTo);
+                    return false;
+                }
+
+                if (value.Suffix is null || string.Equals(value.Suffix, "m", StringComparison.OrdinalIgnoreCase))
+                {
+                    location = value.A;
+                    return true;
+                }
+                if (string.Equals(value.Suffix, "km", StringComparison.OrdinalIgnoreCase))
+                {
+                    location = value.A * 1000;
+                    Diag?.Info(FilePath, value.Line, value.Column, $"{value.Display} を距離程 {Fmt(location.Value)} m として読みました。");
+                    return true;
+                }
+                Warn(value, $"距離程は m か km で書きます (『{value.Display}』)。{skipped}");
+                return false;
+            }
+
+            /// <summary>角度 [度] を 0 以上 360 未満に直します。</summary>
+            private static double WrapDegrees(double degrees)
+            {
+                double wrapped = degrees - 360 * Math.Floor(degrees / 360);
+                return wrapped >= 360 ? 0 : wrapped;
             }
 
             // ---- Zone ------------------------------------------------------------

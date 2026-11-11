@@ -363,7 +363,7 @@ namespace BveShadow.Tests
 
             Assert.Equal(IniKeyKind.Heavy, Kind("Quality"));
             Assert.Equal(IniKeyKind.Weather, Kind("Weather"));
-            Assert.Equal(IniKeyKind.RouteFactLater, Kind("SunLatitude"));
+            Assert.Equal(IniKeyKind.RouteFactSun, Kind("SunLatitude"));
             Assert.Equal(IniKeyKind.RouteColor, Kind("RouteTemperature"));
             Assert.Equal(IniKeyKind.Control, Kind("RouteWhiteBalance"));
             Assert.Equal(IniKeyKind.ZoneAllowed, Kind("TunnelLighting"));

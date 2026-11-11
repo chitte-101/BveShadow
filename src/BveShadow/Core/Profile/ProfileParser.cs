@@ -243,8 +243,21 @@ namespace BveShadow.Core.Profile
                     if (token.Kind == TokenKind.Invalid || IsExpressionSymbol(token)) throw Unexpected(token);
                     // 「;」が無いときは、最後の値のすぐ後ろを示します。
                     ProfileToken last = Previous;
-                    throw new ProfileSyntaxException("「;」がありません。", last.Line, last.Column + Math.Max(1, last.Length));
+                    throw new ProfileSyntaxException("「;」がありません。" + QuoteInsideDmsHint(last), last.Line, last.Column + Math.Max(1, last.Length));
                 }
+            }
+
+            private static readonly char[] DmsMarks = { '°', 'º', '˚', '度', '\'', '′', '’' };
+
+            /// <summary>
+            /// 度分秒を " で囲んだ中に、秒の記号として " を書いたとき ("35°40'52.4"N") の手がかりです。文字列がそこで終わるので、
+            /// 続きが「;」の無い文に見えます。直前の値が度や分の記号を含む文字列のときだけ添えます。
+            /// </summary>
+            private static string QuoteInsideDmsHint(ProfileToken last)
+            {
+                if (last.Kind != TokenKind.String || last.Text is null) return string.Empty;
+                if (last.Text.IndexOfAny(DmsMarks) < 0) return string.Empty;
+                return "秒を \" で書くと文字列がそこで終わります。秒は ″ か '' か 秒 で書きます。";
             }
 
             /// <summary>値を 1 つ読みます: [ "-" ] 数 [ "-" 数 ]、文字列、識別子、色。</summary>
@@ -337,7 +350,7 @@ namespace BveShadow.Core.Profile
             }
 
             /// <summary>組の中の誤りです。afterNumber は、数のすぐ後ろ (「,」か「)」のはずの所) かどうかです。</summary>
-            private static ProfileSyntaxException GroupError(ProfileToken open, ProfileToken token, bool afterNumber)
+            private ProfileSyntaxException GroupError(ProfileToken open, ProfileToken token, bool afterNumber)
             {
                 if (token.Kind == TokenKind.Invalid || IsExpressionSymbol(token)) return Unexpected(token);
                 if (afterNumber && token.Kind == TokenKind.Number)
@@ -464,15 +477,71 @@ namespace BveShadow.Core.Profile
             private static ProfileSyntaxException UnclosedBrace(ProfileToken open, ProfileToken end)
                 => new ProfileSyntaxException($"「{{」({open.Line} 行目) に対応する「}}」がありません。", end.Line, end.Column);
 
-            private static ProfileSyntaxException Unexpected(ProfileToken token)
+            private ProfileSyntaxException Unexpected(ProfileToken token)
             {
                 if (token.Kind == TokenKind.Invalid)
-                    return new ProfileSyntaxException($"使えない文字『{token.Text}』です。名前は \"…\" で囲みます。", token.Line, token.Column);
+                {
+                    string how = IsCoordinateMark(token)
+                        ? "度分秒や北緯・東経は \"…\" で囲んで書きます (例: \"北緯35度40分52秒\")。"
+                        : "名前は \"…\" で囲みます。";
+                    return new ProfileSyntaxException($"使えない文字『{token.Text}』です。{how}", token.Line, token.Column);
+                }
+                if (token.IsSymbol('+') && IsLeadingPlus(token))
+                    return new ProfileSyntaxException("ここに『+』は書けません。+ は書かずに数だけを書きます (TimeZone = 9; か \"UTC+9\")。", token.Line, token.Column);
                 if (IsExpressionSymbol(token))
                     return new ProfileSyntaxException($"ここに『{token.Text}』は書けません。", token.Line, token.Column);
                 if (token.Kind == TokenKind.End)
                     return new ProfileSyntaxException("予期しないファイルの終わりです。", token.Line, token.Column);
                 return new ProfileSyntaxException($"予期しない「{token.Display}」です。", token.Line, token.Column);
+            }
+
+            /// <summary>値の頭に符号として書いた + (「= +9」「, +139.7」) かどうかです。式の + (87432+382) は違います。</summary>
+            private bool IsLeadingPlus(ProfileToken token)
+            {
+                for (int i = 1; i + 1 < Tokens.Count; i++)
+                {
+                    if (Tokens[i].Line != token.Line || Tokens[i].Column != token.Column || !Tokens[i].IsSymbol('+')) continue;
+                    return (Tokens[i - 1].IsSymbol('=') || Tokens[i - 1].IsSymbol(',')) && Tokens[i + 1].Kind == TokenKind.Number;
+                }
+                return false;
+            }
+
+            /// <summary>
+            /// 使えない文字が、囲まずに書いた緯度・経度の記号かどうかです。° ′ ″ はいつも、度・分・秒は数のすぐ後ろ、
+            /// 北・南は「緯」、東・西は「経」が続くときです (囲まずに書いた駅名の「北千住」などと区別します)。
+            /// </summary>
+            private bool IsCoordinateMark(ProfileToken token)
+            {
+                if (token.Text is null || token.Text.Length != 1) return false;
+                char c = token.Text[0];
+                if (c == '°' || c == 'º' || c == '˚' || c == '′' || c == '″') return true;
+
+                int index = -1;
+                for (int i = 0; i < Tokens.Count; i++)
+                {
+                    if (Tokens[i].Kind == TokenKind.Invalid && Tokens[i].Line == token.Line && Tokens[i].Column == token.Column)
+                    {
+                        index = i;
+                        break;
+                    }
+                }
+                if (index < 0) return false;
+
+                if (c == '度' || c == '分' || c == '秒')
+                {
+                    if (index == 0) return false;
+                    ProfileToken before = Tokens[index - 1];
+                    return before.Kind == TokenKind.Number && before.Line == token.Line && before.Column + before.Length == token.Column;
+                }
+                if (c == '北' || c == '南' || c == '東' || c == '西')
+                {
+                    if (index + 1 >= Tokens.Count) return false;
+                    ProfileToken after = Tokens[index + 1];
+                    string expected = c == '北' || c == '南' ? "緯" : "経";
+                    return after.Kind == TokenKind.Invalid && after.Text == expected
+                        && after.Line == token.Line && after.Column == token.Column + token.Length;
+                }
+                return false;
             }
         }
     }

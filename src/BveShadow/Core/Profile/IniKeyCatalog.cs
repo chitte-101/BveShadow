@@ -15,8 +15,8 @@ namespace BveShadow.Core.Profile
         /// <summary>天候と太陽です。利用者が選びます。v1 では作者は書けません。</summary>
         Weather,
 
-        /// <summary>路線の事実ですが、v1 では作者のファイルに書けません (v1.1 で書けるようにします)。</summary>
-        RouteFactLater,
+        /// <summary>太陽の向きを決める路線の事実です (緯度、経度、北の向き、標準時)。作者は Sun{ … } で書きます。</summary>
+        RouteFactSun,
 
         /// <summary>ini の形の路線の色です。作者は Zone の WhiteBalance で書きます。</summary>
         RouteColor,
@@ -94,8 +94,8 @@ namespace BveShadow.Core.Profile
                     case IniKeyKind.Weather:
                         reason = $"『{Name}』は利用者が BveShadow.ini で選ぶ天候と太陽の項目です。v1 では作者は天候を書けません。";
                         break;
-                    case IniKeyKind.RouteFactLater:
-                        reason = $"『{Name}』は路線の事実ですが、v1 では作者のファイルに書けません (v1.1 で書けるようにします)。";
+                    case IniKeyKind.RouteFactSun:
+                        reason = $"『{Name}』は BveShadow.ini のキーです。";
                         break;
                     case IniKeyKind.RouteColor:
                         reason = $"『{Name}』は BveShadow.ini の形の路線の色です。作者は Zone の WhiteBalance で書きます。";
@@ -274,11 +274,11 @@ namespace BveShadow.Core.Profile
             Weather("LightPitch"),
             Weather("LightYaw"),
 
-            // 路線の事実 (v1 では書けない)
-            new IniKeyInfo("SunLatitude", IniKeyKind.RouteFactLater, null),
-            new IniKeyInfo("SunNorth", IniKeyKind.RouteFactLater, null),
-            new IniKeyInfo("SunLongitude", IniKeyKind.RouteFactLater, null),
-            new IniKeyInfo("TimeZoneMeridian", IniKeyKind.RouteFactLater, null),
+            // 太陽の向きを決める路線の事実 (作者は Sun{ … } で書く)
+            new IniKeyInfo("SunLatitude", IniKeyKind.RouteFactSun, "路線の指定では Sun{ Latitude = …; } か Sun{ Point = …; } で書きます。"),
+            new IniKeyInfo("SunNorth", IniKeyKind.RouteFactSun, "路線の指定では Sun{ Point = …; } (2 点以上) か Sun{ North = …; } で書きます。"),
+            new IniKeyInfo("SunLongitude", IniKeyKind.RouteFactSun, "路線の指定では Sun{ Longitude = …; } か Sun{ Point = …; } で書きます。"),
+            new IniKeyInfo("TimeZoneMeridian", IniKeyKind.RouteFactSun, "路線の指定では Sun{ TimeZone = …; } で書きます。"),
 
             // ini の形の路線の色
             new IniKeyInfo("RouteTemperature", IniKeyKind.RouteColor, null),
