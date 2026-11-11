@@ -128,6 +128,7 @@ namespace ShadowBench
             Device = device;
             Scene = scene;
             Options = options;
+            CameraPitch = options.CameraPitch * Math.PI / 180;
             AcquireSurfaces();
             Records = BenchAccess.Records(Recorder);
 
@@ -182,7 +183,10 @@ namespace ShadowBench
         }
 
         /// <summary>カメラ (運転台の目の位置) の、地面に固定した座標から見た姿勢です。</summary>
-        public static DMatrix CameraToWorld(double s) => DMatrix.Translation(-0.9, 2.4, 0) * Track.Pose(s);
+        public static DMatrix CameraToWorld(double s) => DMatrix.RotationX(CameraPitch) * DMatrix.Translation(-0.9, 2.4, 0) * Track.Pose(s);
+
+        /// <summary>--camera-pitch: カメラを見上げる向きに傾ける角度 [ラジアン] です (上り勾配や、見上げた運転台の代わり)。0 なら水平です。</summary>
+        public static double CameraPitch;
 
         /// <summary>ジャンプや最初のフレームで、地面に固定した座標系を作り直します (ShadowExtension.TrackAnchor が数え直すのと同じです)。</summary>
         public void ResetAnchor()

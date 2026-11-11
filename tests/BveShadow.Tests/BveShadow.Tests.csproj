@@ -39,6 +39,8 @@
     <None Include="..\..\docs\vehicle-syntax.md" Link="vehicle-syntax.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- 試験で読むファイルです。Routes は RouteProfileCheck が出す駅の表、X は材質の並びだけを書いた自作の .x です。 -->
     <None Update="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 試験のクラスを同時に走らせません。「確保しないこと」の試験 (GC.GetAllocatedBytesForCurrentThread の差が 0) が、ほかのスレッドの試験と重なると、ときどき 0 にならないためです。 -->
+    <None Update="xunit.runner.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

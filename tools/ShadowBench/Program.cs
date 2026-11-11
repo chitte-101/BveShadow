@@ -79,6 +79,12 @@ namespace ShadowBench
         /// </summary>
         public bool FollowSun;
 
+        /// <summary>
+        /// --camera-pitch: カメラを見上げる向きにこの角度 [度] だけ傾けます (負で見下ろします)。勾配や、傾けた運転台の視点の代わりです。
+        /// 光源 0 はカメラの座標で渡すので、傾けると、装置の光の高さが地面から見た高さとずれます (夜の受け手の省略がそれでも効くかを見るためです)。
+        /// </summary>
+        public double CameraPitch;
+
         /// <summary>--switch: 走行のフレームを決めて、運転中の切り替えと同じように設定を変えます (速さの走行と、走行中の変化)。</summary>
         public List<RuntimeSwitch> Switches = new List<RuntimeSwitch>();
 
@@ -153,6 +159,7 @@ namespace ShadowBench
                     case "--time": o.TimeHours = D(Next()); break;
                     case "--time-rate": o.TimeRate = D(Next()); break;
                     case "--follow-sun": o.FollowSun = true; break;
+                    case "--camera-pitch": o.CameraPitch = D(Next()); break;
                     case "--switch": o.Switches.Add(RuntimeSwitch.Parse(Next())); break;
                     default: throw new ArgumentException("分からない引数です: " + a);
                 }
@@ -250,6 +257,7 @@ namespace ShadowBench
                 timeHours = double.IsNaN(O.TimeHours) ? (object)null : O.TimeHours,
                 O.TimeRate,
                 O.FollowSun,
+                O.CameraPitch,
                 tunnel = double.IsNaN(O.TunnelStart) ? null : new[] { O.TunnelStart, O.TunnelEnd },
                 switches = O.Switches.Select(s => s.ToString()).ToArray(),
             };

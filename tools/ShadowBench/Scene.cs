@@ -34,6 +34,13 @@ namespace ShadowBench
             return new DMatrix { M11 = c, M13 = -s, M22 = 1, M31 = s, M33 = c };
         }
 
+        /// <summary>X 軸まわりの回転です。正で前 (+Z) が上 (+Y) へ向きます。</summary>
+        public static DMatrix RotationX(double pitch)
+        {
+            double c = Math.Cos(pitch), s = Math.Sin(pitch);
+            return new DMatrix { M11 = 1, M22 = c, M23 = -s, M32 = s, M33 = c };
+        }
+
         public static DMatrix operator *(DMatrix a, DMatrix b) => new DMatrix
         {
             M11 = a.M11 * b.M11 + a.M12 * b.M21 + a.M13 * b.M31,
