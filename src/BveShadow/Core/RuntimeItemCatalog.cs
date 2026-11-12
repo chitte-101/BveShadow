@@ -232,6 +232,20 @@ namespace BveShadow.Core
         public const string MarkerId = Prefix + ".marker";
         public const string VehicleId = Prefix + ".vehicle";
 
+        /// <summary>
+        /// 「設定ファイルの値に戻す」の項目名です。BveShadow.ini が無いとき (BveShadow.dll だけを入れたとき) は、戻す先が初期値なので「初期値に戻す」にします。
+        /// ini があるかどうかは BVE を起動している間は変わらないので、登録するときに 1 回だけ選びます。
+        /// </summary>
+        public static string ResetLabel(bool hasIni) => hasIni ? "設定ファイルの値に戻す" : "初期値に戻す";
+
+        /// <summary>「設定ファイルの値に戻す」の説明です。BveShadow.ini が無いときは、初期値に戻すことを書きます。</summary>
+        public static string ResetHelp(bool hasIni)
+            => hasIni ? "BveShadow.ini の値に戻します。前照灯と灯りの項目も戻ります。"
+                      : "BveShadow.ini が無いので、初期値に戻します。前照灯と灯りの項目も戻ります。";
+
+        /// <summary>BveShadow.ini が無いときに、読み込みのログに書く文です。</summary>
+        public const string MissingIniLine = "設定ファイル (BveShadow.ini) が無いので、初期値で動きます。";
+
         public const string On = "オン";
         public const string Off = "オフ";
 
@@ -337,9 +351,9 @@ namespace BveShadow.Core
             Choice(ShadowGroup, LevelDetail, 220, Prefix + ".routelight", "路線の明るさ補正", "RouteLight",
                 RouteStrengthSteps, RouteStrengthValues, "使う", RuntimeCondition.Enabled,
                 "路線の指定にある明るさの補正を、どれだけ効かせるかです。"),
-            Special(RuntimeItemKind.Action, RuntimeValueRule.Plain, ShadowGroup, LevelDetail, 900, ResetId, "設定ファイルの値に戻す", null,
+            Special(RuntimeItemKind.Action, RuntimeValueRule.Plain, ShadowGroup, LevelDetail, 900, ResetId, ResetLabel(true), null,
                 null, null, RuntimeCondition.None,
-                "BveShadow.ini の値に戻します。前照灯と灯りの項目も戻ります。"),
+                ResetHelp(true)),
 
             // ---- 細かい調整 > 前照灯と灯り ----
             Toggle(LightsGroup, LevelDetail, 110, Prefix + ".lights", "灯りと前照灯の光", "LocalLights", On, RuntimeCondition.Enabled,

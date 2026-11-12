@@ -64,6 +64,9 @@ namespace BveShadow
 
         private bool VisualToolRegistered;
 
+        /// <summary>起動したときに BveShadow.ini があったかどうかです。無ければ「設定ファイルの値に戻す」を「初期値に戻す」として登録します。</summary>
+        private bool HasIniFile;
+
         /// <summary>hub が版 2 (段・説明・条件を渡せる) かどうかです。</summary>
         private bool VisualToolV2;
 
@@ -113,6 +116,10 @@ namespace BveShadow
                     VisualToolBridge.RegisterGroup(group.Id, group.Label, group.Order);
             }
 
+            // 戻す操作の名前と説明は、ini があるかどうかで 1 回だけ選びます (ini の有無は起動している間変わりません)。
+            string resetLabel = RuntimeItemCatalog.ResetLabel(HasIniFile);
+            string resetHelp = RuntimeItemCatalog.ResetHelp(HasIniFile);
+
             int count = 0;
             foreach (RuntimeItem item in RuntimeItemCatalog.Items)
             {
@@ -121,11 +128,12 @@ namespace BveShadow
                 if (!VisualToolV2 && (item.Level > RuntimeItemCatalog.LevelDetail
                     || item.Kind == RuntimeItemKind.Number || item.Kind == RuntimeItemKind.Action
                     || item.Condition == RuntimeCondition.VehicleRead || item.Condition == RuntimeCondition.VehicleLampsRead)) continue;
-                if (!RegisterVisualToolItem(item)) continue;
+                bool isReset = item.Id == RuntimeItemCatalog.ResetId;
+                if (!RegisterVisualToolItem(item, isReset ? resetLabel : item.Label)) continue;
                 count++;
                 if (!VisualToolV2) continue;
 
-                VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.PersistOf(item), item.Help);
+                VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.PersistOf(item), isReset ? resetHelp : item.Help);
                 // 路線の指定と車両の灯火の行は、シナリオごとに出すか隠すかが変わるので、UpdateProfileRow と UpdateVehicleRows で渡します。
                 if (item.Condition != RuntimeCondition.None && !RuntimeItemCatalog.IsSessionRow(item.Condition))
                 {
@@ -139,26 +147,26 @@ namespace BveShadow
                 : $"BVE Visual Tool (版 1) に、BveShadow の切り替えを {count} 個登録しました。数値で調整の項目は、新しい BVE Visual Tool で使えます。");
         }
 
-        private bool RegisterVisualToolItem(RuntimeItem item)
+        private bool RegisterVisualToolItem(RuntimeItem item, string label)
         {
             switch (item.Kind)
             {
                 case RuntimeItemKind.Toggle:
-                    VisualToolBridge.RegisterToggle(item.Id, item.Label,
+                    VisualToolBridge.RegisterToggle(item.Id, label,
                         () => RuntimeItemCatalog.ToggleState(item, CurrentReader),
                         on => Request(RuntimeItemCatalog.ToggleChanges(item, on, FileReader)));
                     return true;
                 case RuntimeItemKind.Choice:
-                    VisualToolBridge.RegisterChoice(item.Id, item.Label, item.Steps,
+                    VisualToolBridge.RegisterChoice(item.Id, label, item.Steps,
                         () => RuntimeItemCatalog.ChoiceIndex(item, CurrentReader),
                         index => Request(RuntimeItemCatalog.ChoiceChanges(item, index, FileReader)));
                     return true;
                 case RuntimeItemKind.Number:
-                    return VisualToolBridge.RegisterNumber(item.Id, item.Label, item.Min, item.Max, item.Step, item.Format,
+                    return VisualToolBridge.RegisterNumber(item.Id, label, item.Min, item.Max, item.Step, item.Format,
                         () => RuntimeItemCatalog.NumberValue(item, CurrentReader),
                         value => Request(RuntimeItemCatalog.NumberChanges(item, value)));
                 case RuntimeItemKind.Action:
-                    return item.Id == RuntimeItemCatalog.ResetId && VisualToolBridge.RegisterAction(item.Id, item.Label, ResetToFileSettings);
+                    return item.Id == RuntimeItemCatalog.ResetId && VisualToolBridge.RegisterAction(item.Id, label, ResetToFileSettings);
                 default:
                     return false;
             }

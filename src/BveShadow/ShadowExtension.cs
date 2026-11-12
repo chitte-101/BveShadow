@@ -88,8 +88,13 @@ namespace BveShadow
             ExtensionDirectory = directory;
             Log.Initialize(directory);
 
+            // BveShadow.dll だけを入れたときは ini がありません。そのときは初期値 (同梱の ini と同じ値) で動きます。
+            string iniPath = Path.Combine(directory, "BveShadow.ini");
+            HasIniFile = File.Exists(iniPath);
+            if (!HasIniFile) Log.Write(RuntimeItemCatalog.MissingIniLine);
+
             var warnings = new List<string>();
-            Settings = ShadowSettings.Load(Path.Combine(directory, "BveShadow.ini"), warnings);
+            Settings = ShadowSettings.Load(iniPath, warnings);
             foreach (string warning in warnings) Log.Write("設定: " + warning);
             // 古いひな形の値を読み替えたことは、読み込み時に 1 回だけ知らせます (運転中に読み直しても書きません)。
             foreach (string note in Settings.LegacyTemplateNotes) Log.Write("設定: " + note);

@@ -537,6 +537,23 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void ResetTextDependsOnWhetherTheIniExists()
+        {
+            // ini があるときは今までどおり「設定ファイルの値に戻す」です。登録の表の項目も同じ文です。
+            RuntimeItem reset = RuntimeItemCatalog.Find(RuntimeItemCatalog.ResetId);
+            Assert.Equal("設定ファイルの値に戻す", RuntimeItemCatalog.ResetLabel(true));
+            Assert.Equal("BveShadow.ini の値に戻します。前照灯と灯りの項目も戻ります。", RuntimeItemCatalog.ResetHelp(true));
+            Assert.Equal(reset.Label, RuntimeItemCatalog.ResetLabel(true));
+            Assert.Equal(reset.Help, RuntimeItemCatalog.ResetHelp(true));
+
+            // BveShadow.dll だけを入れたとき (ini が無いとき) は、初期値に戻します。
+            Assert.Equal("初期値に戻す", RuntimeItemCatalog.ResetLabel(false));
+            Assert.Equal("BveShadow.ini が無いので、初期値に戻します。前照灯と灯りの項目も戻ります。", RuntimeItemCatalog.ResetHelp(false));
+            Assert.True(RuntimeItemCatalog.ResetHelp(false).Length <= 50);
+            Assert.Equal("設定ファイル (BveShadow.ini) が無いので、初期値で動きます。", RuntimeItemCatalog.MissingIniLine);
+        }
+
+        [Fact]
         public void OnlyTheResetActionHasNoSaveSentence()
         {
             // 値を持つ項目には「BVE を閉じると元に戻ります。」を付けます。設定ファイルの値に戻す操作は、閉じても取り消されないので付けません。

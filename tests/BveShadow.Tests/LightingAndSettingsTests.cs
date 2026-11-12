@@ -123,6 +123,16 @@ namespace BveShadow.Tests
             Assert.Empty(warnings);
             AssertSameValues(ShadowSettings.Default, settings);
             Assert.Empty(settings.LegacyTemplateNotes);
+
+            // 太陽の向きのキー (SunNorthMode など) も、ini が無ければ同梱の ini と同じ値です。
+            string[] shipped = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "BveShadow.ini"));
+            ShadowSettings fromIni = ShadowSettings.Parse(shipped, null);
+            Assert.Equal(fromIni.SunNorthMode, settings.SunNorthMode);
+            Assert.Equal(fromIni.SunNorthTrim, settings.SunNorthTrim);
+            Assert.Equal(fromIni.SunNorth, settings.SunNorth);
+            Assert.Equal(fromIni.SunLatitude, settings.SunLatitude);
+            Assert.Equal(fromIni.SunLongitude, settings.SunLongitude);
+            Assert.Equal(fromIni.TimeZoneMeridian, settings.TimeZoneMeridian);
         }
 
         /// <summary>
