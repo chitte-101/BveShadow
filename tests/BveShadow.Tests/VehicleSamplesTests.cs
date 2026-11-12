@@ -331,6 +331,47 @@ namespace BveShadow.Tests
             Assert.Equal(new[] { "lb.png", "hb.png" }, Hidden(keisei, Kq600Text, Kq600Panel));
         }
 
+        /// <summary>BveShadow.dll に入れたプリセットだけ (ファイルは無し) で作った計画が、見本のファイルで作った計画と同じことを確かめます。</summary>
+        [Fact]
+        public void BuiltInPresetsBuildTheSamePlansAsTheSampleFiles()
+        {
+            VehicleCatalog.ClearCache();
+            string extension = Path.Combine(Path.GetTempPath(), "BveShadowNoExtension-" + Guid.NewGuid().ToString("N"));
+            VehicleLightPlan FromBuiltIns(VehicleIdentity identity)
+            {
+                var diag = new ProfileDiagnostics();
+                List<VehicleFileRef> found = VehicleCatalog.FindFiles(identity, extension, "on", null, BuiltInPresets.Embedded);
+                Assert.Equal(new[] { "C-ATS.txt", "keisei.txt" }, found.Select(f => Path.GetFileName(f.Path)));
+                List<VehicleProfileFile> files = VehicleCatalog.LoadAll(found, diag);
+                Assert.True(diag.Messages.All(m => m.Severity == ProfileSeverity.Info), string.Join(Environment.NewLine, diag.Messages.Select(m => m.ToString())));
+                Assert.All(files, f => Assert.True(f.BuiltIn));
+                return Build(identity, files.ToArray());
+            }
+
+            VehicleIdentity cats = Vehicle(@"pack\Vehicle\a.txt", Kq1000Panel, @"pack\C-ATS\C_ATS.dll", "e1d0a625973fee562cf635229aa3a1f6");
+            VehicleLightPlan catsBuiltIn = FromBuiltIns(cats);
+            VehicleLightPlan catsSample = Build(cats, CatsPreset, KeiseiPreset);
+            Assert.True(catsBuiltIn.HasPreset);
+            Assert.Equal(catsSample.HasPreset, catsBuiltIn.HasPreset);
+            Assert.Equal(catsSample.ImplicitHeadlight, catsBuiltIn.ImplicitHeadlight);
+            Assert.Equal(catsSample.HeadlightState.Subject, catsBuiltIn.HeadlightState.Subject);
+            Assert.Equal(catsSample.HeadlightState.BeamKey, catsBuiltIn.HeadlightState.BeamKey);
+            Assert.Equal(Hidden(catsSample, Kq1000Text, Kq1000Panel), Hidden(catsBuiltIn, Kq1000Text, Kq1000Panel));
+            Assert.Equal(new[] { "hdlight2.png" }, Hidden(catsBuiltIn, Kq1000Text, Kq1000Panel));
+
+            VehicleIdentity keisei = Vehicle(@"pack\a.txt", Kq600Panel, @"pack\ats\keisei.dll", "43739da3825066556859448a86665e36");
+            VehicleLightPlan keiseiBuiltIn = FromBuiltIns(keisei);
+            VehicleLightPlan keiseiSample = Build(keisei, CatsPreset, KeiseiPreset);
+            Assert.True(keiseiBuiltIn.HasPreset);
+            Assert.Equal(keiseiSample.HeadlightState.Subject, keiseiBuiltIn.HeadlightState.Subject);
+            Assert.Equal(keiseiSample.HeadlightState.BeamKey, keiseiBuiltIn.HeadlightState.BeamKey);
+            Assert.Equal(new[] { "lb.png", "hb.png" }, Hidden(keiseiBuiltIn, Kq600Text, Kq600Panel));
+            Assert.Equal(Hidden(keiseiSample, Kq600Text, Kq600Panel), Hidden(keiseiBuiltIn, Kq600Text, Kq600Panel));
+
+            Assert.False(Directory.Exists(extension));
+            VehicleCatalog.ClearCache();
+        }
+
         [Fact]
         public void KeiseiPresetWaitsUntilTheFirstBeamValue()
         {

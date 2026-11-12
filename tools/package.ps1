@@ -40,9 +40,11 @@ New-Item -ItemType Directory -Path $sampleRoutes -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $projectRoot 'samples\BveShadow.Routes') -Filter '*.txt' -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $sampleRoutes
 }
-# Vehicle light presets (docs/vehicle-syntax.md) are active as shipped, so they go to BveShadow.Vehicles\Presets\ next to the DLL.
+# Vehicle light presets (docs/vehicle-syntax.md) are built into BveShadow.dll, so no active BveShadow.Vehicles\Presets\ is shipped.
+# Copies go to samples\BveShadow.Vehicles\Presets\ for reading; a same-named copy placed in <ext>\BveShadow.Vehicles\Presets\
+# overrides the built-in one, and an empty file with that name switches it off.
 # The per-vehicle samples go under samples\ like the route samples; users copy one into BveShadow.Vehicles\ to use it.
-$presets = Join-Path $runtime 'BveShadow.Vehicles\Presets'
+$presets = Join-Path $runtime 'samples\BveShadow.Vehicles\Presets'
 New-Item -ItemType Directory -Path $presets -Force | Out-Null
 Get-ChildItem -LiteralPath (Join-Path $projectRoot 'samples\BveShadow.Vehicles\Presets') -Filter '*.txt' -File | ForEach-Object {
     Copy-Item -LiteralPath $_.FullName -Destination $presets

@@ -692,6 +692,9 @@ namespace BveShadow.Core.Vehicles
         public string FileName;
         public VehicleLayer Layer;
 
+        /// <summary>BveShadow.dll に入れたプリセットから読んだかです (ログに「BveShadow.dll に同梱」と書くため)。</summary>
+        public bool BuiltIn;
+
         /// <summary>どの文字コードで読んだかです (ログに書くため)。</summary>
         public string EncodingName;
 

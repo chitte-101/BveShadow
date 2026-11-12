@@ -33,6 +33,8 @@
     <None Include="..\..\src\BveShadow\Rendering\SunProbe.cs" Link="SunProbe.cs" CopyToOutputDirectory="PreserveNewest" />
     <!-- 配布する路線の指定の見本 (仕様 14.2.1 など) も、そのまま読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Routes\*.txt" Link="BveShadow.Routes\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <!-- 本体と同じく、同梱の車両の灯火のプリセットを埋め込みます (BuiltInPresets の試験)。 -->
+    <EmbeddedResource Include="..\..\samples\BveShadow.Vehicles\Presets\*.txt" LogicalName="BveShadow.Vehicles.Presets.%(Filename)%(Extension)" />
     <!-- 配布する車両の灯火の指定の見本と、同梱のプリセット (車両の仕様 14 章) も、そのまま警告なしで読めるかを確かめます。 -->
     <None Include="..\..\samples\BveShadow.Vehicles\**\*.txt" Link="BveShadow.Vehicles\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <!-- 車両の灯火の指定の文書 (docs/vehicle-syntax.md) の書き方の例が、そのまま警告なしに読めるかを確かめます。 -->

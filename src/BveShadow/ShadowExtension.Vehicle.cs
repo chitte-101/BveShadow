@@ -320,13 +320,14 @@ namespace BveShadow
             VehicleIdentity identity = IdentifyVehicle(loaded, notes);
             identity.Dimensions = ReadVehicleDimensions(scenario, notes);
 
-            List<VehicleFileRef> found = VehicleCatalog.FindFiles(identity, ExtensionDirectory, FileSettings.VehicleProfile, notes);
+            // V0 には BveShadow.dll に入れたプリセットも入れます (BveShadow.dll だけを置いても、C-ATS と keisei.dll の車両に当たります)。
+            List<VehicleFileRef> found = VehicleCatalog.FindFiles(identity, ExtensionDirectory, FileSettings.VehicleProfile, notes, BuiltInPresets.Embedded);
             var diag = new ProfileDiagnostics();
             var files = new List<VehicleProfileFile>();
             var fileMessages = new Dictionary<VehicleProfileFile, IReadOnlyList<ProfileMessage>>();
             foreach (VehicleFileRef reference in found)
             {
-                VehicleProfileFile file = VehicleCatalog.Load(reference.Path, reference.Layer, out IReadOnlyList<ProfileMessage> messages);
+                VehicleProfileFile file = VehicleCatalog.Load(reference, out IReadOnlyList<ProfileMessage> messages);
                 if (file is null)
                 {
                     // 致命的なエラー (と置き場所の誤り) は、Target を判定できないので、どの車両でも知らせます。
@@ -755,7 +756,7 @@ namespace BveShadow
             {
                 if (!match.Matched) continue;
                 used++;
-                Log.Write($"車両の指定: ファイル [{VehicleProfileCompiler.LayerName(match.File.Layer)}] {match.File.Path} ({match.Reason})");
+                Log.Write($"車両の指定: ファイル [{VehicleProfileCompiler.LayerName(match.File.Layer)}] {match.File.Path} ({match.Reason}){(match.File.BuiltIn ? " (BveShadow.dll に同梱)" : "")}");
             }
             if (used == 0) Log.Write("車両の指定: この車両に当たる指定もプリセットもありません。今までどおり、ini の前照灯 2 灯と BveShadow の切り替えを使います。");
             // AtsModule は当たったのに、確かめていない版のプラグインだったプリセットです (keisei.dll の別のビルドなど)。

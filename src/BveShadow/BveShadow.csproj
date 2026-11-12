@@ -34,6 +34,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Shaders\*.hlsl" LogicalName="BveShadow.Shaders.%(Filename)%(Extension)" />
+    <!-- 車両の灯火のプリセット (V0)。BveShadow.dll だけを置いても使えるように、DLL に入れます (dropin-and-merge A3)。 -->
+    <EmbeddedResource Include="..\..\samples\BveShadow.Vehicles\Presets\*.txt" LogicalName="BveShadow.Vehicles.Presets.%(Filename)%(Extension)" />
     <None Include="..\..\BveShadow.ini" Link="BveShadow.ini" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\BveShadow.rules.txt" Link="BveShadow.rules.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

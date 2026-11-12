@@ -18,5 +18,7 @@
   </ItemGroup>
   <ItemGroup>
     <Compile Include="$(BveShadowSourceRoot)\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- BveShadow.dll と同じ、同梱の車両の灯火のプリセットです (拡張機能のフォルダーを指定したときに使います)。 -->
+    <EmbeddedResource Include="$(BveShadowSourceRoot)\..\..\samples\BveShadow.Vehicles\Presets\*.txt" LogicalName="BveShadow.Vehicles.Presets.%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

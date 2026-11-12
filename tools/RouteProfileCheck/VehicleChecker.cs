@@ -68,7 +68,9 @@ namespace BveShadow.RouteProfileCheck
             Out.Line($"  パネル {identity.PanelPath ?? "(ありません)"}");
             Out.Line($"  ATS {identity.AtsPath ?? "(ありません)"} (モジュール: {identity.DescribeModules()})");
 
-            var found = new List<VehicleFileRef>(VehicleCatalog.FindFiles(identity, Options.Extension, "on", notes));
+            // --extension を指定したときは、BveShadow.dll と同じく、入れたプリセットも V0 に入れます (同じ名前のファイルがあればそちら)。
+            IReadOnlyList<BuiltInPreset> builtIns = string.IsNullOrEmpty(Options.Extension) ? null : BuiltInPresets.Embedded;
+            var found = new List<VehicleFileRef>(VehicleCatalog.FindFiles(identity, Options.Extension, "on", notes, builtIns));
             foreach (string profile in Options.VehicleProfiles) found.Add(new VehicleFileRef(Path.GetFullPath(profile), LayerOf(profile)));
             foreach (string note in notes) Out.Line("  " + note);
 
@@ -77,7 +79,7 @@ namespace BveShadow.RouteProfileCheck
             var fileMessages = new Dictionary<VehicleProfileFile, IReadOnlyList<ProfileMessage>>();
             foreach (VehicleFileRef reference in found)
             {
-                VehicleProfileFile file = VehicleCatalog.Load(reference.Path, reference.Layer, out IReadOnlyList<ProfileMessage> messages);
+                VehicleProfileFile file = VehicleCatalog.Load(reference, out IReadOnlyList<ProfileMessage> messages);
                 if (file is null)
                 {
                     diag.AddRange(messages);
@@ -92,7 +94,7 @@ namespace BveShadow.RouteProfileCheck
             Out.Line($"  モジュール (md5 を求めたもの): {identity.DescribeModules()}");
             foreach (VehicleFileMatch match in plan.Files)
             {
-                Out.Line($"  [{VehicleProfileCompiler.LayerName(match.File.Layer)}] {match.File.Path}: {(match.Matched ? "使います" : "使いません")} ({match.Reason})");
+                Out.Line($"  [{VehicleProfileCompiler.LayerName(match.File.Layer)}] {match.File.Path}{(match.File.BuiltIn ? " (BveShadow.dll に同梱)" : "")}: {(match.Matched ? "使います" : "使いません")} ({match.Reason})");
                 if (match.Matched && fileMessages.TryGetValue(match.File, out IReadOnlyList<ProfileMessage> messages)) diag.AddRange(messages);
             }
             if (!plan.HasAnyProfile) Out.Line("  この車両に当たる指定もプリセットもありません (BveShadow は今までどおり、ini の前照灯 2 灯と BveShadow の切り替えを使います)。");
