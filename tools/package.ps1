@@ -6,7 +6,7 @@ $projectRoot = Split-Path -Parent $PSScriptRoot
 if (!$OutputDirectory) { $OutputDirectory = Join-Path $projectRoot 'dist' }
 $OutputDirectory = [IO.Path]::GetFullPath($OutputDirectory)
 $projectPath = Join-Path $projectRoot 'src\BveShadow\BveShadow.csproj'
-[xml]$project = Get-Content -LiteralPath $projectPath -Raw
+[xml]$project = Get-Content -LiteralPath $projectPath -Raw -Encoding UTF8
 $version = [string]$project.Project.PropertyGroup.Version
 if ($version -notmatch '^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$') { throw 'Invalid package version.' }
 $runtimeZip = Join-Path $OutputDirectory "BveShadow-$version.zip"
