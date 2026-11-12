@@ -71,7 +71,14 @@ namespace BveShadow.RouteProfileCheck
             // --extension を指定したときは、BveShadow.dll と同じく、入れたプリセットも V0 に入れます (同じ名前のファイルがあればそちら)。
             IReadOnlyList<BuiltInPreset> builtIns = string.IsNullOrEmpty(Options.Extension) ? null : BuiltInPresets.Embedded;
             var found = new List<VehicleFileRef>(VehicleCatalog.FindFiles(identity, Options.Extension, "on", notes, builtIns));
-            foreach (string profile in Options.VehicleProfiles) found.Add(new VehicleFileRef(Path.GetFullPath(profile), LayerOf(profile)));
+            foreach (string profile in Options.VehicleProfiles)
+            {
+                string profilePath = Path.GetFullPath(profile);
+                VehicleLayer layer = LayerOf(profile);
+                // Presets のファイルは、BveShadow.dll と同じく同じ名前のプリセットを置き換えます (空なら使わない、同梱と同じ中身なら同梱)。
+                if (layer == VehicleLayer.V0Preset) VehicleCatalog.AddPresetFile(found, profilePath, builtIns, notes);
+                else found.Add(new VehicleFileRef(profilePath, layer));
+            }
             foreach (string note in notes) Out.Line("  " + note);
 
             var diag = new ProfileDiagnostics();

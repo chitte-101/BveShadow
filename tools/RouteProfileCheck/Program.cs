@@ -76,7 +76,7 @@ namespace BveShadow.RouteProfileCheck
                              BveShadow.Vehicles (プリセットを含む) と BveShadow.user.txt を探し、BveShadow と同じ順で解きます。
                              --extension があれば、BveShadow.dll に同梱のプリセットも使います (同じ名前のファイルがあればそちら)。
   --vehicle-profile <パス>    車両の灯火の指定のファイルを足します (何度でも)。BveShadow.user.txt は V4、BveShadow.Vehicle*.txt は V1、
-                             Presets フォルダーのファイルは V0、ほかは V2 (BveShadow.Vehicles) として読みます。
+                             Presets フォルダーのファイルは V0 (同じ名前のプリセットの代わり)、ほかは V2 (BveShadow.Vehicles) として読みます。
   --vehicle-out <フォルダー>  パネルの部品の表 (CSV) と、指定の無い車両の下書きを書きます。
   --x86                      入口の ATS を Ats32 (Ats) で選びます (既定は BVE 6 と同じ Ats64)。";
 

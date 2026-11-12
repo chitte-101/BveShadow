@@ -149,37 +149,106 @@ namespace BveShadow.Core.Vehicles
                             break;
                         }
                     }
-                    if (disk is null)
-                    {
-                        refs.Add(new VehicleFileRef(Path.Combine(directory, preset.FileName), preset));
-                        continue;
-                    }
-
-                    string shown = PresetFolderName + "\\" + Path.GetFileName(disk);
-                    byte[] bytes = null;
-                    try
-                    {
-                        bytes = File.ReadAllBytes(disk);
-                    }
-                    catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
-                    {
-                        // 読めないファイルも、同梱の代わりに置いたものとして扱います (読むときに「ファイルを読めませんでした」と知らせます)。
-                    }
-                    if (bytes != null && BuiltInPresets.IsBlank(bytes))
-                    {
-                        notes?.Add($"{shown} が空なので、同梱のプリセット {preset.FileName} を使いません。");
-                        continue;
-                    }
-                    bool same = bytes != null && string.Equals(BuiltInPresets.HashOf(bytes), preset.Sha256, StringComparison.Ordinal);
-                    notes?.Add($"同梱のプリセット {preset.FileName} の代わりに {shown} を使います{(same ? " (中身は同梱と同じです)" : "")}。");
-                    refs.Add(new VehicleFileRef(disk, VehicleLayer.V0Preset));
+                    VehicleFileRef chosen = disk is null
+                        ? new VehicleFileRef(Path.Combine(directory, preset.FileName), preset)
+                        : ChoosePreset(preset, Path.Combine(directory, preset.FileName), disk, PresetFolderName + "\\" + Path.GetFileName(disk), notes);
+                    if (chosen != null) refs.Add(chosen);
                 }
             }
             foreach (string path in files)
                 if (!handled.Contains(Path.GetFileName(path))) refs.Add(new VehicleFileRef(path, VehicleLayer.V0Preset));
 
-            refs.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(Path.GetFileName(a.Path), Path.GetFileName(b.Path)));
+            SortByName(refs);
             found.AddRange(refs);
+        }
+
+        private static void SortByName(List<VehicleFileRef> refs)
+            => refs.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(Path.GetFileName(a.Path), Path.GetFileName(b.Path)));
+
+        /// <summary>
+        /// 入れたプリセットと同じ名前のファイル (disk) があるときに、どちらを使うかを決めます。null はどちらも使わないことです。
+        /// 空のファイルならプリセットを使いません。中身 (改行の違いは見ません) が今の版か前の版の同梱のプリセットと同じなら、
+        /// BveShadow.dll に入っているほうを使います (前の版のコピーが残っていても、直したプリセットが効くように)。ほかは disk を使います。
+        /// </summary>
+        private static VehicleFileRef ChoosePreset(BuiltInPreset preset, string builtInPath, string disk, string shown, ICollection<string> notes)
+        {
+            byte[] bytes = null;
+            try
+            {
+                bytes = File.ReadAllBytes(disk);
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException || ex is ArgumentException || ex is NotSupportedException)
+            {
+                // 読めないファイルも、同梱の代わりに置いたものとして扱います (読むときに「ファイルを読めませんでした」と知らせます)。
+            }
+            if (bytes != null && BuiltInPresets.IsBlank(bytes))
+            {
+                notes?.Add($"{shown} が空なので、同梱のプリセット {preset.FileName} を使いません。");
+                return null;
+            }
+            if (bytes != null)
+            {
+                string content = BuiltInPresets.ContentHashOf(bytes);
+                if (string.Equals(content, preset.ContentHash, StringComparison.Ordinal))
+                {
+                    notes?.Add($"{shown} は同梱のプリセット {preset.FileName} と同じ中身なので、BveShadow.dll に入っているほうを使います。");
+                    return new VehicleFileRef(builtInPath, preset);
+                }
+                if (BuiltInPresets.IsShippedVersion(preset.FileName, content))
+                {
+                    notes?.Add($"{shown} は前の版の同梱のプリセットなので、BveShadow.dll に入っている新しい {preset.FileName} を使います。");
+                    return new VehicleFileRef(builtInPath, preset);
+                }
+            }
+            notes?.Add($"同梱のプリセット {preset.FileName} の代わりに {shown} を使います。");
+            return new VehicleFileRef(disk, VehicleLayer.V0Preset);
+        }
+
+        /// <summary>
+        /// FindFiles の結果 (found) に、Presets のファイルとして path を足します (RouteProfileCheck の --vehicle-profile)。
+        /// &lt;拡張&gt;\BveShadow.Vehicles\Presets に置いたときと同じく、同じ名前 (大文字と小文字を区別しない) の V0 を置き換えます。
+        /// 入れたプリセット (builtIns) と同じ名前なら、空のファイルはそのプリセットを使わないしるしで、同梱と同じ中身なら同梱を使います。
+        /// V0 はファイルの名前の順に並べ直します。
+        /// </summary>
+        public static void AddPresetFile(List<VehicleFileRef> found, string path, IReadOnlyList<BuiltInPreset> builtIns, ICollection<string> notes)
+        {
+            if (found is null || string.IsNullOrEmpty(path)) return;
+            string name = Path.GetFileName(path);
+            // V0 は FindFiles の結果の初めにまとまっています。いったん外して、並べ直してから初めに戻します。
+            var presets = new List<VehicleFileRef>();
+            string builtInPath = null;
+            for (int i = found.Count - 1; i >= 0; i--)
+            {
+                VehicleFileRef existing = found[i];
+                if (existing.Layer != VehicleLayer.V0Preset) continue;
+                found.RemoveAt(i);
+                if (string.Equals(Path.GetFileName(existing.Path), name, StringComparison.OrdinalIgnoreCase))
+                {
+                    if (existing.BuiltIn is null) notes?.Add($"{existing.Path} の代わりに {path} を使います。");
+                    else builtInPath = existing.Path;
+                    continue;
+                }
+                presets.Add(existing);
+            }
+
+            BuiltInPreset preset = null;
+            if (builtIns != null)
+            {
+                foreach (BuiltInPreset candidate in builtIns)
+                {
+                    if (candidate != null && string.Equals(candidate.FileName, name, StringComparison.OrdinalIgnoreCase))
+                    {
+                        preset = candidate;
+                        break;
+                    }
+                }
+            }
+            VehicleFileRef chosen = preset is null
+                ? new VehicleFileRef(path, VehicleLayer.V0Preset)
+                : ChoosePreset(preset, builtInPath ?? Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, preset.FileName), path, path, notes);
+            if (chosen != null) presets.Add(chosen);
+            SortByName(presets);
+            found.InsertRange(0, presets);
         }
 
         /// <summary>そのフォルダーの BveShadow.Vehicle.txt と、BveShadow.Vehicle.*.txt (名前の順) です。</summary>

@@ -15,7 +15,11 @@ namespace BveShadow.Core.Vehicles
             FileName = fileName;
             Bytes = bytes ?? new byte[0];
             Sha256 = BuiltInPresets.HashOf(Bytes);
+            ContentHash = BuiltInPresets.ContentHashOf(Bytes);
         }
+
+        /// <summary>改行を LF にそろえた中身の SHA-256 です (CRLF で取り出したコピーとも同じになります)。</summary>
+        public string ContentHash { get; }
 
         /// <summary>ファイルの名前です (C-ATS.txt など)。</summary>
         public string FileName { get; }
@@ -78,6 +82,62 @@ namespace BveShadow.Core.Vehicles
             }
             list.Sort((a, b) => StringComparer.OrdinalIgnoreCase.Compare(a.FileName, b.FileName));
             return list;
+        }
+
+        /// <summary>
+        /// これまでに配ったプリセットの中身の SHA-256 (ContentHashOf) です。今の版も入れます。
+        /// プリセットを直したら、新しい版の値を足してください (古い値は消しません)。
+        /// 前の版のコピーが &lt;拡張&gt;\BveShadow.Vehicles\Presets に残っていても、BveShadow.dll の新しいほうを使えるようにするためです。
+        /// </summary>
+        private static readonly Dictionary<string, string[]> ShippedContentHashes = new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["C-ATS.txt"] = new[]
+            {
+                "6d213bf41bf9c4129483a01996e24707f1f87ffc22a2e210ee7478a44755aacf", // e97be3b (車両の灯火の最初の版)
+                "53a962e87197e04a3d344c23d7bb1f7926c8a943d855881616ad1020dcb6f930", // c5356ef (BveShadow.dll に入れたときの説明)
+            },
+            ["keisei.txt"] = new[]
+            {
+                "95cc5b955c6843dbd477a309769dd96d5dbb15e5295e589a0a5768686ceb6985", // e97be3b
+                "f19295d80a2bee8adb9af50e030cdb7ec2cac1009fe6dfbe3869cede462bdc8b", // c5356ef
+            },
+        };
+
+        /// <summary>そのプリセットの、これまでに配った版の中身の SHA-256 です (古い順)。無ければ空です。</summary>
+        public static IReadOnlyList<string> ShippedVersionsOf(string fileName)
+        {
+            if (fileName != null && ShippedContentHashes.TryGetValue(fileName, out string[] hashes)) return hashes;
+            return new string[0];
+        }
+
+        /// <summary>中身 (contentHash は ContentHashOf の値) が、そのプリセットのこれまでに配ったどれかの版と同じかを返します。</summary>
+        public static bool IsShippedVersion(string fileName, string contentHash)
+        {
+            if (contentHash is null) return false;
+            foreach (string hash in ShippedVersionsOf(fileName))
+                if (string.Equals(hash, contentHash, StringComparison.Ordinal)) return true;
+            return false;
+        }
+
+        /// <summary>
+        /// 改行の CRLF を LF にそろえてから SHA-256 を返します (BOM はそのままです)。
+        /// git の取り出し方で改行が変わっても、同じ中身なら同じ値になります。
+        /// </summary>
+        public static string ContentHashOf(byte[] bytes)
+        {
+            if (bytes is null) return HashOf(null);
+            int crlf = 0;
+            for (int i = 0; i + 1 < bytes.Length; i++)
+                if (bytes[i] == 0x0D && bytes[i + 1] == 0x0A) crlf++;
+            if (crlf == 0) return HashOf(bytes);
+            var normalized = new byte[bytes.Length - crlf];
+            int n = 0;
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (bytes[i] == 0x0D && i + 1 < bytes.Length && bytes[i + 1] == 0x0A) continue;
+                normalized[n++] = bytes[i];
+            }
+            return HashOf(normalized);
         }
 
         /// <summary>SHA-256 を小文字の 16 進で返します。</summary>

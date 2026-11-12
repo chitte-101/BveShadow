@@ -108,14 +108,119 @@ namespace BveShadow.Tests
             Assert.Equal(VehicleLayer.V0Preset, found[1].Layer);
             Assert.Equal("同梱のプリセット keisei.txt の代わりに Presets\\KEISEI.txt を使います。", Assert.Single(notes));
 
-            // 中身が同梱と同じなら、そう書き足します。
+            // 中身が同梱と同じ (改行が LF でも CRLF でも) なら、BveShadow.dll に入っているほうを使います。
             File.Delete(Path.Combine(PresetFolder, "KEISEI.txt"));
-            File.Copy(Path.Combine(SamplePresetFolder, "C-ATS.txt"), Path.Combine(PresetFolder, "C-ATS.txt"));
-            notes.Clear();
-            found = VehicleCatalog.FindFiles(Vehicle, Extension, "on", notes, BuiltInPresets.Embedded);
-            Assert.Null(found[0].BuiltIn);
-            Assert.NotNull(found[1].BuiltIn);
-            Assert.Equal("同梱のプリセット C-ATS.txt の代わりに Presets\\C-ATS.txt を使います (中身は同梱と同じです)。", Assert.Single(notes));
+            byte[] sample = File.ReadAllBytes(Path.Combine(SamplePresetFolder, "C-ATS.txt"));
+            foreach (byte[] copy in new[] { sample, ToLf(sample), ToCrLf(sample) })
+            {
+                WritePreset("C-ATS.txt", copy);
+                notes.Clear();
+                found = VehicleCatalog.FindFiles(Vehicle, Extension, "on", notes, BuiltInPresets.Embedded);
+                Assert.All(found, f => Assert.NotNull(f.BuiltIn));
+                Assert.Equal(Path.Combine(PresetFolder, "C-ATS.txt"), found[0].Path);
+                Assert.Equal("Presets\\C-ATS.txt は同梱のプリセット C-ATS.txt と同じ中身なので、BveShadow.dll に入っているほうを使います。", Assert.Single(notes));
+            }
+        }
+
+        private static byte[] ToLf(byte[] bytes) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(bytes).Replace("\r\n", "\n"));
+
+        private static byte[] ToCrLf(byte[] bytes) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(ToLf(bytes)).Replace("\n", "\r\n"));
+
+        private static string OldPresetFolder => Path.Combine(AppContext.BaseDirectory, "Fixtures", "OldPresets", "e97be3b");
+
+        // 前の版のコピー (02d7c62 までの導入で Presets に置いたもの) が残っていても、BveShadow.dll の新しいプリセットを使います。
+        [Fact]
+        public void EarlierShippedCopyGivesWayToTheBuiltIn()
+        {
+            foreach (string name in new[] { "C-ATS.txt", "keisei.txt" })
+            {
+                byte[] old = File.ReadAllBytes(Path.Combine(OldPresetFolder, name));
+                BuiltInPreset preset = BuiltInPresets.Embedded.Single(p => p.FileName == name);
+                Assert.NotEqual(preset.ContentHash, BuiltInPresets.ContentHashOf(old));
+
+                // fixture は git の中身のまま (LF) です。導入したコピーは CRLF でした。
+                foreach (byte[] copy in new[] { old, ToCrLf(old) })
+                {
+                    WritePreset(name, copy);
+                    var notes = new List<string>();
+                    List<VehicleFileRef> found = VehicleCatalog.FindFiles(Vehicle, Extension, "on", notes, BuiltInPresets.Embedded);
+                    Assert.All(found, f => Assert.NotNull(f.BuiltIn));
+                    Assert.Equal($"Presets\\{name} は前の版の同梱のプリセットなので、BveShadow.dll に入っている新しい {name} を使います。", Assert.Single(notes));
+
+                    VehicleProfileFile file = VehicleCatalog.Load(found.Single(f => f.BuiltIn.FileName == name), out _);
+                    Assert.True(file.BuiltIn);
+                }
+
+                // 1 文字でも直したコピーは、今までどおり同梱の代わりに使います。
+                WritePreset(name, Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(old) + "\n// 直しました\n"));
+                var editedNotes = new List<string>();
+                List<VehicleFileRef> edited = VehicleCatalog.FindFiles(Vehicle, Extension, "on", editedNotes, BuiltInPresets.Embedded);
+                Assert.Null(edited.Single(f => Path.GetFileName(f.Path) == name).BuiltIn);
+                Assert.Equal($"同梱のプリセット {name} の代わりに Presets\\{name} を使います。", Assert.Single(editedNotes));
+                File.Delete(Path.Combine(PresetFolder, name));
+            }
+        }
+
+        // プリセットを直したら、配った版の表に新しい値を足すこと (足さないと、ここで落ちます)。
+        [Fact]
+        public void ShippedVersionsEndWithTheCurrentPresets()
+        {
+            foreach (BuiltInPreset preset in BuiltInPresets.Embedded)
+            {
+                IReadOnlyList<string> versions = BuiltInPresets.ShippedVersionsOf(preset.FileName);
+                Assert.Equal(preset.ContentHash, versions[versions.Count - 1]);
+                Assert.True(BuiltInPresets.IsShippedVersion(preset.FileName.ToUpperInvariant(), preset.ContentHash));
+                Assert.Equal(versions.Count, versions.Distinct().Count());
+            }
+            Assert.False(BuiltInPresets.IsShippedVersion("C-ATS.txt", BuiltInPresets.ContentHashOf(Encoding.UTF8.GetBytes("//"))));
+            Assert.Empty(BuiltInPresets.ShippedVersionsOf("D-ATS.txt"));
+            Assert.Equal(BuiltInPresets.ContentHashOf(Encoding.UTF8.GetBytes("a\nb\r")), BuiltInPresets.ContentHashOf(Encoding.UTF8.GetBytes("a\r\nb\r")));
+        }
+
+        // RouteProfileCheck の --vehicle-profile で Presets のファイルを渡したときも、BveShadow.dll と同じく名前で置き換えます。
+        [Fact]
+        public void PresetFileFromTheCommandLineReplacesTheSameNamedBuiltIn()
+        {
+            string elsewhere = Path.Combine(Root, "edit", "Presets");
+            Directory.CreateDirectory(elsewhere);
+            string user = Path.Combine(Extension, "BveShadow.user.txt");
+            Directory.CreateDirectory(Extension);
+            File.WriteAllBytes(user, Encoding.UTF8.GetBytes(VehicleHeader));
+
+            List<VehicleFileRef> Run(string name, byte[] bytes, List<string> notes)
+            {
+                string path = Path.Combine(elsewhere, name);
+                File.WriteAllBytes(path, bytes);
+                List<VehicleFileRef> found = VehicleCatalog.FindFiles(Vehicle, Extension, "on", notes, BuiltInPresets.Embedded);
+                VehicleCatalog.AddPresetFile(found, path, BuiltInPresets.Embedded, notes);
+                File.Delete(path);
+                return found;
+            }
+
+            // 直したコピーは同じ名前のプリセットの代わりで、2 つにはなりません。
+            var notes1 = new List<string>();
+            List<VehicleFileRef> edited = Run("keisei.txt", Encoding.UTF8.GetBytes(VehicleHeader + "Target{ AtsModule = \"keisei.dll\"; }\n"), notes1);
+            Assert.Equal(new[] { "C-ATS.txt", "keisei.txt", "BveShadow.user.txt" }, edited.Select(f => Path.GetFileName(f.Path)));
+            Assert.Equal(Path.Combine(elsewhere, "keisei.txt"), edited[1].Path);
+            Assert.Null(edited[1].BuiltIn);
+            Assert.Equal(VehicleLayer.V4User, edited[2].Layer);
+            Assert.Equal($"同梱のプリセット keisei.txt の代わりに {Path.Combine(elsewhere, "keisei.txt")} を使います。", Assert.Single(notes1));
+
+            // 空のファイルは、そのプリセットを使わないしるしです。
+            var notes2 = new List<string>();
+            List<VehicleFileRef> blank = Run("keisei.txt", new byte[] { 0xEF, 0xBB, 0xBF }, notes2);
+            Assert.Equal(new[] { "C-ATS.txt", "BveShadow.user.txt" }, blank.Select(f => Path.GetFileName(f.Path)));
+            Assert.Equal($"{Path.Combine(elsewhere, "keisei.txt")} が空なので、同梱のプリセット keisei.txt を使いません。", Assert.Single(notes2));
+
+            // 同梱と同じ中身なら同梱のまま、名前の違うファイルは名前の順に足します。
+            var notes3 = new List<string>();
+            List<VehicleFileRef> same = Run("c-ats.txt", File.ReadAllBytes(Path.Combine(SamplePresetFolder, "C-ATS.txt")), notes3);
+            Assert.All(same.Take(2), f => Assert.NotNull(f.BuiltIn));
+            Assert.Equal(Path.Combine(PresetFolder, "C-ATS.txt"), same[0].Path);
+            var notes4 = new List<string>();
+            List<VehicleFileRef> extra = Run("D-ATS.txt", Encoding.UTF8.GetBytes(VehicleHeader), notes4);
+            Assert.Equal(new[] { "C-ATS.txt", "D-ATS.txt", "keisei.txt", "BveShadow.user.txt" }, extra.Select(f => Path.GetFileName(f.Path)));
+            Assert.Empty(notes4);
         }
 
         // 4

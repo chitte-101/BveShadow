@@ -1,0 +1,33 @@
+﻿// =====================================================================
+//  同梱のプリセット: C-ATS (ゆにこん氏) を使う車両
+//    前照灯: ats45 (0 = ロー、1 = ハイ) に合わせる。消灯の状態は無いので、点けるかどうかは BveShadow が決める
+//    運転台: ats45 の部品のうち、画面の 25% 以上を覆う光の絵だけを隠す (VehiclePanelHide = auto のとき)
+//  当てるのは、md5 を確かめた C_ATS.dll の 2 つのビルドだけです。
+//  灯の位置は車両ごとに違うので書きません (BveShadow.ini の HeadlightHeight・HeadlightSpacing の 2 灯のまま)。
+//  このファイルは消しても直してもかまいません。
+// =====================================================================
+
+PluginHeader{
+    BveShadowVersion = 1.00;
+    PluginType = Vehicle;
+    PluginName = "C-ATS (ゆにこん氏) の前照灯";
+}
+
+Target{
+    AtsModule = "C_ATS.dll";
+    AtsModuleHash = "e1d0a625973f", "f0970f5dab5c";
+}
+
+// ConfirmFirst はプリセットの既定 (yes) のままです。0 がローなので、待たずにすぐ合わせます。
+HeadlightState{
+    Subject = ats45;
+    Low = 0;
+    High = 1;
+    BeamKey = L;
+}
+
+HidePanel "C-ATS の前照灯の光の絵"{
+    Subject = ats45;
+    Kind = DigitalNumber, PilotLamp;
+    Coverage = 25;
+}

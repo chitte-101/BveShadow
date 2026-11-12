@@ -1,0 +1,35 @@
+﻿// =====================================================================
+//  同梱のプリセット: 京成型 keisei.dll (NNN2 氏) を使う車両
+//    前照灯: ats213 (下向) と ats214 (上向) に合わせる。どちらも 0 なら消灯
+//    運転台: ats213・ats214 の部品のうち、画面の 25% 以上を覆う光の絵だけを隠す (VehiclePanelHide = auto のとき)
+//  当てるのは、ats213・ats214 の意味を確かめた車両が使っているビルドだけです
+//  (都営5500、京成3600 の 2 つ、京急600・京急1500、京急1000 (旧))。
+//  確かめていないビルドには当てません。ログに md5 を書くので、確かめたら車両の指定に同じ形で書けます。
+//  灯の位置は車両ごとに違うので書きません (BveShadow.ini の HeadlightHeight・HeadlightSpacing の 2 灯のまま)。
+//  このファイルは消しても直してもかまいません。
+// =====================================================================
+
+PluginHeader{
+    BveShadowVersion = 1.00;
+    PluginType = Vehicle;
+    PluginName = "京成型 keisei.dll (NNN2 氏) の前照灯";
+}
+
+Target{
+    AtsModule = "keisei.dll";
+    AtsModuleHash = "caaa35d9e70c", "3c713d1e59d2", "3586bc398ef2", "43739da38250", "11e7693c6581";
+}
+
+// ConfirmFirst はプリセットの既定 (yes) のままです。上向か下向の値を一度読むまでは、BveShadow の切り替えで描きます。
+HeadlightState{
+    Low = ats213;
+    High = ats214;
+    Default = Off;
+    BeamKey = E;
+}
+
+HidePanel "keisei.dll の前照灯の光の絵"{
+    Subject = ats213, ats214;
+    Kind = PilotLamp, DigitalNumber;
+    Coverage = 25;
+}
