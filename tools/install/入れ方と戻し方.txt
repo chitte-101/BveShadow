@@ -21,12 +21,16 @@ BveShadow.dll だけを入れる
 ・Full: BveShadow.dll、BveShadow.ini、BveShadow.rules.txt、BveShadow.README.md と、
   路線の見本 16 個 (BveShadow.Routes) を入れます。
   BveShadow.Routes にある自分のファイルはそのままです。
+  路線の見本と同じ名前のファイルは、前に配ったままのものだけを新しくします。自分で直したものは残します。
   前の版のまま置いてある車両のプリセット (BveShadow.Vehicles\Presets) は外します。BveShadow.dll に入っているからです。
   直したプリセットと、空にしたプリセットは残します。
 ・DllOnly: Extensions を BveShadow.dll だけにします。
-  BveShadow.ini、BveShadow.rules.txt、ログ、路線の見本、プリセットのコピーを外します。
-  BveShadow.Routes にある自分のファイルは残します。プリセットも残すときは -KeepPresets を付けます。
+  BveShadow.ini、BveShadow.rules.txt、ログ、前に配ったままの路線の見本、プリセットのコピーを外します。
+  BveShadow.Routes にある自分のファイルと、直した見本は残します。プリセットも残すときは -KeepPresets を付けます。
 ・diagnostics フォルダーと LoadedExtensions.xml は変えません。
+・Extensions\BveShadow\ の中に BveShadow.dll があるとき (zip の BveShadow フォルダーをそのまま入れたとき) は、
+  何も変えずに止まります。そのフォルダーを Extensions の外へ移してから実行してください。
+・途中で止まったときは、そこまでに入れたものを restore.ps1 で戻せます。戻すためのコマンドを出します。
 
 ■ 戻す
 
@@ -34,3 +38,5 @@ BveShadow.dll だけを入れる
 
 写しの場所は install.ps1 が最後に出します。
 入れる前のファイルに戻し、install.ps1 が入れたファイルと、あとでできたログ (前は無かったもの) を消します。
+今の BveShadow.log と BveShadow.previous.log は、消したり戻したりする前に、写しの場所の logs-before-restore に写します。
+install.ps1 を 2 回以上使ったときは、新しい写しから順に戻します。古い写しを先に渡すと、何も変えずに止まります。

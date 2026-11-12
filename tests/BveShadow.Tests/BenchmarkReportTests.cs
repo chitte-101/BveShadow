@@ -135,6 +135,46 @@ namespace BveShadow.Tests
             Assert.Null(BenchmarkReport.Recommend(new List<LevelResult>()));
         }
 
+        /// <summary>
+        /// 画質による差が揺れの中にある PC で、「低」がぎりぎりなのに「中」だけ余裕に出ても、「中」はすすめません。
+        /// おすすめ、その下の文、「BveShadow の目安」が食い違わないようにします。
+        /// </summary>
+        [Fact]
+        public void RecommendStopsAtTheFirstLevelWithoutRoom()
+        {
+            double budget = SystemRequirements.BudgetMs;
+            List<LevelResult> borderline = Results(budget + 0.08, budget - 0.07, budget + 0.5, budget + 1);
+            Assert.Equal(FrameRoom.Tight, borderline[0].Room);
+            Assert.Equal(FrameRoom.Plenty, borderline[1].Room);
+            Assert.Equal("low", BenchmarkReport.Recommend(borderline));
+            Assert.Contains("ぎりぎり", BenchmarkReport.RecommendNote(borderline));
+            Assert.Equal(SpecTier.BelowMinimum, BenchmarkReport.MeasuredTier(borderline));
+
+            // 「低」と「中」に余裕があり、「高」がぎりぎりで「最高」だけ余裕に出たときは「中」です。
+            Assert.Equal("medium", BenchmarkReport.Recommend(Results(2, 2.1, budget + 0.1, budget - 0.1)));
+            // 「中」に余裕があれば、測った速さの判定は推奨で、おすすめも「中」以上です。
+            Assert.Equal(SpecTier.Recommended, BenchmarkReport.MeasuredTier(Results(2, 2.1, budget + 0.1, budget - 0.1)));
+        }
+
+        /// <summary>fps の目安: BVE が影のほかに 1 フレームの 3/4 を使って 60 fps で動く場面に、影の時間を足します。</summary>
+        [Fact]
+        public void ExpectedFpsFollowsTheBudget()
+        {
+            double budget = SystemRequirements.BudgetMs;
+            Assert.Equal(60.0, BenchmarkReport.ExpectedFps(1.0), 9);
+            Assert.Equal(60.0, BenchmarkReport.ExpectedFps(budget), 6);
+            Assert.True(BenchmarkReport.ExpectedFps(budget + 0.5) < 60.0);
+            Assert.Equal(1000.0 / (1000.0 / 60.0 - budget + 8.0), BenchmarkReport.ExpectedFps(8.0), 9);
+            Assert.True(double.IsNaN(BenchmarkReport.ExpectedFps(double.NaN)));
+            Assert.Equal("60 fps", BenchmarkReport.FpsText(2.4));
+            Assert.Equal("約 48 fps", BenchmarkReport.FpsText(8.3));
+            Assert.Equal("-", BenchmarkReport.FpsText(double.NaN));
+            // 余裕あり (BudgetMs まで) は 60 fps、それより重ければ 60 fps より下です。
+            foreach (double ms in new[] { 0.5, 2.0, 3.9, budget + 0.2, 6.0, 9.0, 20.0 })
+                Assert.Equal(BenchmarkReport.RoomOf(ms) == FrameRoom.Plenty, BenchmarkReport.FpsText(ms) == "60 fps");
+            Assert.Contains("fps の目安 (画質ごと): 低 60 fps、中 60 fps、高 60 fps、最高 約 ", BenchmarkReport.Details(Pc(), SystemRequirements.Evaluate(Pc()), Results(1, 2, 3, 8), 1920, 1080, "0.1.9", 60));
+        }
+
         [Fact]
         public void RecommendNoteDependsOnLow()
         {

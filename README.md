@@ -25,7 +25,11 @@ BveShadow.dll だけを置いたときはログを書きません。不具合を
 
 この入れ方では、同じフォルダーに `BveShadow.log` を書きます。次に起動したときは、前のログを `BveShadow.previous.log` に残します。
 
-`BveShadow.dll` は 1 つだけにしてください。DLL だけを入れたあとで `BveShadow` フォルダーを入れるときは、`Extensions` に直に置いた `BveShadow.dll` を消します。
+`BveShadow.dll` は 1 つだけにしてください。DLL だけを入れたあとで `BveShadow` フォルダーを入れるときは、次のようにします。
+
+1. `Extensions` に直に置いた `BveShadow.dll` を消します。
+2. `Extensions` に `BveShadow.Routes` や `BveShadow.Vehicles` のフォルダー、`BveShadow.user.txt` があれば、`Extensions\BveShadow\` の中へ移します。BveShadow は `BveShadow.dll` と同じフォルダーにあるものだけを読むので、移さないと使われません。
+3. `Extensions` に残った `BveShadow.log` と `BveShadow.previous.log` は、要らなければ消して構いません。
 
 ### 入れたあと
 
@@ -56,21 +60,31 @@ BveShadow.dll だけを置いたときはログを書きません。不具合を
 
 ### 起動したときの知らせ
 
-BveShadow は BVE を起動するたびに、この PC の GPU・VRAM・CPU・メモリを調べます。調べた結果はファイルに書きません。
+BveShadow は BVE を起動するたびに、この PC の GPU・VRAM・CPU・メモリを調べます。DLL だけを入れたときは、調べた結果をファイルに書きません (「ログを保存」を押したときはログに入ります)。すべてを入れたとき (`BveShadow.ini` があるとき) は、`BveShadow.log` に 1 行書きます。GPU・CPU・メモリの大きさと Windows の版が入ります。状況の記録 (`scene.txt`) を取ったときは、そこにも書きます。
 
-- **目安に届かないとき:** 最初のシナリオを開いたときに、BVE の読み込みエラーの一覧に知らせが 1 回出ます。調べた PC の様子と、足りないものが書いてあります。影の画質は「低」で始まります。一時停止の画面の「影の画質」で上げられます。
+- **目安に届かないとき:** 最初のシナリオを開いたときに、BVE の読み込みエラーの一覧に知らせが 1 回出ます。調べた PC の様子と、足りないものが書いてあります。影の画質は「低」で始まります。一時停止の画面の「影の画質」で上げられますが、BVE を閉じると戻り、次に起動したときはまた「低」で始まります。
 - **影を出せない GPU のとき:** 無いもの (シェーダー 3.0 など) を知らせ、影を切ります。BVE はそのまま動きます。
 - 目安を満たすときと、GPU を見分けられないときは、何も出ません。
 
 知らせが出たときは、次のようにします。
 
 1. そのまま運転して、重くなければそれで構いません。
-2. 合う画質を調べるときは、BVE を閉じてから [BveShadowBenchmark.exe](#bveshadowbenchmarkexe-で合う画質を調べる) を使います。出た「おすすめの画質」を、一時停止の画面の「影の画質」で選びます。
+2. 合う画質を調べるときは、BVE を閉じてから [BveShadowBenchmark.exe](#bveshadowbenchmarkexe-で合う画質を調べる) を使います。出た「おすすめの画質」を、一時停止の画面の「影の画質」で選びます。次の起動でも使うときは、下の `SpecCheck = notice` を使います。
 3. 重くて運転しにくいときは、`Ctrl+S` で影を切れます。
 
 一時停止の画面の最初のページにも、「影の画質」のすぐ下の「この PC」の行で同じことが出ます (BVE Visual Tool の新しい版のとき)。
 
-`BveShadow.ini` の `Quality` に `medium` 以外を書いているときと、`Cascades` や `AoDistance` など画質で決まる項目を書いているときは、画質を「低」にせず、選んだままにします。知らせを出したくないときは `SpecCheck = off` にします。
+`BveShadow.ini` の `Quality` に `medium` 以外を書いているときと、`Cascades` や `AoDistance` など画質で決まる項目を書いているときは、画質を「低」にせず、選んだままにします。
+
+上げた画質を次の起動でも使うときは、`BveShadow.ini` で `SpecCheck = notice` にし、`Quality` に使う画質 (`low` / `medium` / `high` / `ultra`) を書きます。知らせは出ますが、画質は「低」にしません。知らせも出したくないときは `SpecCheck = off` にします。
+
+- すべてを入れたときは、`Extensions\BveShadow\BveShadow.ini` の `SpecCheck` と `Quality` の行を書き換えます。
+- DLL だけを入れたときは、`BveShadow.dll` と同じフォルダーに、次の 2 行だけを書いた `BveShadow.ini` を作ります。書いていない項目は初期値のままです。ini を置くと、BveShadow は `BveShadow.log` を書くようになります。
+
+```ini
+SpecCheck = notice
+Quality = medium
+```
 
 ### BveShadowBenchmark.exe で合う画質を調べる
 
@@ -82,13 +96,15 @@ BVE を起動せずに、BveShadow と同じ描画で、影の重さを画質ご
 2. 「はかる」を押します。1 分ほど、画質ごとに昼と夜をはかります。
 3. いちばん上の「おすすめの画質」を、BVE の一時停止の画面の「影の画質」で選びます。
 
-- 表には、画質ごとに 1 フレームに増える時間と、60 fps のときの様子 (余裕があります・ぎりぎりです・足りません) が出ます。影に使う時間が 4.2 ms までなら余裕あり、8.3 ms までならぎりぎりです。
+- 表には、画質ごとに 1 フレームに増える時間、fps の目安、60 fps のときの様子 (余裕があります・ぎりぎりです・足りません) が出ます。影に使う時間が 4.2 ms までなら余裕あり、8.3 ms までならぎりぎりです。
+- fps の目安は、BVE が影のほかに 1 フレームのうち 12.5 ms を使って 60 fps で動く場面に、はかった影の時間を足したときの fps です。路線や車両で BVE の重さは変わるので、目安として見てください。
+- おすすめの画質は、「低」から順に見て、余裕のある画質が続くうちの一番高いものです。
 - 「BveShadow の目安」に、はかった速さが推奨と最低限のどちらに届くかが出ます。
 - 不具合を知らせるときは、「この 1 行を写してください」の行を「コピー」で写して、知らせに貼ってください。PC の様子とはかった結果が 1 行に入っています。
 - 「くわしく」を押すと、GPU と CPU の平均と 95 パーセンタイルの時間がすべて出ます。
 - ファイルは何も書きません。「結果を保存」を押したときだけ、選んだ所にテキストで保存します。
 - はかるのは、画面の大きさ (1920×1080 より大きい画面では 1920×1080) と、配布の `BveShadow.ini` と同じ初期値です。自分の `BveShadow.ini` の値は使いません。
-- BVE を入れた PC で使います (BVE と一緒に入る SlimDX Runtime を使います)。BveEX の DLL は要りません。
+- BVE Trainsim 6 を入れた PC で使います (BVE 6 と一緒に入る 64 ビットの SlimDX Runtime を使います)。BVE 5.8 だけを入れた PC では動きません。BveEX の DLL は要りません。
 - GPU が 2 つあるノート PC では、Windows の設定 (システム > ディスプレイ > グラフィック) で、`BveShadowBenchmark.exe` を `BveTs.exe` と同じ GPU にしてからはかってください。
 
 ## 運転中の設定
@@ -140,7 +156,7 @@ TS HUD を入れていれば TS HUD の一時停止メニューの「BVE Visual 
 | `RouteLight` | `1` | 路線の指定の明るさの補正 (`Exposure`・向きの無い光 `FlatLight`) の効き (0〜1) |
 | `RouteProfileKey` | `none` | 運転中に路線の指定を入り切りするキー (見比べ用)。例: `Ctrl+Shift+R` |
 | `RouteDebug` | `false` | 路線の指定を書く人のための調査。区間の出入りのログ、ストラクチャーと材質の一覧 (`diagnostics\structures-日時.csv`)、地下で光源に指定していない灯りらしい材質の知らせを出し、路線の指定の警告も BVE の読み込みエラーの一覧に出します |
-| `SpecCheck` | `auto` | 起動時に PC の様子を調べるか (`auto` / `off`)。影を出せない GPU では影を切り、目安に届かない PC では影の画質を「低」で始めて、BVE の読み込みエラーの一覧に 1 回知らせます。`Quality` に `medium` 以外を書いているときと、画質で決まる項目 (`Cascades`・`AoDistance` など) を書いているときは、選んだ設定のままです ([起動したときの知らせ](#起動したときの知らせ)) |
+| `SpecCheck` | `auto` | 起動時に PC の様子を調べるか (`auto` / `notice` / `off`)。`auto` では、影を出せない GPU では影を切り、目安に届かない PC では影の画質を「低」で始めて、BVE の読み込みエラーの一覧に 1 回知らせます。`Quality` に `medium` 以外を書いているときと、画質で決まる項目 (`Cascades`・`AoDistance` など) を書いているときは、選んだ設定のままです。`notice` では知らせだけを出し、画質は `Quality` のまま始めます。`off` では調べません ([起動したときの知らせ](#起動したときの知らせ)) |
 | `IniVersion` | ひな形は `2` | ひな形の版。版の無い古いひな形では、`TunnelLighting = route` と `TunnelAmbient = 0.35` をひな形のままの値とみなして `auto` として読み、ログに 1 回知らせます。`route` や `0.35` に固定したいときは `IniVersion = 2` を書きます |
 | `StationLength` | `210` | 駅とみなす範囲の長さ [m]。停止位置から手前へ測ります |
 | `StationFade` | `120` | 駅の範囲の前後で、路線の光と暗いトンネルを切り替える長さ [m] |

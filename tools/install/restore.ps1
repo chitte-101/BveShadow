@@ -4,13 +4,18 @@ install.ps1 で入れる前の状態に戻します。BVE は起動しません�
   powershell -NoProfile -ExecutionPolicy Bypass -File restore.ps1 <写しのフォルダー>
 
 写しのフォルダーは install.ps1 が最後に出したもの (BveEx\2.0\_Release202611Backup\<日時>-next) です。
+install.ps1 が途中で止まったときも、そのとき出したフォルダーで戻せます。
 install.ps1 が入れたファイルと、そのあとにできた BveShadow.log / BveShadow.previous.log のうち前に無かったものを消し、
-写しの BveShadow* を元の場所に戻します。LoadedExtensions.xml が変わっていれば写しのものに戻します
-(今のものは写しのフォルダーに LoadedExtensions.before-restore.xml として残します)。
+写しの BveShadow* を元の場所に戻します。今の BveShadow.log / BveShadow.previous.log は、消したり戻したりする前に
+写しのフォルダーの logs-before-restore に写します (不具合を知らせるために保存したログを失わないためです)。
+LoadedExtensions.xml が変わっていれば写しのものに戻します (今のものは写しのフォルダーに LoadedExtensions.before-restore.xml として残します)。
+install.ps1 を 2 回以上使ったときは、新しい写しから順に戻します。古い写しを先に渡すと、何も変えずに止まります。
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Backup,
+    # このあとの写しがまだ戻されていなくても、この写しに戻します。ふだんは使いません。
+    [switch]$Force,
     # 試験用です。写しの info.txt にある Extensions がふだんのフォルダーのときは使えません。
     [switch]$IgnoreRunningBve
 )
@@ -26,10 +31,40 @@ $saved = Join-Path $Backup 'files'
 if (-not (Test-Path -LiteralPath $info) -or -not (Test-Path -LiteralPath $beforeFile) -or -not (Test-Path -LiteralPath $saved)) {
     throw "install.ps1 の写しのフォルダーではありません: $Backup"
 }
-$Ext = $null
-foreach ($line in [IO.File]::ReadAllLines($info)) { if ($line -like 'extensions *') { $Ext = $line.Substring(11) } }
+function Read-Info([string]$path) {
+    $result = @{ Extensions = $null; Date = $null; Restored = $false; Done = $false }
+    foreach ($line in [IO.File]::ReadAllLines($path)) {
+        if ($line -like 'extensions *') { $result.Extensions = $line.Substring(11) }
+        elseif ($line -like 'date *') { $result.Date = $line.Substring(5) }
+        elseif ($line -like 'restored *') { $result.Restored = $true }
+        elseif ($line -eq 'state done') { $result.Done = $true }
+    }
+    return $result
+}
+$me = Read-Info $info
+$Ext = $me.Extensions
 if (-not $Ext -or -not (Test-Path -LiteralPath $Ext -PathType Container)) { throw "Extensions フォルダーがありません: $Ext" }
 $BveExRoot = Split-Path -Parent $Ext
+
+# この写しのあとに、同じ Extensions へ install.ps1 で入れて、まだ戻していない写しがあれば止めます (新しいものから戻します)。
+if (-not $Force -and $me.Date) {
+    $newer = @()
+    foreach ($dir in @(Get-ChildItem -LiteralPath (Split-Path -Parent $Backup) -Directory -Force)) {
+        if ([string]::Equals($dir.FullName.TrimEnd('\'), $Backup, [StringComparison]::OrdinalIgnoreCase)) { continue }
+        $otherInfo = Join-Path $dir.FullName 'info.txt'
+        if (-not (Test-Path -LiteralPath $otherInfo)) { continue }
+        $other = Read-Info $otherInfo
+        if ($other.Restored -or -not $other.Date) { continue }
+        if (-not [string]::Equals(($other.Extensions + '').TrimEnd('\'), $Ext.TrimEnd('\'), [StringComparison]::OrdinalIgnoreCase)) { continue }
+        if ([string]::CompareOrdinal($other.Date, $me.Date) -gt 0) { $newer += [pscustomobject]@{ Path = $dir.FullName; Date = $other.Date } }
+    }
+    if ($newer.Count -gt 0) {
+        $list = ($newer | Sort-Object Date -Descending | ForEach-Object { '  ' + $_.Path }) -join [Environment]::NewLine
+        throw ("この写しのあとにも install.ps1 で入れていて、まだ戻していない写しがあります。何も変えずに止めました。" +
+            "新しいものから順に、次の写しを先に戻してください:" + [Environment]::NewLine + $list)
+    }
+}
+if (-not $me.Done) { Say 'この写しは、install.ps1 が途中で止まったときのものです。入れる前の状態に戻します。' }
 
 if ($IgnoreRunningBve -and [string]::Equals($Ext.TrimEnd('\'), $DefaultExt, [StringComparison]::OrdinalIgnoreCase)) {
     throw '-IgnoreRunningBve は試験用のフォルダーにだけ使えます。'
@@ -50,6 +85,16 @@ $installed = @()
 if (Test-Path -LiteralPath $installedFile) { $installed = @([IO.File]::ReadAllLines($installedFile) | Where-Object { $_ }) }
 
 Say "戻します: $Ext"
+# 今のログを先に写します。入れたあとに「ログを保存」などで書いたログを、消したり古いもので上書きしたりして失わないためです。
+foreach ($log in @('BveShadow.log', 'BveShadow.previous.log')) {
+    $path = Join-Path $Ext $log
+    if (Test-Path -LiteralPath $path -PathType Leaf) {
+        $keep = Join-Path $Backup 'logs-before-restore'
+        if (-not (Test-Path -LiteralPath $keep)) { New-Item -ItemType Directory -Path $keep -Force | Out-Null }
+        Copy-Item -LiteralPath $path -Destination (Join-Path $keep $log) -Force
+        Say "  今のログを写しました: $(Join-Path $keep $log)"
+    }
+}
 # install.ps1 が入れたもの、そのあと BveShadow が書いたログで、前に無かったものを消します。
 foreach ($rel in ($installed + @('BveShadow.log', 'BveShadow.previous.log'))) {
     if ($beforeFiles.Contains($rel)) { continue }
@@ -95,4 +140,5 @@ if (Test-Path -LiteralPath $savedXml) {
         Say '  戻しました: LoadedExtensions.xml'
     }
 }
+[IO.File]::AppendAllLines($info, [string[]]@("restored $(Get-Date -Format s)"), (New-Object Text.UTF8Encoding $true))
 Say '終わりました。'

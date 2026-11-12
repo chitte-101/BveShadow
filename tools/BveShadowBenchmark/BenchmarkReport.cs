@@ -115,23 +115,52 @@ namespace BveShadowBenchmark
         }
 
         /// <summary>
-        /// おすすめの画質です。余裕のある画質のうち一番高いものです。どれも余裕が無ければ「低」にします。
-        /// 測っていない画質は飛ばします。何も測っていないときと、GPU の時間をどの画質でも測れなかったときは null です。
+        /// おすすめの画質です。「低」から順に上がり、余裕のある画質が続く間の一番高いものです。
+        /// 途中に余裕の無い画質があれば、その上の画質は (測った値に余裕があっても) 選びません。測った差は小さく、
+        /// 揺れで上の画質だけ速く出ることがあるので、「低」でぎりぎりなのに「中」をすすめることはしません。
+        /// どれも余裕が無ければ「低」にします。測っていない画質は飛ばします。何も測っていないときと、
+        /// GPU の時間をどの画質でも測れなかったときは null です。
         /// </summary>
         public static string Recommend(IList<LevelResult> results)
         {
             if (results is null || results.Count == 0) return null;
             string best = null;
             bool measured = false;
+            bool blocked = false;
             foreach (string quality in Qualities)
             {
                 LevelResult result = Find(results, quality);
                 if (result is null || result.Room == FrameRoom.Unknown) continue;
                 measured = true;
-                if (result.Room == FrameRoom.Plenty) best = quality;
+                if (result.Room != FrameRoom.Plenty) blocked = true;
+                else if (!blocked) best = quality;
             }
             if (!measured) return null;
             return best ?? SystemRequirements.LowQuality;
+        }
+
+        /// <summary>1 フレームの長さ [ms] です (60 fps)。</summary>
+        public static double FrameMs => 1000.0 / 60.0;
+
+        /// <summary>
+        /// 影を入れたときの fps の目安です。BVE が影のほかに 1 フレームの 3/4 (FrameMs - BudgetMs) を使う、
+        /// 60 fps で動く場面を考えます。影の時間が BudgetMs までなら 60 です。測っていなければ NaN です。
+        /// </summary>
+        public static double ExpectedFps(double costMs)
+        {
+            if (double.IsNaN(costMs)) return double.NaN;
+            double frame = FrameMs - SystemRequirements.BudgetMs + Math.Max(0, costMs);
+            return Math.Min(60.0, 1000.0 / frame);
+        }
+
+        /// <summary>fps の目安の表示です (「60 fps」か「約 52 fps」)。測っていなければ「-」です。</summary>
+        public static string FpsText(double costMs)
+        {
+            double fps = ExpectedFps(costMs);
+            if (double.IsNaN(fps)) return "-";
+            if (costMs <= SystemRequirements.BudgetMs) return "60 fps";
+            // 余裕の無い画質は、切り捨てて 59 以下で出します (「ぎりぎり」の隣に 60 と出さないように)。
+            return "約 " + Math.Min(59.0, Math.Floor(fps)).ToString("0", CultureInfo.InvariantCulture) + " fps";
         }
 
         /// <summary>おすすめの画質の表示です。決められないときは「分かりません」です。</summary>
@@ -257,6 +286,19 @@ namespace BveShadowBenchmark
                 text.Append(nl);
                 text.Append("目安: 60 fps の 1 フレーム (16.7 ms) のうち、影に ").Append(Ms(SystemRequirements.BudgetMs))
                     .Append(" までなら余裕あり、").Append(Ms(TightLimitMs)).Append(" までならぎりぎり").Append(nl);
+                text.Append("fps の目安: BVE が影のほかに ").Append(Ms(FrameMs - SystemRequirements.BudgetMs))
+                    .Append(" を使って 60 fps で動く場面に、影の時間を足したときの fps").Append(nl);
+                text.Append("fps の目安 (画質ごと): ");
+                bool firstFps = true;
+                foreach (string quality in Qualities)
+                {
+                    LevelResult result = Find(results, quality);
+                    if (result is null) continue;
+                    if (!firstFps) text.Append("、");
+                    firstFps = false;
+                    text.Append(SystemRequirements.QualityLabel(quality)).Append(' ').Append(FpsText(result.CostMs));
+                }
+                text.Append(nl);
                 text.Append("測った速さの判定: ").Append(MeasuredTierText(MeasuredTier(results))).Append(nl);
                 text.Append("おすすめの画質: ").Append(RecommendLabel(results)).Append(nl);
                 if (Recommend(results) is null) text.Append("GPU の時間: 測れませんでした (ドライバーが Direct3D 9 の時刻の問い合わせを使えません)").Append(nl);

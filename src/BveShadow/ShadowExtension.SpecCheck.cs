@@ -13,7 +13,7 @@ namespace BveShadow
     /// - 最初のシナリオの読み込み: 調べ終えるのを最大 3 秒待ち、知らせることがあれば BVE の読み込みエラーの一覧に 1 回出します。
     /// 影を出せない GPU では、この起動の間は影を切ります。目安に届かない PC では、画質を「低」で始めます
     /// (BveShadow.ini で medium 以外を選んでいるとき、画質がまとめて決める項目 (Cascades など) を ini に書いているとき、
-    /// 運転中に画質を選んだあとは、そのままにします)。
+    /// SpecCheck = notice のとき、運転中に画質を選んだあとは、そのままにします)。
     /// </summary>
     internal sealed partial class ShadowExtension
     {
@@ -98,8 +98,9 @@ namespace BveShadow
             }
             else if (SpecResult.Tier == SpecTier.BelowMinimum)
             {
-                SpecStartedQuality = SystemRequirements.StartQuality(SpecResult.Tier, FileSettings.Quality, QualityChosenAtRuntime(),
-                    SystemRequirements.SetsQualityKeys(FileSettings));
+                SpecStartedQuality = FileSettings.SpecCheck == "notice" ? null
+                    : SystemRequirements.StartQuality(SpecResult.Tier, FileSettings.Quality, QualityChosenAtRuntime(),
+                        SystemRequirements.SetsQualityKeys(FileSettings));
                 if (SpecStartedQuality != null)
                 {
                     // 一時停止の画面で選んだのと同じ、運転中の値にします。「設定ファイルの値に戻す」で ini の画質に戻ります。
@@ -111,7 +112,8 @@ namespace BveShadow
                     Log.Write("PC が目安に届きませんが、選んである影の画質のままにします。");
                 }
             }
-            SpecNotice = SystemRequirements.NoticeText(SpecResult, SpecStartedQuality, CurrentRaw("Quality"));
+            // BveShadowBenchmark.exe は 64 ビットの SlimDX (BVE Trainsim 6 と一緒に入るもの) で動きます。32 ビットの BVE 5.8 では、そう書き添えます。
+            SpecNotice = SystemRequirements.NoticeText(SpecResult, SpecStartedQuality, CurrentRaw("Quality"), Environment.Is64BitProcess);
         }
 
         /// <summary>運転中に画質を選んだかどうかです (まだ当てていない選択を含みます)。</summary>

@@ -26,6 +26,13 @@ New-Item -ItemType Directory -Path $pkg -Force | Out-Null
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $pkg
 $pkg = Join-Path $pkg 'BveShadow'
 $routeNames = @(Get-ChildItem -LiteralPath (Join-Path $pkg 'samples\BveShadow.Routes') -Filter '*.txt' | ForEach-Object { $_.Name })
+# The interim install's route samples (02d7c62), as the user has them.
+$oldZip = Join-Path $Work 'old-routes.zip'
+& git -C $Repo archive --format=zip -o $oldZip 02d7c62 samples/BveShadow.Routes
+if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
+$oldRoutes = Join-Path $Work 'old-routes'
+Expand-Archive -LiteralPath $oldZip -DestinationPath $oldRoutes
+$oldRoutes = Join-Path $oldRoutes 'samples\BveShadow.Routes'
 
 $script:failures = 0
 $script:checks = 0
@@ -44,7 +51,7 @@ function New-Fake([string]$name) {
         [IO.File]::WriteAllText((Join-Path $ext $f), "old $f", $utf8)
     }
     New-Item -ItemType Directory -Path (Join-Path $ext 'BveShadow.Routes') | Out-Null
-    foreach ($r in $routeNames) { [IO.File]::WriteAllText((Join-Path $ext "BveShadow.Routes\$r"), '', $utf8) }
+    foreach ($r in $routeNames) { Copy-Item -LiteralPath (Join-Path $oldRoutes $r) -Destination (Join-Path $ext "BveShadow.Routes\$r") }
     [IO.File]::WriteAllText((Join-Path $ext 'BveShadow.Routes\MyRoute.txt'), 'my own route file', $utf8)
     $presets = Join-Path $ext 'BveShadow.Vehicles\Presets'
     New-Item -ItemType Directory -Path $presets -Force | Out-Null
@@ -123,6 +130,9 @@ $root = New-Fake 'full-ini'
 $ext = Join-Path $root 'Extensions'
 Add-Content -LiteralPath "$ext\BveShadow.Vehicles\Presets\C-ATS.txt" -Value '; my edit'
 [IO.File]::WriteAllBytes("$ext\BveShadow.Vehicles\Presets\keisei.txt", [byte[]]@())
+$edited = Join-Path $ext "BveShadow.Routes\$($routeNames[0])"
+Add-Content -LiteralPath $edited -Value '; my route edit'
+$editedHash = Hash $edited
 $myIni = Join-Path $Work 'my.ini'
 [IO.File]::WriteAllText($myIni, "; my ini`r`nQuality = high`r`n")
 $original = Listing $root
@@ -130,6 +140,10 @@ $backup = Run-Install $root @('-Mode', 'Full', '-Ini', $myIni)
 Check ((Hash "$ext\BveShadow.ini") -eq (Hash $myIni)) 'ini is the -Ini file'
 Check (Test-Path "$ext\BveShadow.Vehicles\Presets\C-ATS.txt") 'edited preset kept'
 Check (Test-Path "$ext\BveShadow.Vehicles\Presets\keisei.txt") 'empty preset kept'
+Check ((Hash $edited) -eq $editedHash) 'edited route sample kept'
+$routesOk = $true
+foreach ($r in $routeNames[1..($routeNames.Count - 1)]) { if ((Hash "$ext\BveShadow.Routes\$r") -ne (Hash "$pkg\samples\BveShadow.Routes\$r")) { $routesOk = $false } }
+Check $routesOk 'the other route samples replaced'
 Run-Restore $backup
 Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'restore gives the original listing and contents'
 
@@ -146,6 +160,7 @@ Check (-not (Test-Path "$ext\BveShadow.Vehicles")) 'no Presets copies'
 [IO.File]::WriteAllText("$ext\BveShadow.log", 'saved log')
 Run-Restore $backup
 Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'restore gives the original listing and contents'
+Check ((Get-Content -LiteralPath "$backup\logs-before-restore\BveShadow.log" -Raw) -eq 'saved log') 'restore keeps a copy of the log written after the install'
 
 # --- Case 4: DllOnly -KeepPresets on a folder without logs and without BveShadow.Routes ---
 Write-Host 'Case 4: DllOnly -KeepPresets'
@@ -183,6 +198,85 @@ $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $install -Mode DllO
 Check ($LASTEXITCODE -ne 0) 'install refuses -Ini with DllOnly'
 $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $restore (Join-Path $Work 'pkg') -IgnoreRunningBve 2>&1
 Check ($LASTEXITCODE -ne 0) 'restore refuses a folder that is not a backup'
+
+# --- Case 7: install stops partway (a locked file); restore undoes it ---
+Write-Host 'Case 7: install stops partway'
+$root = New-Fake 'partial'
+$ext = Join-Path $root 'Extensions'
+$original = Listing $root
+# Others may read the file (the backup copies it) but not write it, so the copy over it fails after the dll and the ini are in.
+$lock = [IO.File]::Open("$ext\BveShadow.rules.txt", 'Open', 'Read', 'Read')
+try {
+    $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $install -Mode Full -Package $Package -BveExRoot $root -IgnoreRunningBve 2>&1
+    $code = $LASTEXITCODE
+}
+finally { $lock.Dispose() }
+$out | ForEach-Object { Write-Host "    | $_" }
+Check ($code -ne 0) 'install fails on the locked file'
+Check ((Hash "$ext\BveShadow.dll") -eq (Hash "$pkg\BveShadow.dll")) 'the dll was already replaced'
+$backups = @(Get-ChildItem -LiteralPath (Join-Path $root '_Release202611Backup') -Directory)
+Check ($backups.Count -eq 1) 'one backup folder'
+Check (@(Get-Content -LiteralPath "$($backups[0].FullName)\info.txt") -contains 'state started') 'info.txt is written before any change'
+Check ((($out | Out-String) -match 'restore\.ps1')) 'the failure message gives the restore command'
+$ErrorActionPreference = 'Stop'
+Run-Restore $backups[0].FullName
+Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'restore after a partial install gives the original listing and contents'
+
+# --- Case 8: -Ini is the BveShadow.ini already in Extensions ---
+Write-Host 'Case 8: Full -Ini <the current ini>'
+$root = New-Fake 'same-ini'
+$ext = Join-Path $root 'Extensions'
+$original = Listing $root
+$iniHash = Hash "$ext\BveShadow.ini"
+$backup = Run-Install $root @('-Mode', 'Full', '-Ini', "$ext\BveShadow.ini")
+Check ((Hash "$ext\BveShadow.ini") -eq $iniHash) 'the current ini is kept'
+Check ((Hash "$ext\BveShadow.rules.txt") -eq (Hash "$pkg\BveShadow.rules.txt")) 'the rest is installed'
+Run-Restore $backup
+Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'restore gives the original listing and contents'
+
+# --- Case 9: a README-style install in Extensions\BveShadow\ ---
+Write-Host 'Case 9: Extensions\BveShadow\BveShadow.dll'
+$root = New-Fake 'folder-install'
+$ext = Join-Path $root 'Extensions'
+New-Item -ItemType Directory -Path "$ext\BveShadow" | Out-Null
+[IO.File]::WriteAllText("$ext\BveShadow\BveShadow.dll", 'folder dll')
+[IO.File]::WriteAllText("$ext\BveShadow\BveShadow.ini", 'folder ini')
+$original = Listing $root
+$ErrorActionPreference = 'Continue'
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $install -Mode DllOnly -Package $Package -BveExRoot $root -IgnoreRunningBve 2>&1
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$out | ForEach-Object { Write-Host "    | $_" }
+Check ($code -ne 0) 'install refuses when Extensions\BveShadow holds a BveShadow.dll'
+Check (-not (Test-Path (Join-Path $root '_Release202611Backup'))) 'nothing written'
+Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'nothing changed'
+
+# --- Case 10: two installs; the older backup is refused until the newer one is restored ---
+Write-Host 'Case 10: DllOnly then Full, restore order'
+$root = New-Fake 'two-installs'
+$ext = Join-Path $root 'Extensions'
+$edited = Join-Path $ext "BveShadow.Routes\$($routeNames[0])"
+Add-Content -LiteralPath $edited -Value '; my route edit'
+$editedHash = Hash $edited
+$original = Listing $root
+$b1 = Run-Install $root @('-Mode', 'DllOnly')
+Check ((Hash $edited) -eq $editedHash) 'DllOnly keeps the edited route sample'
+$left = Ours $ext
+Check (($left -join ',') -eq "BveShadow.dll,BveShadow.Routes\$($routeNames[0]),BveShadow.Routes\MyRoute.txt") "DllOnly leaves the dll, the edited sample and the own route file ($($left -join ', '))"
+$b2 = Run-Install $root @('-Mode', 'Full')
+Check ($b1 -ne $b2) 'two backup folders'
+Check ((Hash $edited) -eq $editedHash) 'Full keeps the edited route sample'
+$afterB2 = Listing $root
+$ErrorActionPreference = 'Continue'
+$out = & powershell -NoProfile -ExecutionPolicy Bypass -File $restore $b1 -IgnoreRunningBve 2>&1
+$code = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+$out | ForEach-Object { Write-Host "    | $_" }
+Check ($code -ne 0) 'restore refuses the older backup first'
+Check ((Compare-Object @($afterB2) @(Listing $root)) -eq $null) 'the refused restore changed nothing'
+Run-Restore $b2
+Run-Restore $b1
+Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'newest-first restore gives the original listing and contents'
 
 Write-Host ''
 Write-Host "$($script:checks) checks, $($script:failures) failed"

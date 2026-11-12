@@ -498,6 +498,13 @@ namespace BveShadow.Core
         /// startedQuality は「低」で始めたときの画質、keptQuality は利用者の選んだ画質のままにしたときの画質です。
         /// </summary>
         public static string NoticeText(SpecVerdict verdict, string startedQuality, string keptQuality)
+            => NoticeText(verdict, startedQuality, keptQuality, true);
+
+        /// <summary>
+        /// 知らせの文です。benchmarkRuns は BveShadowBenchmark.exe がこの BVE と同じ PC で動くと見込めるかどうかです
+        /// (道具は 64 ビットで、BVE Trainsim 6 と一緒に入る SlimDX を使います。32 ビットの BVE 5.8 では偽を渡します)。
+        /// </summary>
+        public static string NoticeText(SpecVerdict verdict, string startedQuality, string keptQuality, bool benchmarkRuns)
         {
             if (verdict is null) return null;
             if (verdict.Tier == SpecTier.Unsupported)
@@ -506,9 +513,12 @@ namespace BveShadow.Core
 
             string head = $"この PC は BveShadow の目安に届きません。足りないもの: {string.Join("、", verdict.Short)}。";
             string action = startedQuality != null
-                ? $"影の画質を「{QualityLabel(startedQuality)}」で始めました。一時停止の画面で変えられます。"
+                ? $"影の画質を「{QualityLabel(startedQuality)}」で始めました。一時停止の画面で変えられます。上げた画質は、BVE を閉じると「{QualityLabel(startedQuality)}」に戻ります (そのままにする方法は README の「起動したときの知らせ」にあります)。"
                 : $"影の画質は選んだまま (「{QualityLabel(keptQuality)}」) にしています。";
-            return head + action + $"合う画質は、BveShadow の zip の {BenchmarkToolFolder} フォルダーにある {BenchmarkToolName} で調べられます。";
+            string tool = benchmarkRuns
+                ? $"合う画質は、BveShadow の zip の {BenchmarkToolFolder} フォルダーにある {BenchmarkToolName} で調べられます。"
+                : $"合う画質は、BveShadow の zip の {BenchmarkToolFolder} フォルダーにある {BenchmarkToolName} で調べられます (BVE Trainsim 6 を入れた PC で動きます)。";
+            return head + action + tool;
         }
 
         /// <summary>一時停止の画面の「この PC」の行に出す短い文です。知らせることが無ければ null です。</summary>

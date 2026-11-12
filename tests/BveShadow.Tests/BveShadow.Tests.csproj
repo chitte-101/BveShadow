@@ -20,6 +20,7 @@
     <!-- 道具の測れなかったときの文と、配布の zip の中の道具の場所 (起動時の知らせが書くもの) を、ソースを読んで確かめるためです。 -->
     <None Include="..\..\tools\BveShadowBenchmark\Measurement.cs" Link="BenchmarkSource\Measurement.cs" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\package.ps1" Link="BenchmarkSource\package.ps1" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\install\install.ps1" Link="BenchmarkSource\install.ps1" CopyToOutputDirectory="PreserveNewest" />
     <!-- 頼まれないのにファイルを書く所が増えていないかを、ソースを読んで確かめるためです (dropin-and-merge A4 の表)。 -->
     <None Include="..\..\src\BveShadow\**\*.cs" Exclude="..\..\src\BveShadow\obj\**;..\..\src\BveShadow\bin\**" Link="Source\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\BveShadow.ini" Link="BveShadow.ini" CopyToOutputDirectory="PreserveNewest" />

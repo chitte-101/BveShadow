@@ -131,10 +131,11 @@ namespace BveShadowBenchmark
             resultFlow.Controls.Add(RecommendValue);
             RecommendNote = Text1(" ", 10f, FontStyle.Regular, Secondary, width, S(2));
             resultFlow.Controls.Add(RecommendNote);
-            ResultTable = new TableLayoutPanel { ColumnCount = 3, AutoSize = true, Margin = new Padding(0, S(16), 0, 0), Width = width, BackColor = Fill, Padding = new Padding(S(14), S(10), S(14), S(10)) };
-            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(80)));
-            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(210)));
-            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width - S(28) - S(290)));
+            ResultTable = new TableLayoutPanel { ColumnCount = 4, AutoSize = true, Margin = new Padding(0, S(16), 0, 0), Width = width, BackColor = Fill, Padding = new Padding(S(14), S(10), S(14), S(10)) };
+            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(64)));
+            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(176)));
+            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, S(104)));
+            ResultTable.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width - S(28) - S(344)));
             resultFlow.Controls.Add(ResultTable);
             TierText = Text1(" ", 10f, FontStyle.Regular, Ink, width, S(12));
             resultFlow.Controls.Add(TierText);
@@ -409,13 +410,14 @@ namespace BveShadowBenchmark
             ResultTable.Controls.Clear();
             ResultTable.RowStyles.Clear();
             ResultTable.RowCount = 0;
-            AddResultRow("画質", "1 フレームに増える時間", "60 fps のとき", true, false, Secondary);
+            AddResultRow("画質", "1 フレームに増える時間", "fps の目安", "60 fps のとき", true, false, Secondary);
             foreach (string quality in BenchmarkReport.Qualities)
             {
                 LevelResult result = BenchmarkReport.Find(Results, quality);
                 if (result is null) continue;
                 FrameRoom room = result.Room;
-                AddResultRow(SystemRequirements.QualityLabel(quality), "約 " + BenchmarkReport.Ms(result.CostMs), BenchmarkReport.RoomShortText(room),
+                AddResultRow(SystemRequirements.QualityLabel(quality), "約 " + BenchmarkReport.Ms(result.CostMs), BenchmarkReport.FpsText(result.CostMs),
+                    BenchmarkReport.RoomShortText(room),
                     false, quality == recommended, room == FrameRoom.Short ? Warning : room == FrameRoom.Unknown ? Secondary : Ink);
             }
             ResultTable.ResumeLayout();
@@ -427,7 +429,7 @@ namespace BveShadowBenchmark
             DetailsBox.Text = BenchmarkReport.Details(Specs, Verdict, Results, MeasureWidth, MeasureHeight, Version, MeasuredSeconds);
         }
 
-        private void AddResultRow(string quality, string ms, string room, bool header, bool recommended, Color roomColor)
+        private void AddResultRow(string quality, string ms, string fps, string room, bool header, bool recommended, Color roomColor)
         {
             int row = ResultTable.RowCount++;
             ResultTable.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -437,7 +439,8 @@ namespace BveShadowBenchmark
             var margin = new Padding(0, S(header ? 2 : 5), 0, S(header ? 4 : 5));
             ResultTable.Controls.Add(new System.Windows.Forms.Label { Text = quality, AutoSize = true, Font = new Font(FontName, size, style), ForeColor = recommended ? Accent : color, Margin = margin }, 0, row);
             ResultTable.Controls.Add(new System.Windows.Forms.Label { Text = ms, AutoSize = true, Font = new Font(FontName, size, style), ForeColor = color, Margin = margin }, 1, row);
-            ResultTable.Controls.Add(new System.Windows.Forms.Label { Text = room, AutoSize = true, Font = new Font(FontName, size, style), ForeColor = header ? Secondary : roomColor, Margin = margin }, 2, row);
+            ResultTable.Controls.Add(new System.Windows.Forms.Label { Text = fps, AutoSize = true, Font = new Font(FontName, size, style), ForeColor = color, Margin = margin }, 2, row);
+            ResultTable.Controls.Add(new System.Windows.Forms.Label { Text = room, AutoSize = true, Font = new Font(FontName, size, style), ForeColor = header ? Secondary : roomColor, Margin = margin }, 3, row);
         }
 
         // ---- 1 行、くわしく、保存 ----

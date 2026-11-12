@@ -928,8 +928,9 @@ namespace BveShadow.Core
         public bool RouteDebug { get; private set; }
 
         /// <summary>
-        /// 起動時に PC の様子を調べるかどうかです (auto: 調べる、off: 調べない)。auto では、影を出せない PC で影を切り、
-        /// 目安に届かない PC で画質を「低」で始め、BVE の読み込みエラーの一覧に 1 回だけ知らせます (SystemRequirements)。
+        /// 起動時に PC の様子を調べるかどうかです (auto: 調べる、notice: 調べて知らせるが画質は変えない、off: 調べない)。
+        /// auto では、影を出せない PC で影を切り、目安に届かない PC で画質を「低」で始め、BVE の読み込みエラーの一覧に 1 回だけ知らせます
+        /// (SystemRequirements)。notice では、目安に届かない PC でも選んだ画質のまま始めます (影を出せない GPU では影を切ります)。
         /// </summary>
         public string SpecCheck { get; private set; } = "auto";
 
@@ -1451,7 +1452,7 @@ namespace BveShadow.Core
         private void SetSpecCheck(string value)
         {
             string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
-            if (mode != "auto" && mode != "off") throw new FormatException($"SpecCheck の「{value}」は分かりません。auto か off です。");
+            if (mode != "auto" && mode != "notice" && mode != "off") throw new FormatException($"SpecCheck の「{value}」は分かりません。auto か notice か off です。");
             SpecCheck = mode;
         }
 

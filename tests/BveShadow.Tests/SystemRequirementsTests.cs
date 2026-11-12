@@ -275,6 +275,12 @@ namespace BveShadow.Tests
             string[] shipped = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "BveShadow.ini"));
             Assert.Equal("auto", ShadowSettings.Parse(shipped, null).SpecCheck);
             Assert.Equal("off", ShadowSettings.Parse(new[] { "SpecCheck = Off" }, null).SpecCheck);
+            Assert.Equal("notice", ShadowSettings.Parse(new[] { "SpecCheck = notice" }, null).SpecCheck);
+
+            // notice: 目安に届かない PC でも画質を「低」にしません (知らせは出します)。上げた画質を次の起動でも使うための値です。
+            string source = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Source", "ShadowExtension.SpecCheck.cs"), Encoding.UTF8);
+            Assert.Matches(@"SpecStartedQuality = FileSettings\.SpecCheck == ""notice"" \? null\s*:\s*SystemRequirements\.StartQuality\(", source);
+            Assert.Contains("NoticeText(SpecResult, SpecStartedQuality, CurrentRaw(\"Quality\"), Environment.Is64BitProcess)", source);
 
             var warnings = new List<string>();
             Assert.Equal("auto", ShadowSettings.Parse(new[] { "SpecCheck = maybe" }, warnings).SpecCheck);
@@ -340,8 +346,13 @@ namespace BveShadow.Tests
             Assert.Equal(
                 "この PC は BveShadow の目安に届きません。足りないもの: GPU の速さ (Intel(R) UHD Graphics 620。目安は "
                 + SystemRequirements.MinimumGpuExamples + " 以上)。影の画質を「低」で始めました。一時停止の画面で変えられます。"
+                + "上げた画質は、BVE を閉じると「低」に戻ります (そのままにする方法は README の「起動したときの知らせ」にあります)。"
                 + @"合う画質は、BveShadow の zip の tools\BveShadowBenchmark フォルダーにある BveShadowBenchmark.exe で調べられます。",
                 SystemRequirements.NoticeText(below, "low", "low"));
+            // 32 ビットの BVE 5.8 では、道具が BVE Trainsim 6 を入れた PC で動くことを書き添えます。
+            Assert.EndsWith(@"tools\BveShadowBenchmark フォルダーにある BveShadowBenchmark.exe で調べられます (BVE Trainsim 6 を入れた PC で動きます)。",
+                SystemRequirements.NoticeText(below, "low", "low", false));
+            Assert.Equal(SystemRequirements.NoticeText(below, "low", "low"), SystemRequirements.NoticeText(below, "low", "low", true));
             Assert.Equal(
                 "この PC は BveShadow の目安に届きません。足りないもの: GPU の速さ (Intel(R) UHD Graphics 620。目安は "
                 + SystemRequirements.MinimumGpuExamples + " 以上)。影の画質は選んだまま (「高」) にしています。"
