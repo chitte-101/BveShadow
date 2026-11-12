@@ -390,6 +390,11 @@ namespace BveShadow.Tests
                 Assert.Contains("| " + string.Join(" | ", row) + " |", readme);
             Assert.Contains(SystemRequirements.BenchmarkToolFolder + "\\" + SystemRequirements.BenchmarkToolName, readme);
             Assert.Contains("docs/images/benchmark-result.png", readme);
+            // README に書いた測った時間の幅は、MeasuredCosts の GPU の 95% 点の幅です (下は切り捨て、上は切り上げ、0.1 ms 刻み)。
+            double low = Math.Floor(SystemRequirements.MeasuredCosts.Min(c => c.GpuP95Ms) * 10) / 10;
+            double high = Math.Ceiling(SystemRequirements.MeasuredCosts.Max(c => c.GpuP95Ms) * 10) / 10;
+            string range = low.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture) + "〜" + high.ToString("0.0", System.Globalization.CultureInfo.InvariantCulture);
+            Assert.Contains("影に使う時間はどの画質も " + range + " ms でした", readme);
             foreach (string phrase in new[] { "確かめていません", "動作確認していません" })
                 Assert.DoesNotContain(phrase, readme);
         }
