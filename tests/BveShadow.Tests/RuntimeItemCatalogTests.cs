@@ -554,6 +554,31 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void SaveLogActionFollowsTheReset()
+        {
+            // 「ログを保存」は、影と光の細かい調整の最後 (設定ファイルの値に戻す の次) に置く操作です (dropin-and-merge A4)。
+            RuntimeItem save = RuntimeItemCatalog.Find(RuntimeItemCatalog.SaveLogId);
+            RuntimeItem reset = RuntimeItemCatalog.Find(RuntimeItemCatalog.ResetId);
+            Assert.Equal("bveshadow.savelog", save.Id);
+            Assert.Equal(RuntimeItemKind.Action, save.Kind);
+            Assert.Equal("ログを保存", save.Label);
+            Assert.Equal(RuntimeItemCatalog.ShadowGroup, save.Group);
+            Assert.Equal(RuntimeItemCatalog.LevelDetail, save.Level);
+            Assert.Equal(910, save.Order);
+            Assert.True(reset.Order < save.Order);
+            Assert.Equal(save, Items.Where(x => x.Group == RuntimeItemCatalog.ShadowGroup && x.Level == RuntimeItemCatalog.LevelDetail).OrderBy(x => x.Order).Last());
+            Assert.Null(save.Key);
+            Assert.Equal("", RuntimeItemCatalog.PersistOf(save));
+            Assert.Equal("BveShadow.dll と同じ所に BveShadow.log を書き、このあとも書き足します。", save.Help);
+
+            // 条件は持ちません (影と光がオフでも押せます)。行を出すのは、ログをファイルに書かずに持っている間だけで、
+            // それは RuntimeControls が SetCondition(id, () => Log.InMemory, "", 隠す) で渡します。
+            Assert.Equal(RuntimeCondition.None, save.Condition);
+            Assert.False(RuntimeItemCatalog.IsSessionRow(save.Condition));
+            Assert.True(RuntimeItemCatalog.Available(save, Reader(new[] { "Enabled = false" })));
+        }
+
+        [Fact]
         public void OnlyTheResetActionHasNoSaveSentence()
         {
             // 値を持つ項目には「BVE を閉じると元に戻ります。」を付けます。設定ファイルの値に戻す操作は、閉じても取り消されないので付けません。

@@ -86,11 +86,12 @@ namespace BveShadow
         {
             string directory = Path.GetDirectoryName(Location);
             ExtensionDirectory = directory;
-            Log.Initialize(directory);
 
-            // BveShadow.dll だけを入れたときは ini がありません。そのときは初期値 (同梱の ini と同じ値) で動きます。
+            // BveShadow.dll だけを入れたときは ini がありません。そのときは初期値 (同梱の ini と同じ値) で動き、ログもファイルに書かずに持ちます。
+            // 頼まれたとき (「ログを保存」か調査データの保存) だけ BveShadow.log を書きます (dropin-and-merge A4)。
             string iniPath = Path.Combine(directory, "BveShadow.ini");
             HasIniFile = File.Exists(iniPath);
+            Log.Initialize(directory, HasIniFile);
             if (!HasIniFile) Log.Write(RuntimeItemCatalog.MissingIniLine);
 
             var warnings = new List<string>();

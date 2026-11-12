@@ -134,8 +134,11 @@ namespace BveShadow
                 if (!VisualToolV2) continue;
 
                 VisualToolBridge.Describe(item.Id, item.Group, item.Level, item.Order, RuntimeItemCatalog.PersistOf(item), isReset ? resetHelp : item.Help);
+                // 「ログを保存」は、ログをファイルに書かずに持っている間だけ出します。保存したあとは隠れます。
+                if (item.Id == RuntimeItemCatalog.SaveLogId)
+                    VisualToolBridge.SetCondition(item.Id, () => Log.InMemory, "", true);
                 // 路線の指定と車両の灯火の行は、シナリオごとに出すか隠すかが変わるので、UpdateProfileRow と UpdateVehicleRows で渡します。
-                if (item.Condition != RuntimeCondition.None && !RuntimeItemCatalog.IsSessionRow(item.Condition))
+                else if (item.Condition != RuntimeCondition.None && !RuntimeItemCatalog.IsSessionRow(item.Condition))
                 {
                     VisualToolBridge.SetCondition(item.Id, () => RuntimeItemCatalog.Available(item, CurrentReader),
                         RuntimeItemCatalog.Reason(item.Condition), false);
@@ -166,10 +169,32 @@ namespace BveShadow
                         () => RuntimeItemCatalog.NumberValue(item, CurrentReader),
                         value => Request(RuntimeItemCatalog.NumberChanges(item, value)));
                 case RuntimeItemKind.Action:
-                    return item.Id == RuntimeItemCatalog.ResetId && VisualToolBridge.RegisterAction(item.Id, label, ResetToFileSettings);
+                    Action run = ActionOf(item.Id);
+                    return run != null && VisualToolBridge.RegisterAction(item.Id, label, run);
                 default:
                     return false;
             }
+        }
+
+        /// <summary>操作の項目の id から、押されたときにすることを返します。知らない id は null です (登録しません)。</summary>
+        private Action ActionOf(string id)
+        {
+            switch (id)
+            {
+                case RuntimeItemCatalog.ResetId: return ResetToFileSettings;
+                case RuntimeItemCatalog.SaveLogId: return SaveLog;
+                default: return null;
+            }
+        }
+
+        /// <summary>
+        /// 「ログを保存」です。持っているログを BveShadow.log に書き、このあとはファイルに書き足します (一時停止の画面・TS HUD・試験用画面)。
+        /// 書けなかったときは、手元に持ったままにします。
+        /// </summary>
+        private void SaveLog()
+        {
+            if (!Log.InMemory) return;
+            if (!Log.SaveToFile()) Log.Write("BveShadow.log を書けませんでした。フォルダーに書き込めるか確かめてください。");
         }
 
         /// <summary>

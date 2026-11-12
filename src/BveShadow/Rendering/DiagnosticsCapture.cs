@@ -66,7 +66,7 @@ namespace BveShadow.Rendering
             if (AutoCapture && !HasAutoCaptured && FrameCount >= AutoCaptureFrame)
             {
                 HasAutoCaptured = true;
-                return true;
+                return Requested();
             }
 
             if (FrameCount % RequestCheckInterval != 0) return false;
@@ -74,7 +74,7 @@ namespace BveShadow.Rendering
             {
                 if (!File.Exists(RequestPath)) return false;
                 File.Delete(RequestPath);
-                return true;
+                return Requested();
             }
             catch (IOException)
             {
@@ -84,6 +84,16 @@ namespace BveShadow.Rendering
             {
                 return false;
             }
+        }
+
+        /// <summary>
+        /// 調査データを頼まれたときは、ログも BveShadow.log に書きます (ログを書かずに持っているときだけ。dropin-and-merge A4)。
+        /// 調査データはログと合わせて使うためです。保存すると、このあとの記録もファイルに書き足します。
+        /// </summary>
+        private static bool Requested()
+        {
+            if (Log.InMemory) Log.SaveToFile();
+            return true;
         }
 
         public string CreateDirectory()

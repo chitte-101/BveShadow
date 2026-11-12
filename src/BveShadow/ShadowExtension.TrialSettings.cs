@@ -70,7 +70,8 @@ namespace BveShadow
             try {
                 TrialHost = new TrialSettingsHost(() => (string[])TrialState.Lines.Clone(), () => TrialState.Enabled,
                     QueueTrialSetting,
-                    () => QueueTrialSetting("__reset", ""));
+                    () => QueueTrialSetting("__reset", ""),
+                    SaveLog, () => Log.InMemory);
                 Log.Write("BVE Visual Tool の一時停止の画面が使えないので、試験用設定画面を用意しました。Ctrl+Shift+F10 か、通知領域の BveShadow のアイコンから開けます。");
             } catch (Exception ex) { Log.Write("試験用設定画面の準備に失敗しました。影の描画は継続します。", ex); }
         }

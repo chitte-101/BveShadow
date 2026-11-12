@@ -13,14 +13,22 @@ namespace BveShadow
         private readonly Func<bool> enabled;
         private readonly Action<string, string> change;
         private readonly Action reset;
+        private readonly Action saveLog;
+        private readonly Func<bool> logInMemory;
         private TrialSettingsForm window;
         private bool keyWasDown, disposed;
         [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int key);
         [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
         public TrialSettingsHost(Func<string[]> lines, Func<bool> enabled, Action<string, string> change, Action reset)
+            : this(lines, enabled, change, reset, null, null)
+        {
+        }
+        /// <summary>saveLog と logInMemory を渡すと、ログを書かずに持っている間だけ「ログを保存」のボタンを出します。</summary>
+        public TrialSettingsHost(Func<string[]> lines, Func<bool> enabled, Action<string, string> change, Action reset, Action saveLog, Func<bool> logInMemory)
         {
             this.lines = lines; this.enabled = enabled; this.change = change; this.reset = reset;
+            this.saveLog = saveLog; this.logInMemory = logInMemory;
             var menu = new ContextMenuStrip();
             menu.Items.Add("設定を開く", null, (s,e) => Open());
             icon = new NotifyIcon { Text = "BveShadow 試験用設定（Ctrl+Shift+F10）", Icon = SystemIcons.Application, ContextMenuStrip = menu, Visible = true };
@@ -43,7 +51,7 @@ namespace BveShadow
         {
             if (disposed) return;
             try {
-                if (window == null || window.IsDisposed) window = new TrialSettingsForm(lines, enabled, change, reset);
+                if (window == null || window.IsDisposed) window = new TrialSettingsForm(lines, enabled, change, reset, saveLog, logInMemory);
                 if (window.WindowState == FormWindowState.Minimized) window.WindowState = FormWindowState.Normal;
                 window.Show(); window.Activate();
             } catch (Exception ex) { Log.Write("試験用設定画面を開けませんでした。", ex); }

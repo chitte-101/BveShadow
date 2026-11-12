@@ -13,6 +13,10 @@
     <!-- SlimDX と BveEX に依存しない計算部分だけを、プラグイン本体と同じソースで試験します。下のフォルダー (Core\Profile など) も取り込みます。 -->
     <Compile Include="..\..\src\BveShadow\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
     <Compile Include="..\..\src\BveShadow\FrameMetrics.cs" Link="FrameMetrics.cs" />
+    <!-- ログ (ファイルに書くか、書かずに持つか) も試験します (dropin-and-merge A4)。 -->
+    <Compile Include="..\..\src\BveShadow\Log.cs" Link="Log.cs" />
+    <!-- 頼まれないのにファイルを書く所が増えていないかを、ソースを読んで確かめるためです (dropin-and-merge A4 の表)。 -->
+    <None Include="..\..\src\BveShadow\**\*.cs" Exclude="..\..\src\BveShadow\obj\**;..\..\src\BveShadow\bin\**" Link="Source\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\BveShadow.ini" Link="BveShadow.ini" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\README.md" Link="README.md" CopyToOutputDirectory="PreserveNewest" />
     <!-- 設定のキーの一覧 (IniKeyCatalog) が Apply の case を漏らさず持つかを、ソースを読んで確かめるためです。 -->

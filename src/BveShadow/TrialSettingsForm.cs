@@ -20,6 +20,12 @@ namespace BveShadow
         private bool loading;
 
         public TrialSettingsForm(Func<string[]> readLines, Func<bool> readEnabled, Action<string, string> change, Action reset)
+            : this(readLines, readEnabled, change, reset, null, null)
+        {
+        }
+
+        /// <summary>saveLog と logInMemory を渡すと、ログを書かずに持っている間だけ「ログを保存」のボタンを出します (一時停止の画面の「ログを保存」と同じです)。</summary>
+        public TrialSettingsForm(Func<string[]> readLines, Func<bool> readEnabled, Action<string, string> change, Action reset, Action saveLog, Func<bool> logInMemory)
         {
             this.readLines = readLines; this.readEnabled = readEnabled; this.change = change; this.reset = reset;
             Text = "BveShadow 試験用設定";
@@ -61,6 +67,18 @@ namespace BveShadow
             var restore = new Button { Text = "起動時の値に戻す", AutoSize = true, Padding = new Padding(8, 0, 8, 0) };
             restore.Click += (s, e) => { reset(); status.Text = "起動時の値へ戻す処理を受け付けました。"; ScheduleReload(); };
             buttons.Controls.Add(close); buttons.Controls.Add(reload); buttons.Controls.Add(restore);
+            if (saveLog != null && logInMemory != null && logInMemory())
+            {
+                var save = new Button { Text = "ログを保存", AutoSize = true, Padding = new Padding(8, 0, 8, 0) };
+                save.Click += (s, e) =>
+                {
+                    saveLog();
+                    bool saved = !logInMemory();
+                    save.Visible = !saved;
+                    status.Text = saved ? "BveShadow.log を保存しました。このあとの記録も書き足します。" : "BveShadow.log を書けませんでした。";
+                };
+                buttons.Controls.Add(save);
+            }
             layout.Controls.Add(buttons, 0, 3);
             CancelButton = close;
             ReloadValues();

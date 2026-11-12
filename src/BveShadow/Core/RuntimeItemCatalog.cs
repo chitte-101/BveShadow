@@ -243,6 +243,12 @@ namespace BveShadow.Core
             => hasIni ? "BveShadow.ini の値に戻します。前照灯と灯りの項目も戻ります。"
                       : "BveShadow.ini が無いので、初期値に戻します。前照灯と灯りの項目も戻ります。";
 
+        /// <summary>
+        /// 「ログを保存」の id です。BveShadow.ini が無いときは BveShadow.log を書かずに持つので (dropin-and-merge A4)、不具合を知らせるときに
+        /// この操作で書きます。RuntimeControls は、ログをファイルに書いている間はこの行を隠します (SetCondition)。
+        /// </summary>
+        public const string SaveLogId = Prefix + ".savelog";
+
         /// <summary>BveShadow.ini が無いときに、読み込みのログに書く文です。</summary>
         public const string MissingIniLine = "設定ファイル (BveShadow.ini) が無いので、初期値で動きます。";
 
@@ -354,6 +360,10 @@ namespace BveShadow.Core
             Special(RuntimeItemKind.Action, RuntimeValueRule.Plain, ShadowGroup, LevelDetail, 900, ResetId, ResetLabel(true), null,
                 null, null, RuntimeCondition.None,
                 ResetHelp(true)),
+            // ログを書かずに持っているとき (BveShadow.ini が無いとき) だけ出します。出すか隠すかは RuntimeControls が決めます。
+            Special(RuntimeItemKind.Action, RuntimeValueRule.Plain, ShadowGroup, LevelDetail, 910, SaveLogId, "ログを保存", null,
+                null, null, RuntimeCondition.None,
+                "BveShadow.dll と同じ所に BveShadow.log を書き、このあとも書き足します。"),
 
             // ---- 細かい調整 > 前照灯と灯り ----
             Toggle(LightsGroup, LevelDetail, 110, Prefix + ".lights", "灯りと前照灯の光", "LocalLights", On, RuntimeCondition.Enabled,
