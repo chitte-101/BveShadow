@@ -381,6 +381,19 @@ namespace BveShadow.Tests
                 Assert.DoesNotContain(phrase, all);
         }
 
+        [Fact]
+        public void ReadmeShowsTheSameRequirements()
+        {
+            // README の「動かすのに必要なもの」の表は、このクラスの行と同じです。目安を変えたら README も直します。
+            string readme = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "README.md"), Encoding.UTF8);
+            foreach (string[] row in SystemRequirements.RequirementRows)
+                Assert.Contains("| " + string.Join(" | ", row) + " |", readme);
+            Assert.Contains(SystemRequirements.BenchmarkToolFolder + "\\" + SystemRequirements.BenchmarkToolName, readme);
+            Assert.Contains("docs/images/benchmark-result.png", readme);
+            foreach (string phrase in new[] { "確かめていません", "動作確認していません" })
+                Assert.DoesNotContain(phrase, readme);
+        }
+
         // ---- 測った時間と目安 -----------------------------------------------------------------------
 
         [Fact]
