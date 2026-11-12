@@ -330,6 +330,45 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void NoLineMessageNamesTheFitActuallyUsed()
+        {
+            TrackGeometry track = StraightTrack();
+            double[] locations = { 0, 2500, 5000 };
+            RealPoints(track, locations, 60, 35.5, 139.5, 1, out double[] latitudes, out double[] longitudes);
+            // C はこのマップに無いので、Line = "A", "C" は使えません。
+            StationPoint[] stations = { new StationPoint("A", 0, false), new StationPoint("B", 5000, false) };
+            string points = "    Point = \"A\", " + N(latitudes[0]) + ", " + N(longitudes[0]) + ";\n"
+                + "    Point = \"B\", " + N(latitudes[2]) + ", " + N(longitudes[2]) + ";\n"
+                + "    Point = \"C\", " + N(latitudes[1]) + ", " + N(longitudes[1]) + ";\n"
+                + "    Line = \"A\", \"C\";\n";
+
+            // Fit = Local でも、使える点が 2 つ (区間が 1 つ) なので Global になります。知らせも Global と書きます。
+            SunSite local = Resolve(points + "    Fit = Local;\n", track, out ProfileDiagnostics a, stations);
+            Assert.Equal(SunNorthBasis.Global, local.Basis);
+            Assert.Equal(SunFit.Global, local.FitInUse);
+            Assert.Contains("このマップには、Line の 2 点がそろう組が無いので、Fit = Global で北の向きを決めます (Fit = Local の区間が 1 つだけなので)。", Infos(a));
+            Assert.DoesNotContain(Infos(a), m => m.Contains("Fit = Local で北"));
+
+            // Fit = Ends で、両端の点が地図で 1 km 離れていなければ (環状の線など)、Global になります。
+            double[] loop = { 0, 2500, 5000 };
+            var near = new double[2];
+            FromTangent(35.5, 139.5, 0, 0, out latitudes[0], out longitudes[0]);
+            FromTangent(35.5, 139.5, 1500, 0, out near[0], out near[1]);
+            FromTangent(35.5, 139.5, 0, 600, out latitudes[2], out longitudes[2]);
+            StationPoint[] loopStations = { new StationPoint("A", loop[0], false), new StationPoint("M", loop[1], false), new StationPoint("B", loop[2], false) };
+            string loopPoints = "    Point = \"A\", " + N(latitudes[0]) + ", " + N(longitudes[0]) + ";\n"
+                + "    Point = \"M\", " + N(near[0]) + ", " + N(near[1]) + ";\n"
+                + "    Point = \"B\", " + N(latitudes[2]) + ", " + N(longitudes[2]) + ";\n"
+                + "    Point = \"C\", 35.6, 139.6;\n"
+                + "    Line = \"A\", \"C\";\n";
+            SunSite ends = Resolve(loopPoints, track, out ProfileDiagnostics b, loopStations);
+            Assert.Equal(SunFit.Ends, ends.Fit);
+            Assert.Equal(SunNorthBasis.Global, ends.Basis);
+            Assert.Contains("このマップには、Line の 2 点がそろう組が無いので、Fit = Global で北の向きを決めます (Fit = Ends の両端の点が 1 km 離れていないので)。", Infos(b));
+            Assert.EndsWith("Fit = Ends の両端の点が 1 km 離れていないので、Global にしました。", ends.DescribeBasis());
+        }
+
+        [Fact]
         public void LineWhosePointsAreTooCloseInThisMapIsSkipped()
         {
             TrackGeometry track = CurvedTrack();

@@ -193,7 +193,12 @@ namespace BveShadow.Core.Sun
                     {
                         text.Append("点 ").Append(site.Points.Count.ToString(CultureInfo.InvariantCulture)).Append(" つ、");
                         if (site.Basis == SunNorthBasis.Line) text.Append("Line ").Append(site.PairLine.ToString(CultureInfo.InvariantCulture)).Append(" 行目");
-                        else text.Append("Fit = ").Append(site.Basis == SunNorthBasis.Ends ? SunFit.Ends : site.Fit);
+                        else
+                        {
+                            // 書いた Fit を使えずに Global に戻したときは、使った Fit と書いた Fit の両方を書きます。
+                            text.Append("Fit = ").Append(site.FitInUse);
+                            if (site.FitInUse != site.Fit) text.Append(" (書いたのは ").Append(site.Fit).Append(')');
+                        }
                     }
                     else text.Append(site.Method == SunNorthMethod.Bearing ? "Bearing" : "North");
                     return text.Append(')').ToString();

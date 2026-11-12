@@ -398,6 +398,35 @@ namespace BveShadow.Core.Sun
         /// <summary>北の向きを 2 点 (Line か Fit = Ends) を結んで決めたかどうかです。</summary>
         public bool NorthFromPair => Basis == SunNorthBasis.Line || Basis == SunNorthBasis.Ends;
 
+        /// <summary>実際に使った Fit です (Line で決めたときと、点から決めていないときは、書いた Fit)。書いた Fit と違うのは、Global に戻したときだけです。</summary>
+        public SunFit FitInUse
+        {
+            get
+            {
+                switch (Basis)
+                {
+                    case SunNorthBasis.Ends: return SunFit.Ends;
+                    case SunNorthBasis.Global: return SunFit.Global;
+                    case SunNorthBasis.Local: return SunFit.Local;
+                    default: return Fit;
+                }
+            }
+        }
+
+        /// <summary>
+        /// 書いた Fit を使えず Global に戻したわけです (「Fit = Ends の両端の点が 1 km 離れていない」など)。戻していなければ空です。
+        /// </summary>
+        public string FitFallbackReason
+        {
+            get
+            {
+                if (Basis != SunNorthBasis.Global || Fit == SunFit.Global) return string.Empty;
+                return Fit == SunFit.Ends
+                    ? "Fit = Ends の両端の点が 1 km 離れていないので"
+                    : "Fit = Local の区間が 1 つだけなので";
+            }
+        }
+
         /// <summary>
         /// 北の向きをどの点で決めたかの文です (「北は Line『高砂』〜『金沢文庫』(30 行目) で決めました (地図で 52.3 km、マップで 51.9 km)。」)。
         /// 点から決めていなければ空です。
@@ -428,7 +457,10 @@ namespace BveShadow.Core.Sun
                 else text.Append(" (いちばん遠い『").Append(PairFrom).Append("』〜『").Append(PairTo).Append("』が地図で ");
                 text.Append(Km(PairChord)).Append(" km、マップで ").Append(Km(PairTrackChord)).Append(" km)");
             }
-            return text.Append('。').ToString();
+            text.Append('。');
+            string reason = FitFallbackReason;
+            if (reason.Length > 0) text.Append(reason).Append("、Global にしました。");
+            return text.ToString();
         }
 
         /// <summary>

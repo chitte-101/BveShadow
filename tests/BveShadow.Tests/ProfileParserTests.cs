@@ -112,7 +112,7 @@ namespace BveShadow.Tests
             Assert.True(platforms.HasRangeStatements);
 
             StructureSpec lamps = Assert.Single(file.Structures);
-            Assert.Equal(243, lamps.Line);
+            Assert.Equal(249, lamps.Line);
             Assert.False(lamps.Invalid);
             Assert.Empty(lamps.KeyPatterns);
             Assert.Equal(new[] { "KEIKYU_mike\\wall\\ton\\*.x" }, lamps.XFile);

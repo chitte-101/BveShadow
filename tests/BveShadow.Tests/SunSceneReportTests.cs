@@ -91,6 +91,24 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void FitThatFellBackToGlobalIsShownAsGlobal()
+        {
+            // 点が 2 つでは区間が 1 つしか無いので、Fit = Local は Global になります。出どころの行と北の決め方の行は、同じ Global を書きます。
+            SunSite site = ProfileSite(35.0, 139.0, "    Fit = Local;\n");
+            Assert.Equal(SunNorthBasis.Global, site.Basis);
+            string[] lines = Lines(SunSceneReport.Build(site, Values(5000, 0, 140.3)));
+            Assert.Equal("出どころ: 路線の指定 (BveShadow.user.txt 2 行目、点 2 つ、Fit = Global (書いたのは Local))", lines[1]);
+            Assert.Equal("北の決め方: 北はすべての点 (Fit = Global) で決めました (いちばん遠い『0 m』〜『10000 m』が地図で 10.0 km、マップで 10.0 km)。"
+                + "Fit = Local の区間が 1 つだけなので、Global にしました。", lines[lines.Length - 2]);
+
+            // 戻していなければ、書いた Fit だけです。
+            SunSite global = ProfileSite(35.0, 139.0, "    Fit = Global;\n");
+            string[] globalLines = Lines(SunSceneReport.Build(global, Values(5000, 0, 140.3)));
+            Assert.Equal("出どころ: 路線の指定 (BveShadow.user.txt 2 行目、点 2 つ、Fit = Global)", globalLines[1]);
+            Assert.EndsWith("km)。", globalLines[globalLines.Length - 2]);
+        }
+
+        [Fact]
         public void LineAndSectionOffsetsAreWritten()
         {
             SunSite site = ProfileSite(35.0, 139.0, "    Line = 0, 10000;\n");

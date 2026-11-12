@@ -549,6 +549,14 @@ namespace BveShadow.Core.Sun
                     Site.Basis = basis == SunNorthBasis.Local ? SunNorthBasis.Global : basis;
                     Site.SetProfileNorth(SunNorthMethod.Points, north, null, null);
                 }
+
+                if (basis != SunNorthBasis.Line && Spec.Lines.Count > 0)
+                {
+                    // 書いた Fit を使えずに Global に戻したときは、そのわけも書きます (報告の「北の決め方」と同じ Fit になります)。
+                    string reason = Site.FitFallbackReason;
+                    Info(Spec.Lines[0].Line, $"このマップには、Line の 2 点がそろう組が無いので、Fit = {Site.FitInUse} で北の向きを決めます"
+                        + (reason.Length > 0 ? $" ({reason})。" : "。"));
+                }
                 return true;
             }
 
@@ -577,9 +585,7 @@ namespace BveShadow.Core.Sun
                     return SunNorthBasis.Line;
                 }
 
-                if (Spec.Lines.Count > 0)
-                    Info(Spec.Lines[0].Line, $"このマップには、Line の 2 点がそろう組が無いので、Fit = {Spec.Fit} で北の向きを決めます。");
-
+                // 使える Line が無いことは、使う Fit が決まってから (Resolve の終わりで) 知らせます。
                 if (Spec.Fit == SunFit.Ends)
                 {
                     Usable first = Points[0], second = Points[Points.Count - 1];
