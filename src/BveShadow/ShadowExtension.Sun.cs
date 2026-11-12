@@ -68,6 +68,12 @@ namespace BveShadow
         private int SunAnchorBlock = -1;
         private AnchorHeadingResult SunAnchor;
         private bool SunTrackChecked;
+
+        /// <summary>線路の形を左右反転したかどうかです (AnchorHeading.Check が、曲率の符号が逆だと見つけたとき。シナリオごとに 1 回まで)。</summary>
+        private bool SunTrackMirrored;
+
+        /// <summary>地面に固定した座標系の向きを求めたときの、覚えているブロックの線路の向き [度] です。反転したときに、控えた記録の向きを直すのに使います。</summary>
+        private double SunAnchorTrackHeading = double.NaN;
         private bool LoggedSunFlipped;
         private bool LoggedSunUnverified;
         private bool LoggedSunAnchorError;
@@ -107,6 +113,19 @@ namespace BveShadow
         private SunInferenceResult SunInferred;
         private bool SunInferredValid;
 
+        /// <summary>
+        /// 記録の候補です。条件がそろった初めのフレームで取り、そこから推定した北をすぐ描画に使います (仮の北)。
+        /// 条件が 30 フレーム続いたら、この候補をそのまま記録にするので、記録を取ったときに北の向き (影の向き) は変わりません。
+        /// 地下に入ったら (トンネルの光かもしれないので) 捨て、地上に出た初めのフレームで取り直します。
+        /// </summary>
+        private SunInferenceSnapshot SunCandidate;
+        private bool SunCandidateValid;
+        private float SunCandidateDeclination = float.NaN;
+
+        /// <summary>候補と記録を取ったときの、覚えているブロックの線路の向き [度] です (SunAnchorTrackHeading)。</summary>
+        private double SunCandidateTrackHeading = double.NaN;
+        private double SunSnapshotTrackHeading = double.NaN;
+
         private Func<object, double> BlockDirectionGetter;
         private bool BlockDirectionGetterTried;
 
@@ -127,6 +146,13 @@ namespace BveShadow
             SunAnchorBlock = -1;
             SunAnchor = default;
             SunTrackChecked = false;
+            SunTrackMirrored = false;
+            SunAnchorTrackHeading = double.NaN;
+            SunCandidate = default;
+            SunCandidateValid = false;
+            SunCandidateDeclination = float.NaN;
+            SunCandidateTrackHeading = double.NaN;
+            SunSnapshotTrackHeading = double.NaN;
             LoggedSunFlipped = false;
             LoggedSunUnverified = false;
             LoggedSunAnchorError = false;
@@ -191,8 +217,7 @@ namespace BveShadow
                 else
                 {
                     Log.Write("線路の形: " + TrackSummary(readMs, fitMs));
-                    if (SunMode == ShadowSettings.SunNorthIni && HasSun(files))
-                        Log.Write("太陽の向き: SunNorthMode = ini なので、路線の指定の Sun は使いません。");
+                    // SunNorthMode = ini で路線の指定に Sun があるときは、Describe がそう書きます (ProfileSunIgnored)。
                     if (Site.HasProfileNorth || SunMode != ShadowSettings.SunNorthAuto)
                     {
                         Log.Write(Site.Describe());
@@ -238,6 +263,7 @@ namespace BveShadow
             var ini = new SunIniValues(SunIniNorth, SunIniLatitude, SunIniLongitude, SunIniMeridian);
             bool useProfile = SunMode == ShadowSettings.SunNorthAuto || SunMode == ShadowSettings.SunNorthNoInfer;
             SunSite site = SunResolver.Resolve(useProfile ? SunFiles : null, SunTrack, SunStations, SunMapPath, ini, diag);
+            site.ProfileSunIgnored = !useProfile && HasSun(SunFiles);
             if (SunMode == ShadowSettings.SunNorthLegacy) site.SetFallbackNorth(SunSource.Legacy, ini.North, null);
             return site;
         }
@@ -257,6 +283,13 @@ namespace BveShadow
                     && SunIniLongitude == Settings.SunLongitude && SunIniMeridian == Settings.TimeZoneMeridian;
                 float declination = Settings.SunDeclination;
                 bool sameSeason = declination == SunInferenceDeclination || float.IsNaN(declination) && float.IsNaN(SunInferenceDeclination);
+                if (sameIni && !SunSnapshotDone && SunCandidateValid
+                    && !(declination == SunCandidateDeclination || float.IsNaN(declination) && float.IsNaN(SunCandidateDeclination)))
+                {
+                    // 記録を待っているあいだに季節が変わりました。仮の北を、その季節で求め直します。
+                    ApplySunCandidate(site);
+                    return;
+                }
                 if (sameIni && (sameSeason || !SunInferredValid)) return;
 
                 if (!sameIni)
@@ -274,7 +307,12 @@ namespace BveShadow
                     {
                         ApplySunInference(site);
                     }
-                    else if (SunSnapshotDone && !SunInferredValid)
+                    else if (!SunSnapshotDone)
+                    {
+                        // 記録を待っています。候補があれば、新しい場所の値で仮の北を求め直します。
+                        if (SunCandidateValid) ApplySunCandidate(site);
+                    }
+                    else if (!SunInferredValid)
                     {
                         // 推定をする決め方に変わりました。これから記録を取ります。
                         SunSnapshotDone = false;
@@ -320,6 +358,21 @@ namespace BveShadow
         }
 
         /// <summary>
+        /// 記録の候補から北を推定し、仮の北として場所の値に入れます (ログには書きません)。推定できなければ BveShadow.ini の SunNorth にします。
+        /// 記録を取るときは同じ候補から同じ式で求めるので、仮の北と記録から求めた北は同じ値になり、影の向きは変わりません。
+        /// 候補を取ったフレームと、記録を待つあいだに季節や設定が変わったときだけ呼びます (毎フレームは呼びません)。
+        /// </summary>
+        private void ApplySunCandidate(SunSite site)
+        {
+            SunInferenceSnapshot candidate = SunCandidate;
+            SunCandidateDeclination = Settings.SunDeclination;
+            SunInferenceResult result = SunInference.Infer(candidate, site.LatitudeAt(candidate.Location), site.LongitudeAt(candidate.Location),
+                site.UtcOffsetHours, SunCandidateDeclination, site.Ini.North);
+            if (result.Ok) site.SetFallbackNorth(SunSource.Inferred, result.North, result.Message);
+            else site.SetFallbackNorth(SunSource.Ini, site.Ini.North, null);
+        }
+
+        /// <summary>
         /// 一時停止の画面の「北の向きの補正」の説明に、今の北の決め方 (路線の指定、推定、ini、従来) を書きます。決め方が変わったときだけ書き直します。
         /// </summary>
         private void UpdateSunTrimRow()
@@ -349,6 +402,8 @@ namespace BveShadow
             }
             SunReadyFrames = 0;
             SunStartClock = double.NaN;
+            // 置き直す前の場所で取った候補は使いません (置き直したフレームは影マップも作り直すので、仮の北が替わっても目立ちません)。
+            SunCandidateValid = false;
         }
 
         private static bool HasSun(IReadOnlyList<RouteProfileFile> files)
@@ -442,6 +497,31 @@ namespace BveShadow
         }
 
         /// <summary>
+        /// 線路の形を左右反転し (曲率の符号を逆にし)、それを使う値をすべて作り直します: 場所の値 (Sun{} の点と Bearing から決める北の向き)、
+        /// 控えた推定の記録と候補の座標系の向き、推定した北。シナリオごとに 1 回までです。
+        /// 記録の座標系の向きは θ_A = θ_b − a (θ_b はブロックの線路の向き、a は行列から求めた回り) で、反転すると −θ_b − a になるので、2 θ_b を引きます。
+        /// </summary>
+        private void MirrorSunTrack()
+        {
+            SunTrackMirrored = true;
+            SunTrack = SunTrack.Mirrored();
+            if (SunSnapshot.Captured && !double.IsNaN(SunSnapshotTrackHeading)) SunSnapshot.AnchorHeading -= 2 * SunSnapshotTrackHeading;
+            if (SunCandidateValid && !double.IsNaN(SunCandidateTrackHeading)) SunCandidate.AnchorHeading -= 2 * SunCandidateTrackHeading;
+            SunSnapshotTrackHeading = -SunSnapshotTrackHeading;
+            SunCandidateTrackHeading = -SunCandidateTrackHeading;
+
+            SunSite site = BuildSunSite(new ProfileDiagnostics());
+            Site = site;
+            Renderer.SunSite = site;
+            if (SunMode == ShadowSettings.SunNorthAuto && !site.HasProfileNorth)
+            {
+                if (SunInferredValid && SunSnapshot.Captured) ApplySunInference(site);
+                else if (!SunSnapshotDone && SunCandidateValid) ApplySunCandidate(site);
+            }
+            Log.Write("太陽の向き: 線路の形を反転して、求め直しました。" + site.Describe().Substring("太陽の向き: ".Length));
+        }
+
+        /// <summary>
         /// 地面に固定した座標系の +Z の、BVE の向き (路線の初めの直線から時計回り) を求めて、描く物の記録に入れます (設計 1.1)。
         /// 求め直すのは、その座標系の向きを作り直したとき (ジャンプ、シナリオの読み直し) と初めのフレームだけです。そのあいだは同じ値を使い続けるので、
         /// float の誤差で影マップが揺れません。StableAnchor = false のときは、座標系が列車のいるブロックに付いて回るので、ブロックが替わるたびに求め直します。
@@ -470,14 +550,36 @@ namespace BveShadow
                         int far = max - 1 - AnchorBlock >= AnchorBlock - min ? max - 1 : min;
                         BlockForwardInAnchor(AnchorBlockWorld, out double near31, out double near33);
                         BlockForwardInAnchor(BlockWorld(access, rawBlocks, blocks, far), out double far31, out double far33);
-                        SunAnchor = AnchorHeading.Check(track.HeadingDegreesAt(BlockLength * AnchorBlock), near31, near33,
-                            track.HeadingDegreesAt(BlockLength * far), far31, far33);
-                        SunAnchorValid = true;
-                        if (SunAnchor.Flipped && !LoggedSunFlipped)
+                        double nearHeading = track.HeadingDegreesAt(BlockLength * AnchorBlock);
+                        SunAnchor = AnchorHeading.Check(nearHeading, near31, near33, track.HeadingDegreesAt(BlockLength * far), far31, far33);
+                        if (SunAnchor.Flipped && !SunTrackMirrored)
                         {
-                            LoggedSunFlipped = true;
-                            Log.Write("線路の形: " + AnchorHeading.FlippedMessage);
+                            // 曲率の符号が想定と逆でした。線路の形を左右反転し、北の向きも作り直してから、反転した形で求め直します。
+                            if (!LoggedSunFlipped)
+                            {
+                                LoggedSunFlipped = true;
+                                Log.Write("線路の形: " + AnchorHeading.FlippedMessage);
+                            }
+                            MirrorSunTrack();
+                            track = SunTrack;
+                            nearHeading = track.HeadingDegreesAt(BlockLength * AnchorBlock);
+                            SunAnchor = AnchorHeading.Check(nearHeading, near31, near33, track.HeadingDegreesAt(BlockLength * far), far31, far33);
                         }
+                        if (SunTrackMirrored)
+                        {
+                            // 反転した形でさらに逆と出たら、その向きは反転前の形のものなので使わず、確かめられなかったことにします。
+                            if (SunAnchor.Flipped)
+                                SunAnchor = new AnchorHeadingResult
+                                {
+                                    Heading = AnchorHeading.FromBaseToAnchor(nearHeading, near31, near33),
+                                    Verified = false,
+                                    Difference = SunAnchor.Difference,
+                                };
+                            // scene.txt に、線路の形を反転したことを書きます。
+                            SunAnchor.Flipped = true;
+                        }
+                        SunAnchorTrackHeading = nearHeading;
+                        SunAnchorValid = true;
                         if (!SunAnchor.Verified && !LoggedSunUnverified)
                         {
                             LoggedSunUnverified = true;
@@ -498,9 +600,8 @@ namespace BveShadow
                 {
                     Matrix world = AnchorBlockWorld;
                     double blockHeading = track.HeadingDegreesAt(BlockLength * AnchorBlock);
-                    Recorder.BaseHeading = SunAnchorValid && SunAnchor.Flipped
-                        ? AnchorHeading.FromBaseToAnchorFlipped(blockHeading, world.M31, world.M33)
-                        : AnchorHeading.FromBaseToAnchor(blockHeading, world.M31, world.M33);
+                    // 曲率の符号が逆だったときは、線路の形をもう反転してあるので、同じ式のままです。
+                    Recorder.BaseHeading = AnchorHeading.FromBaseToAnchor(blockHeading, world.M31, world.M33);
                 }
                 else
                 {
@@ -586,6 +687,8 @@ namespace BveShadow
         /// 路線の光から北を推定するための記録を取ります (設計 6)。Sun{} から北が決まらないシナリオで、次の条件がそろった初めのフレームに 1 回だけ取ります:
         /// 自列車が地下にいない、地面に固定した座標系の向きが分かっている、ジャンプの前である、始まりから時計が 30 分進む前である
         /// (この条件が 30 フレーム続いたときに取ります)。
+        /// 記録にするのは、条件がそろった初めのフレームで取った候補です。候補を取ったフレームから、その候補で推定した北 (仮の北) を描画に使うので、
+        /// 30 フレーム後に記録を取ったときに影の向きが一度に回ることはありません (SunCandidate)。
         /// 光は、時刻による変化や天候が向きを置き換える前の、路線のもとの光です。時刻は BVE の時計そのまま (SunClock と SunTimeOffset を足さない) です。
         /// 取れたら (か、あきらめたら) すぐに推定してログに書き、以後は何もしません。
         /// </summary>
@@ -613,7 +716,14 @@ namespace BveShadow
                 }
                 if (Math.Abs(clock - SunStartClock) > SunSnapshotHours)
                 {
+                    // 候補を取ってから条件が続いているあいだに時間が切れたら、候補を記録にします (仮の北のままにして、影を回しません)。
                     // 直射光の無い路線のまま時間が切れたら、その理由で知らせます。
+                    if (SunCandidateValid && SunReadyFrames > 0)
+                    {
+                        SunSnapshotTrackHeading = SunCandidateTrackHeading;
+                        FinishSunSnapshot(SunCandidate, false);
+                        return;
+                    }
                     FinishSunSnapshot(SunSawFlat
                         ? new SunInferenceSnapshot(true, false, 0, 0, 0, double.IsNaN(heading) ? 0 : heading, clock, double.IsNaN(location) ? 0 : location)
                         : default, false);
@@ -624,6 +734,8 @@ namespace BveShadow
                 if (double.IsNaN(heading) || double.IsNaN(location) || FrameValues.Underground > 0.5f)
                 {
                     SunReadyFrames = 0;
+                    // 地下の光は使いません。候補を捨てて、地上に出た初めのフレームで取り直します (地下では影が見えないので、仮の北が替わっても目立ちません)。
+                    if (FrameValues.Underground > 0.5f) SunCandidateValid = false;
                     return;
                 }
                 if (Renderer.FlatRoute)
@@ -637,17 +749,29 @@ namespace BveShadow
                     SunReadyFrames = 0;
                     return;
                 }
+
+                if (!SunCandidateValid)
+                {
+                    // 条件がそろった初めのフレームで候補を取り、そこから推定した北をすぐ描画に使います。
+                    // 30 フレーム待ってから北を替えると、そのフレームで影が一度に回るからです。
+                    bool isDefault = false;
+                    Matrix? transform = Renderer.RouteLightTransform;
+                    if (transform.HasValue)
+                    {
+                        Matrix m = transform.Value;
+                        isDefault = SunInference.IsDefaultTransform(m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33);
+                    }
+                    NVector3 travel = light.Value;
+                    SunCandidate = new SunInferenceSnapshot(false, isDefault, travel.X, travel.Y, travel.Z, heading, clock, location);
+                    SunCandidateTrackHeading = SunAnchorTrackHeading;
+                    SunCandidateValid = true;
+                    ApplySunCandidate(site);
+                }
                 if (++SunReadyFrames < SunReadyFrameCount) return;
 
-                bool isDefault = false;
-                Matrix? transform = Renderer.RouteLightTransform;
-                if (transform.HasValue)
-                {
-                    Matrix m = transform.Value;
-                    isDefault = SunInference.IsDefaultTransform(m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33);
-                }
-                NVector3 travel = light.Value;
-                FinishSunSnapshot(new SunInferenceSnapshot(false, isDefault, travel.X, travel.Y, travel.Z, heading, clock, location), false);
+                // 条件が続いたので、候補をそのまま記録にします。北は仮の北と同じ値になります。
+                SunSnapshotTrackHeading = SunCandidateTrackHeading;
+                FinishSunSnapshot(SunCandidate, false);
             }
             catch (Exception ex)
             {
@@ -660,6 +784,7 @@ namespace BveShadow
         {
             SunSnapshotDone = true;
             SunWantsRawLight = false;
+            SunCandidateValid = false;
             Renderer.RawRouteLightDirection = null;
         }
 
@@ -678,6 +803,8 @@ namespace BveShadow
                 SunInferenceDeclination = Settings.SunDeclination;
                 SunInferred = SunInference.NotCaptured(jumped, site.Ini.North);
                 SunInferredValid = true;
+                // 仮の北を使っていたら、BveShadow.ini の SunNorth に戻します (ジャンプのときは影マップも作り直します)。
+                site.SetFallbackNorth(SunSource.Ini, site.Ini.North, null);
             }
 
             string where = snapshot.Captured

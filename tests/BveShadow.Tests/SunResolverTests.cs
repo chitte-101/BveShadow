@@ -826,6 +826,66 @@ namespace BveShadow.Tests
         }
 
         [Fact]
+        public void IniModeDoesNotSayTheProfileHasNoSun()
+        {
+            // SunNorthMode = ini では、路線の指定に Sun があっても Resolve に渡しません。そのときの知らせは「Sun が無い」ではなく、使わないことを書きます。
+            SunSite site = SunResolver.Resolve(null, CurvedTrack(), null, MapPath, Ini, null);
+            site.ProfileSunIgnored = true;
+
+            Assert.Equal("太陽の向き: SunNorthMode = ini なので、路線の指定の Sun を使わず、BveShadow.ini の値を使います (真北 0 度、緯度 35.7、経度 139.7、標準時 135 度)。",
+                site.Describe());
+            Assert.DoesNotContain("Sun が無", site.Describe());
+        }
+
+        [Fact]
+        public void MirroredTrackFixesTheSunWhenTheCurvatureSignIsReversed()
+        {
+            // 0 m から東 (方位 90 度) へ向かう線路が、1000 m から半径 1000 m のカーブで、TrackGeometry の向きで +30 度まで曲がります。
+            // BVE が正の曲率を左へ曲げる世界 (符号が想定と逆) では、実際の線路は左へ 30 度曲がって、方位 60 度へ向かいます。
+            double curveEnd = 1000 + Math.PI / 6 * 1000;
+            TrackGeometry track = TrackGeometry.Build(new[] { 0.0, 1000, curveEnd }, new[] { 0.0, 1.0 / 1000, 0 });
+            const double baseLocation = 1200, farLocation = 1600;
+            double baseHeading = track.HeadingDegreesAt(baseLocation);
+            double farHeading = track.HeadingDegreesAt(farLocation);
+            Assert.Equal(30, farHeading, 9);
+
+            // カーブの中で座標系を作り直した (ジャンプした) ところです。座標系は列車のいるブロックそのもの (m31 = 0、m33 = 1) です。
+            // 実際の世界では、遠くのブロックは列車のブロックから見て左へ (farHeading − baseHeading) 度回っています。
+            double turn = -(farHeading - baseHeading) * Math.PI / 180;
+            double far31 = Math.Sin(turn), far33 = Math.Cos(turn);
+
+            AnchorHeadingResult first = AnchorHeading.Check(baseHeading, 0, 1, farHeading, far31, far33);
+            Assert.True(first.Flipped);
+
+            // 線路の形を反転すると、想定どおりの式で合い、座標系の向きは実際の向き (−baseHeading) になります。
+            TrackGeometry mirrored = track.Mirrored();
+            AnchorHeadingResult second = AnchorHeading.Check(mirrored.HeadingDegreesAt(baseLocation), 0, 1, mirrored.HeadingDegreesAt(farLocation), far31, far33);
+            Assert.True(second.Verified);
+            Assert.False(second.Flipped);
+            Assert.Equal(-baseHeading, second.Heading, 6);
+
+            // Bearing = 0, 90 から決めた北と、朝の太陽 (方位 90 度) の向きです。実際の座標系の +Z は方位 90 − baseHeading 度を向いているので、
+            // 太陽はその右 baseHeading 度にあります。反転前の値 (北はそのまま、座標系の向きだけ逆) では、左に描いていました。
+            SunSite site = Resolve("    Bearing = 0, 90;\n", mirrored, out ProfileDiagnostics diag);
+            Assert.Equal(SunNorthMethod.Bearing, site.Method);
+            double yaw = SunYaw.Compute(site.Source, site.NorthAt(farLocation), 0, 90, second.Heading, 0);
+            Assert.True(AngleDifference(yaw, baseHeading) < 1e-6, $"{yaw}");
+            SunSite unmirrored = Resolve("    Bearing = 0, 90;\n", track, out _);
+            double before = SunYaw.Compute(unmirrored.Source, unmirrored.NorthAt(farLocation), 0, 90, first.Heading, 0);
+            Assert.True(AngleDifference(before, -baseHeading) < 1e-6, $"{before}");
+
+            // 線路の向きの方位も、実際の向き (カーブの先で 60 度) になります。
+            Assert.Equal(60, SunYaw.BearingOf(mirrored.HeadingDegreesAt(farLocation), site.NorthAt(farLocation), 0), 6);
+
+            // 反転した形の位置は、X の符号だけが逆です。
+            track.PositionAt(farLocation, out double x, out double z);
+            mirrored.PositionAt(farLocation, out double mx, out double mz);
+            Assert.Equal(-x, mx, 9);
+            Assert.Equal(z, mz, 9);
+            Assert.Equal(-track.CurvatureAt(1100), mirrored.CurvatureAt(1100));
+        }
+
+        [Fact]
         public void WithoutTrackGeometryTheSourceIsLegacy()
         {
             // 線路の形を読めなかったときは、北の向きを決められません。場所と UTC との差は使えます。

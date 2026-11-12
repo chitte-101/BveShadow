@@ -312,6 +312,9 @@ namespace BveShadow.Rendering
         private readonly CascadeFit[] StaticFits = new CascadeFit[MaxCascades];
         private readonly bool[] StaticValid = new bool[MaxCascades];
         private readonly NVector3[] StaticTravel = new NVector3[MaxCascades];
+
+        /// <summary>取り置きの影マップを描いたときの北の向き [度] (SceneState.DriftNorth) です。</summary>
+        private readonly double[] StaticNorth = new double[MaxCascades];
         private readonly int[] StaticAge = new int[MaxCascades];
 
         /// <summary>取っておいた影マップを描いたときの距離帯の半径 [m] です。ズームで距離帯が縮んだら細かく描き直します。</summary>
@@ -1239,6 +1242,7 @@ namespace BveShadow.Rendering
             SunInRouteFrame = routeFrame;
             // 設定した向きの太陽 (LightOverride と、直射光の無い路線) も、同じ基準から測ります。
             yawDegrees = Core.Sun.SunYaw.OverrideYaw(routeFrame, yawDegrees, frameHeading);
+            double driftNorth = double.NaN;
 
             if (!float.IsNaN(Settings.SunDeclination) && !double.IsNaN(SceneTimeHours))
             {
@@ -1253,12 +1257,15 @@ namespace BveShadow.Rendering
                     SunPath.Compute(solarHours, declination, latitude, out elevation, out azimuth);
                     double north = routeFrame ? FollowSunNorth(site, location, frame.AnchorOrientationEpoch) : 0;
                     yawDegrees = Core.Sun.SunYaw.SeasonYaw(routeFrame, site.Source, north, Settings.SunNorthTrim, azimuth, frameHeading, Settings.SunNorth);
+                    // 距離程で変わる北を追った分は、取っておいた影マップの描き直しに数えません (NorthDriftFree)。
+                    if (routeFrame && !blockFrame && site.NorthVaries) driftNorth = north;
                 }
                 else
                 {
-                    // 時計 (標準時) を太陽の時刻に直します。経度 1 度で 4 分ずれます。南半球では、季節をその場所の季節に直します。
+                    // 時計 (標準時) を太陽の時刻に直します。経度 1 度で 4 分ずれます。南半球では、季節をその場所の季節に直します
+                    // (SunNorthMode = legacy では、今までどおり直しません)。
                     double solarHours = SunPath.SolarHours(SceneTimeHours, Settings.SunLongitude, Settings.TimeZoneMeridian);
-                    double declination = BveShadow.Core.Sun.SunSeasonMath.Declination(Settings.SunDeclination, Settings.SunLatitude);
+                    double declination = BveShadow.Core.Sun.SunSeasonMath.Declination(Settings.SunDeclination, Settings.SunLatitude, legacyMode);
                     SunPath.Compute(solarHours, declination, Settings.SunLatitude,
                         out elevation, out azimuth);
                     yawDegrees = Settings.SunNorth + azimuth;
@@ -1355,6 +1362,7 @@ namespace BveShadow.Rendering
                 StableOffset = stableFromCamera.Translation,
                 BlockFromCamera = blockFromCamera,
                 HasStableSpace = hasStableSpace,
+                DriftNorth = driftNorth,
                 TowardLight = -travel,
                 BveTowardLight = -bveTravel,
                 LightAmbient = new NVector3(routeLight.Ambient.Red, routeLight.Ambient.Green, routeLight.Ambient.Blue),
@@ -1399,7 +1407,7 @@ namespace BveShadow.Rendering
                 }
                 else
                 {
-                    bool lightMoved = LightMovedBeyond(StaticTravel[i], scene.TravelStable, StaticLightTolerance(i, scene));
+                    bool lightMoved = LightMovedBeyond(StaticTravel[i], NorthDriftFree(scene, StaticNorth[i]), StaticLightTolerance(i, scene));
                     bool old = StaticAge[i] > StaticMaxAge;
                     // 光の向きのずれと年齢による描き直しは、急ぎません。いちばん手前 (描く物が少ない) 以外は、
                     // 1 フレームに 1 枚までにして、カーブで光を合わせ直す間や停車中に重いフレームが重ならないようにします。
@@ -1435,6 +1443,23 @@ namespace BveShadow.Rendering
         /// </summary>
         private static bool LightMovedBeyond(NVector3 cached, NVector3 current, float tolerance)
             => NVector3.DistanceSquared(cached, current) > tolerance * tolerance;
+
+        /// <summary>北の向きを追った分のうち、取っておいた影マップの描き直しに数えない量の上限 [度] です。</summary>
+        private const double NorthDriftAllowance = 0.25;
+
+        /// <summary>
+        /// 取っておいた影マップと比べる光の向きです。距離程で変わる北 (Fit = Local) を追って回った分は、取っておいた影マップを描いたときの北
+        /// cachedNorth まで戻して比べます。北の向きの変化だけで影マップを描き直さないためです (走っているあいだは、範囲が外れるときや
+        /// 年齢 (StaticMaxAge) で描き直すので、そのときに今の北になります。北を追う速さは SunYaw.NorthFollowRate までなので、
+        /// そのあいだのずれはわずかです)。戻す量が NorthDriftAllowance を超えたら戻さず、ふつうに比べます。メモリを確保しません。
+        /// </summary>
+        private static NVector3 NorthDriftFree(in SceneState scene, double cachedNorth)
+        {
+            NVector3 travel = scene.TravelStable;
+            double drift = scene.DriftNorth - cachedNorth;
+            if (!(Math.Abs(drift) > 0) || !(Math.Abs(drift) <= NorthDriftAllowance)) return travel;
+            return Core.Sun.SunYaw.RotateYaw(travel, -drift);
+        }
 
         /// <summary>
         /// 取っておいた影を使い続けてよい、光の向きのずれの上限 [rad] を返します。
@@ -4066,6 +4091,12 @@ namespace BveShadow.Rendering
 
             /// <summary>地面に固定した座標系が取れたかどうかです。</summary>
             public bool HasStableSpace;
+
+            /// <summary>
+            /// 距離程で変わる真北の向き (Sun{} の Fit = Local) を追って、このフレームの TravelStable に入れた北の向き [度] です。
+            /// 北が距離程で変わらないとき、季節の太陽でないとき、地面に固定した座標系が無いときは NaN です (NorthDriftFree)。
+            /// </summary>
+            public double DriftNorth;
             public NVector3 TowardLight;
 
             /// <summary>BVE が自分の陰影に使った、光源へ向かう方向 (カメラ空間) です。太陽の向きの上書きや固定の前の値です。</summary>

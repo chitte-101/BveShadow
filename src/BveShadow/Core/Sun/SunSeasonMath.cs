@@ -19,6 +19,13 @@ namespace BveShadow.Core.Sun
             => latitude < 0 ? -northernDeclination : northernDeclination;
 
         /// <summary>
+        /// legacyMode (SunNorthMode = legacy) のときは、今までどおり北半球の赤緯をそのまま返します (南の緯度でも直しません)。
+        /// それ以外は Declination(northernDeclination, latitude) です。
+        /// </summary>
+        public static double Declination(double northernDeclination, double latitude, bool legacyMode)
+            => legacyMode ? northernDeclination : Declination(northernDeclination, latitude);
+
+        /// <summary>
         /// 季節の名前 (spring、summer、autumn、winter。大文字と小文字は区別しません) と緯度 [度] から、その場所の赤緯 [度] を返します。
         /// 季節を選んでいない (off など) ときは NaN です。
         /// </summary>

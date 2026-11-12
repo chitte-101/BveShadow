@@ -245,7 +245,13 @@ namespace BveShadow.Tests
             Assert.True(result.Flipped);
             Assert.True(AngleDifference(result.Heading, baseHeading - yaw) < 1e-4, $"{result.Heading}");
             Assert.Equal(AnchorHeading.FromBaseToAnchorFlipped(baseHeading, baseToAnchor.M31, baseToAnchor.M33), result.Heading);
-            Assert.Equal("線路の向きの符号が想定と逆でした。逆として使います。", AnchorHeading.FlippedMessage);
+            Assert.Equal("線路の向きの符号が想定と逆でした。カーブの向きを逆にして、線路の形と北の向きを求め直します。", AnchorHeading.FlippedMessage);
+
+            // 線路の向きの符号を逆にして (線路の形を反転して) 確かめ直すと、想定どおりの式で合います。向きは、反転した世界での値です。
+            AnchorHeadingResult again = AnchorHeading.Check(-baseHeading, baseToAnchor.M31, baseToAnchor.M33, -farHeading, far.M31, far.M33);
+            Assert.True(again.Verified);
+            Assert.False(again.Flipped);
+            Assert.True(AngleDifference(again.Heading, -(baseHeading - yaw)) < 1e-4, $"{again.Heading}");
         }
 
         [Fact]

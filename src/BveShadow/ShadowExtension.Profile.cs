@@ -797,13 +797,15 @@ namespace BveShadow
             double hours = ReadSceneHours();
             if (double.IsNaN(hours)) return float.NaN;
             // 時計 (標準時) を太陽の時刻に直し、南半球ではその場所の季節に直します。描画側 (季節の太陽) と同じ式です。
-            Core.Sun.SunSite site = Settings.SunNorthMode == ShadowSettings.SunNorthLegacy ? null : Site;
+            // SunNorthMode = legacy では、今までどおり BveShadow.ini の場所で、南半球でも季節を直しません。
+            bool legacy = Settings.SunNorthMode == ShadowSettings.SunNorthLegacy;
+            Core.Sun.SunSite site = legacy ? null : Site;
             if (site != null)
             {
                 double location = LastFrameLocation;
                 return MaterialAlpha.SunSin(hours, Settings.SunDeclination, site.LatitudeAt(location), site.LongitudeAt(location), 15 * site.UtcOffsetHours);
             }
-            return MaterialAlpha.SunSin(hours, Settings.SunDeclination, Settings.SunLatitude, Settings.SunLongitude, Settings.TimeZoneMeridian);
+            return MaterialAlpha.SunSin(hours, Settings.SunDeclination, Settings.SunLatitude, Settings.SunLongitude, Settings.TimeZoneMeridian, legacy);
         }
 
         // ---- 入り切り -----------------------------------------------------------------------

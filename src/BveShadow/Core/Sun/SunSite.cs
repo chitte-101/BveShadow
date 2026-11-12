@@ -130,6 +130,12 @@ namespace BveShadow.Core.Sun
         /// <summary>使った Sun{} です。無ければ null です。</summary>
         public SunSpec Spec { get; internal set; }
 
+        /// <summary>
+        /// 当たった路線の指定に Sun{} があるのに、北の向きの決め方 (SunNorthMode = ini か legacy) のために使わなかったかどうかです。
+        /// 真なら、知らせ (Describe) に「Sun が無い」とは書きません。
+        /// </summary>
+        public bool ProfileSunIgnored { get; internal set; }
+
         /// <summary>使った Sun{} を書いたファイルの名前です。無ければ null です。</summary>
         public string FileName { get; internal set; }
 
@@ -312,7 +318,9 @@ namespace BveShadow.Core.Sun
                 default:
                     if (Spec is null)
                     {
-                        text.Append("路線の指定に Sun が無く、推定もしないので、BveShadow.ini の値を使います (真北 ").Append(Fmt(constantNorth, "0.###"))
+                        text.Append(ProfileSunIgnored
+                                ? "SunNorthMode = ini なので、路線の指定の Sun を使わず、BveShadow.ini の値を使います (真北 "
+                                : "路線の指定に Sun が無く、推定もしないので、BveShadow.ini の値を使います (真北 ").Append(Fmt(constantNorth, "0.###"))
                             .Append(" 度、緯度 ").Append(Fmt(Ini.Latitude, "0.###")).Append("、経度 ").Append(Fmt(Ini.Longitude, "0.###"))
                             .Append("、標準時 ").Append(Fmt(Ini.TimeZoneMeridian, "0.###")).Append(" 度)。");
                     }

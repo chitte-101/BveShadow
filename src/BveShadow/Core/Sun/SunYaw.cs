@@ -59,6 +59,18 @@ namespace BveShadow.Core.Sun
         public const double NorthFollowRate = 0.002;
 
         /// <summary>
+        /// 向き v (地面に固定した座標系、Y が上) を、上から見て時計回り (+Z から +X へ) に degrees [度] だけ回します。
+        /// 太陽の向き (yaw) が degrees だけ増えたときの向きになります。高さ (Y) は変えません。メモリを確保しません。
+        /// </summary>
+        public static System.Numerics.Vector3 RotateYaw(System.Numerics.Vector3 v, double degrees)
+        {
+            double radians = degrees * (Math.PI / 180);
+            float c = (float)Math.Cos(radians);
+            float s = (float)Math.Sin(radians);
+            return new System.Numerics.Vector3(v.X * c + v.Z * s, v.Y, v.Z * c - v.X * s);
+        }
+
+        /// <summary>
         /// 描画に使っている真北の向き followed [度] を、求めた向き target [度] へ、多くても maxStep [度] だけ寄せます。
         /// followed が NaN (まだ追っていない) なら、target をそのまま返します。向きは丸めずに続けて持つので、360 度をまたぐ扱いは要りません。
         /// </summary>

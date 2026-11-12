@@ -221,7 +221,7 @@ namespace BveShadow.Tests
             SunSceneValues v = Values(0, 0, 350);
             v.AnchorCheck = new AnchorHeadingResult { Heading = 350, Verified = true, Flipped = true, Difference = 0.2 };
             string[] lines = Lines(SunSceneReport.Build(site, in v));
-            Assert.Equal("地面に固定した座標系: BVE の向き 350.0 度 (epoch 7、確かめ 0.20 度、符号を逆として使っています)", lines[5]);
+            Assert.Equal("地面に固定した座標系: BVE の向き 350.0 度 (epoch 7、確かめ 0.20 度、線路の向きの符号が逆だったので、線路の形を反転して求めています)", lines[5]);
         }
 
         [Fact]

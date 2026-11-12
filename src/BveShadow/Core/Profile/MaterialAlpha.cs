@@ -125,9 +125,15 @@ namespace BveShadow.Core.Profile
         /// 南半球ではその場所の季節に直し、経度の差は日付変更線をまたいで直します。描画側 (季節の太陽) と同じ式です。
         /// </summary>
         public static float SunSin(double clockHours, double seasonDeclination, double latitude, double longitude, double meridian)
+            => SunSin(clockHours, seasonDeclination, latitude, longitude, meridian, false);
+
+        /// <summary>
+        /// SunSin と同じですが、legacyMode (SunNorthMode = legacy) のときは、南半球でも季節を直しません (今までどおりの赤緯です)。
+        /// </summary>
+        public static float SunSin(double clockHours, double seasonDeclination, double latitude, double longitude, double meridian, bool legacyMode)
         {
             if (double.IsNaN(clockHours)) return float.NaN;
-            double declination = double.IsNaN(seasonDeclination) ? 0 : Sun.SunSeasonMath.Declination(seasonDeclination, latitude);
+            double declination = double.IsNaN(seasonDeclination) ? 0 : Sun.SunSeasonMath.Declination(seasonDeclination, latitude, legacyMode);
             return SunSin(SunPath.SolarHours(clockHours, longitude, meridian), declination, latitude);
         }
 

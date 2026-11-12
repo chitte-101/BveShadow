@@ -130,7 +130,7 @@ namespace BveShadow.Core.Sun
                 text.Append("BVE の向き ").Append(Degrees(v.AnchorHeading)).Append(" 度 (epoch ").Append(v.AnchorEpoch.ToString(CultureInfo.InvariantCulture));
                 if (v.AnchorCheck.Verified) text.Append("、確かめ ").Append(Fmt(v.AnchorCheck.Difference, "0.00")).Append(" 度");
                 else text.Append("、遠くのブロックとの差 ").Append(Fmt(v.AnchorCheck.Difference, "0.00")).Append(" 度で確かめられていません");
-                if (v.AnchorCheck.Flipped) text.Append("、符号を逆として使っています");
+                if (v.AnchorCheck.Flipped) text.Append("、線路の向きの符号が逆だったので、線路の形を反転して求めています");
                 text.AppendLine(")");
             }
 
@@ -141,11 +141,12 @@ namespace BveShadow.Core.Sun
             else
             {
                 double solar = site.SolarHoursAt(v.ClockHours, location);
-                double declination = SunSeasonMath.Declination(v.SeasonDeclination, latitude);
+                double declination = SunSeasonMath.Declination(v.SeasonDeclination, latitude, v.LegacyMode);
                 SunPath.Compute(solar, declination, latitude, out double elevation, out double azimuth);
                 text.Append("太陽 (この場所で求めた値): 時計 ").Append(Clock(v.ClockHours)).Append("、太陽の時刻 ").Append(Clock(solar))
                     .Append("、赤緯 ").Append(Fmt(declination, "0.##")).Append(" (").Append(v.SeasonName ?? "?")
-                    .Append(SunSeasonMath.IsSouthern(latitude) ? "、南半球" : "、北半球").Append(")、方位 ").Append(Fmt(azimuth, "0.0"))
+                    .Append(v.LegacyMode ? "、従来どおり北半球の赤緯" : SunSeasonMath.IsSouthern(latitude) ? "、南半球" : "、北半球")
+                    .Append(")、方位 ").Append(Fmt(azimuth, "0.0"))
                     .Append(" 度、高さ ").Append(Fmt(elevation, "0.0")).AppendLine(" 度");
             }
 

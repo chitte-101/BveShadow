@@ -95,11 +95,15 @@ namespace BveShadow.Rendering
         private float FarRadius;
         private NVector3 FarTravel;
 
+        /// <summary>遠景の影マップを描いたときの北の向き [度] (SceneState.DriftNorth) です。</summary>
+        private double FarNorth = double.NaN;
+
         // 描きかけの物です。
         private bool FarBuilding;
         private CascadeFit FarBuildFit;
         private float FarBuildRadius;
         private NVector3 FarBuildTravel;
+        private double FarBuildNorth = double.NaN;
         private int FarBuildNext;
         private int FarBuildFrames;
 
@@ -271,7 +275,7 @@ namespace BveShadow.Rendering
             {
                 start = true;
             }
-            else if (LightMovedBeyond(FarTravel, scene.TravelStable, FarLightTolerance(scene)))
+            else if (LightMovedBeyond(FarTravel, NorthDriftFree(scene, FarNorth), FarLightTolerance(scene)))
             {
                 start = true;
             }
@@ -290,6 +294,7 @@ namespace BveShadow.Rendering
                 FarBuildFit = ShadowMath.FitCascade(fitSphere, lead, scene.StableFromCamera, scene.LightRotation, FarSize, Settings.CasterBackDistance, 1, SeenOrigin);
                 FarBuildRadius = radius;
                 FarBuildTravel = scene.TravelStable;
+                FarBuildNorth = scene.DriftNorth;
                 FarBuildNext = 0;
                 FarBuildFrames = 0;
                 Array.Clear(FarBuildStale, 0, FarTileCount);
@@ -411,6 +416,7 @@ namespace BveShadow.Rendering
             FarFit = FarBuildFit;
             FarRadius = FarBuildRadius;
             FarTravel = FarBuildTravel;
+            FarNorth = FarBuildNorth;
             FarValid = true;
             FarBuilding = false;
             FarFitNow = FarFit.Rebase(scene.StableFromCamera);

@@ -96,6 +96,7 @@ namespace BveShadow.Rendering
             StaticStale[i] = false;
             StaleLinks[i] = 0;
             StaticTravel[i] = scene.TravelStable;
+            StaticNorth[i] = scene.DriftNorth;
         }
 
         /// <summary>

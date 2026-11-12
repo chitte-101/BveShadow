@@ -330,5 +330,45 @@ namespace BveShadow.Tests
             model.Set(trim, "-7.5");
             Assert.Equal(new[] { "SunNorthTrim=-7.5" }, changes);
         }
+
+        [Theory]
+        [InlineData(-33.9, 7.2)]
+        [InlineData(-33.9, 12.0)]
+        [InlineData(-33.9, 16.5)]
+        [InlineData(35.7, 9.0)]
+        public void LegacyKeepsTheNorthernDeclinationInTheSouth(double latitude, double clock)
+        {
+            // SunNorthMode = legacy は今までの式です (3c4e7f0): 南の SunLatitude でも、季節の赤緯をそのまま使います。
+            const double summer = SunSeasonMath.Tilt;
+            Assert.Equal(summer, SunSeasonMath.Declination(summer, latitude, true));
+            Assert.Equal(latitude < 0 ? -summer : summer, SunSeasonMath.Declination(summer, latitude, false));
+
+            // ChangeAlpha の昼夜 (AlphaSunSin) も、今までの式 (時計 + (経度 − 基準の経度) ÷ 15、赤緯はそのまま) と同じ値です。
+            const double longitude = 151.2, meridian = 150;
+            float legacy = MaterialAlpha.SunSin(clock, summer, latitude, longitude, meridian, true);
+            float old = MaterialAlpha.SunSin(clock + (longitude - meridian) / 15.0, summer, latitude);
+            Assert.Equal(old, (double)legacy, 5);
+            float local = MaterialAlpha.SunSin(clock, summer, latitude, longitude, meridian);
+            if (latitude < 0) Assert.True(Math.Abs(old - local) > 0.01, $"{old} {local}");
+            else Assert.Equal(old, (double)local, 5);
+        }
+
+        [Theory]
+        [InlineData(0.0, 35.0, 0.3)]
+        [InlineData(215.0, 20.0, -0.25)]
+        [InlineData(90.0, 60.0, 12.0)]
+        public void RotateYawTurnsTheLightLikeAYawChange(double yaw, double pitch, double degrees)
+        {
+            // 距離程で変わる北を追った分を、取っておいた影マップと比べる前に戻すときの回し方です (ShadowRenderer.NorthDriftFree)。
+            System.Numerics.Vector3 Toward(double y)
+                => new System.Numerics.Vector3((float)(Math.Cos(pitch * Math.PI / 180) * Math.Sin(y * Math.PI / 180)), (float)Math.Sin(pitch * Math.PI / 180),
+                    (float)(Math.Cos(pitch * Math.PI / 180) * Math.Cos(y * Math.PI / 180)));
+
+            System.Numerics.Vector3 turned = SunYaw.RotateYaw(Toward(yaw), degrees);
+            System.Numerics.Vector3 expected = Toward(yaw + degrees);
+            Assert.True(System.Numerics.Vector3.Distance(turned, expected) < 1e-5f, $"{turned} {expected}");
+            System.Numerics.Vector3 back = SunYaw.RotateYaw(turned, -degrees);
+            Assert.True(System.Numerics.Vector3.Distance(back, Toward(yaw)) < 1e-5f);
+        }
     }
 }

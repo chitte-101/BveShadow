@@ -125,6 +125,25 @@ namespace BveShadow.Core.Sun
         }
 
         /// <summary>
+        /// 曲率の符号を逆にした (左右を反転した) 線路の形です。向きは符号が逆に、位置は X だけ符号が逆になります。
+        /// BVE の曲率の符号が想定と逆だと分かったとき (AnchorHeading の確かめ) に、作り直す代わりに使います。
+        /// </summary>
+        public TrackGeometry Mirrored()
+        {
+            int count = locations.Length;
+            double[] k = new double[count];
+            double[] theta = new double[count];
+            double[] x = new double[count];
+            for (int i = 0; i < count; i++)
+            {
+                k[i] = -curvatures[i];
+                theta[i] = -headings[i];
+                x[i] = -xs[i];
+            }
+            return new TrackGeometry(locations, k, theta, x, zs);
+        }
+
+        /// <summary>
         /// 距離程 location [m] での線路の向き [rad] です。路線の初めの直線の向きが 0 で、右へ曲がると増えます。
         /// 何周もする路線では 2π を超えます (丸めません)。最後の節より先は、最後の節の曲率のまま続くとします。
         /// </summary>
