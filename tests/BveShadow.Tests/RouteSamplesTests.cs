@@ -111,6 +111,35 @@ namespace BveShadow.Tests
             Assert.Equal("『泉岳寺』〜『京急蒲田』", Assert.Single(mapB.Lines).DisplayName);
         }
 
+        /// <summary>駅ごとに点を書き、北を決める 2 駅を Line で結んだ見本です。初めの Line は、いちばん長いシナリオの両端です。</summary>
+        public static IEnumerable<object[]> LinedSamples => new[]
+        {
+            new object[] { "京成本線_se.txt", "『青砥』〜『成田空港*』", 45 },
+            new object[] { "南海高野線_Semboku.txt", "『和泉中央』〜『なんば』", 16 },
+            new object[] { "新京成線_Shin_Keisei.txt", "『松戸』〜『京成津田沼』", 24 },
+            new object[] { "東京モノレール_shuttle.txt", "『モノレール浜松町』〜『羽田空港第2ビル』", 11 },
+            new object[] { "東海道線_70s.txt", "『東京』〜『沼津』", 42 },
+            new object[] { "武蔵野線・京葉線_maihime.txt", "『府中本町』〜『南船橋』", 80 },
+            new object[] { "西武池袋線_nanakuro.txt", "『池袋』〜『保谷』", 15 },
+            new object[] { "阪和線_iz.txt", "『天王寺』〜『和歌山』", 37 },
+            new object[] { "阪急神戸線_BVE56.txt", "『*新開地』〜『*梅田』", 26 },
+            new object[] { "YellowLine_Jakarta.txt", "『Jatinegara』〜『Kampung Bandan』", 6 },
+            new object[] { "東武東上線_tobu_TJ.txt", "『池袋』〜『川越』", 8 },
+        };
+
+        [Theory]
+        [MemberData(nameof(LinedSamples))]
+        public void LinedSamplesJoinTheEndsOfTheLongestScenarioFirst(string name, string firstLine, int minPoints)
+        {
+            string path = Path.Combine(SampleDirectory, name);
+            RouteProfileFile file = Load(File.ReadAllBytes(path), path, out ProfileDiagnostics diag);
+            Assert.Empty(Problems(diag));
+            SunSpec sun = Assert.Single(file.Suns);
+            Assert.True(sun.Points.Count >= minPoints, name + ": " + sun.Points.Count);
+            Assert.Equal(firstLine, sun.Lines[0].DisplayName);
+            Assert.Equal(SunFit.Ends, sun.Fit);
+        }
+
         [Fact]
         public void NoSampleShipsACommentedSunTemplate()
         {
