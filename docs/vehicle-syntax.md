@@ -8,7 +8,7 @@
 
 書き方は路線の指定 ([author-syntax.md](author-syntax.md)) と同じ形で、RailSim II のプラグイン定義 (`PluginHeader{…}`、`DefineSwitch`、`SourceCoord = (x, y, z);`) に合わせています。RailSim に無い考えは、BveShadow 独自の語で足しています。
 
-- 状態: 実装しました。BVE の画面ではまだ確かめていません。確かめていない点は 17 章にまとめました。
+- 状態: 実装しました。BVE の画面で確かめる点と、外れたときの逃げ道は 17 章にまとめました。
 - 灯の位置の見本 (16 章と `samples\BveShadow.Vehicles`) は、実車の図面で確かめた値ではありません。パネルの行・番号・Subject・画像・キーは、実際の車両データで確かめた値です。
 
 ---
@@ -41,7 +41,7 @@
 
 | 層 | 置き場所 | 書く人 | `PluginType` | `Target` |
 |---|---|---|---|---|
-| V0 プリセット | `<拡張>\BveShadow.Vehicles\Presets\*.txt` (名前の順) | BveShadow に同梱 (利用者は消しても直してもかまいません) | `Vehicle` | 必須 (無ければ致命的なエラー) |
+| V0 プリセット | BveShadow.dll の中 (同梱のプリセット) と、`<拡張>\BveShadow.Vehicles\Presets\*.txt` (名前の順) | BveShadow に同梱 (利用者は同じ名前のファイルで書き換えたり、止めたりできます) | `Vehicle` | 必須 (無ければ致命的なエラー) |
 | V1 作者 (1 つ上) | 車両ファイルのフォルダーの 1 つ上の `BveShadow.Vehicle.txt`、続いて `BveShadow.Vehicle.*.txt` (名前の順) | 車両の作者 (パックの根に 1 つだけ置くとき) | `Vehicle` | 必須 (無ければ警告して、このファイルを使いません) |
 | V1 作者 | 実際に読み込んだ車両ファイルと同じフォルダーの `BveShadow.Vehicle.txt`、続いて `BveShadow.Vehicle.*.txt` | 車両の作者 | `Vehicle` | 省けます (省くと、このフォルダーの車両ファイルすべてに当たります) |
 | V2 配布 | `<拡張>\BveShadow.Vehicles\` の下の `*.txt` (`Presets` を除き、下のフォルダーも探します。相対パスの順) | 利用者が入れる (他人の車両に足す指定) | `Vehicle` | 必須 (無ければ致命的なエラー) |
@@ -53,6 +53,25 @@
 - 次の場所は探しません: パネルのフォルダー、ATS のフォルダー、シナリオのフォルダー。
 - パス・更新日時・大きさが前と同じファイルは、読み直しません。
 - BveShadow.ini の `VehicleProfile` で探す範囲を決めます (`on`: すべて、`user`: BveShadow.user.txt の Vehicle ブロックだけ、`off`: 探しません)。
+
+同梱のプリセット (V0):
+
+- 同梱のプリセット (`C-ATS.txt`、`keisei.txt`) は BveShadow.dll に入っています。BveShadow.dll だけを `Extensions` に置いても使えます。中身は配布物の `samples\BveShadow.Vehicles\Presets` にあるファイルと同じです (付録 C)。
+- `<拡張>\BveShadow.Vehicles\Presets\` に同じ名前のファイルがあれば、名前 (大文字と小文字は区別しません) で比べて、次のように決めます。
+
+| `Presets` の同じ名前のファイル | 使うもの | ログの知らせ |
+|---|---|---|
+| 無い (フォルダーが無い) | BveShadow.dll の中のプリセット | — |
+| 中身を書き換えたファイル | そのファイル (BveShadow.dll の中のものの代わり) | 「同梱のプリセット keisei.txt の代わりに Presets\keisei.txt を使います。」 |
+| 空のファイル (0 バイトか、BOM と空白だけ) | どちらも使いません (そのプリセットを止めます) | 「Presets\keisei.txt が空なので、同梱のプリセット keisei.txt を使いません。」 |
+| 今の同梱と同じ中身 | BveShadow.dll の中のプリセット | 「Presets\keisei.txt は同梱のプリセット keisei.txt と同じ中身なので、BveShadow.dll に入っているほうを使います。」 |
+| 前の版で同梱した中身 (書き換えていない古い写し) | BveShadow.dll の中の新しいプリセット | 「Presets\keisei.txt は前の版の同梱のプリセットなので、BveShadow.dll に入っている新しい keisei.txt を使います。」 |
+| 同梱に無い名前 (`my.txt`) | そのファイル (プリセットに足します) | — |
+
+- 中身を比べるときは、改行の CRLF と LF の違いを無視します。前の版の中身は、本体に表で持っています。
+- プリセットを止めるには、ファイルを消すのではなく、同じ名前の空のファイルを置きます (BveShadow.dll の中のものは消せないためです)。
+- 書き換えたファイルも、空のファイルも、層は V0 のままです。V1・V2・V4 の指定がプリセットより強いこと、`ConfirmFirst` の既定、`VehiclePanelHide = auto` のときだけ HidePanel を使うことは変わりません。
+- BveShadow.dll の中のプリセットを使ったときは、ログの「車両の指定: ファイル [V0] …」の行の末尾に「(BveShadow.dll に同梱)」と付きます。
 
 路線の指定との住み分け:
 
@@ -307,7 +326,7 @@ Car{
 | `ini` | いつも今までどおり |
 
 - `Car` に数を書いた欄は、`VehicleOrigin` によらず、いつもその値を使います。
-- 京急新1000 の `[ViewPoint]` は X −0.80、Z −1.20 です。この車両では、前の端は目の 1.20 m 前、中心線は目の 0.80 m 右です (`[ViewPoint]` の符号の読み方は、まだ BVE で確かめていません。17 章)。今までの前照灯 (左右はカメラの中心) は、中心線から 0.8 m 左に寄っていました。車両の指定を書くと、これが直ります。
+- 京急新1000 の `[ViewPoint]` は X −0.80、Z −1.20 です。この車両では、前の端は目の 1.20 m 前、中心線は目の 0.80 m 右です (`[ViewPoint]` の符号の読み方は、BVE の画面で確かめる点の 1 つです。17 章)。今までの前照灯 (左右はカメラの中心) は、中心線から 0.8 m 左に寄っていました。車両の指定を書くと、これが直ります。
 - 自車の影の箱の長さは、いつも ini の `OwnTrainLength` です (まっすぐな箱を編成の全長にすると、曲線で外れるためです)。`Length` は尾灯の位置にだけ使います。
 
 `TrainInfo{ … }` は、RailSim の `Train2.txt` から貼ったものを受け付けます。使うのは `FrontLimit` だけで (`Car` に書いた方が勝ちます)、`TailLimit`・`MaxVelocity`・`MaxAcceleration`・`MaxDeceleration`・`TiltSpeed`・`DoorClosingTime` は情報を出して飛ばします。
@@ -774,7 +793,7 @@ BveShadow.log には、シナリオを開くたびに次を書きます (行の�
 
 - 車両ファイルと、そのパスをどこから取ったか。パネル (読んだときは見出し・文字コード・節の数・BVE の部品と結び付いた数)、ATS の入口とモジュールの並び (md5 を求めたものは頭の 12 桁)、パネルの値の配列の長さ。
 - 編成の長さと視点、灯の原点の決め方 (例「前の端は目の 1.20 m 前、中心線は目の 0.80 m 右 (VehicleOrigin = auto: viewpoint)」)。
-- 使ったファイルと、Target のどの欄で当たったか。当てなかったプリセット (確かめていない版のプラグイン) があれば、その md5。
+- 使ったファイルと、Target のどの欄で当たったか。BveShadow.dll の中のプリセットには「(BveShadow.dll に同梱)」と付けます。`Presets` の同じ名前のファイルで書き換えた・止めた・古い写しだったときは、その知らせ (1.1) も書きます。当てなかったプリセット (番号の意味を確かめていない版のプラグイン) があれば、その md5。
 - 前照灯の状態の出どころ (例「ats45 (0 = ロー、1 = ハイ、ほか = ロー)。車両のキー ハイとロー ATS L (0 キー)」) と、HeadlightKey を使うかどうか。
 - 灯ごとの 1 行 (例「Lamp「前照灯」 Headlight 2 灯: 運転士から見て右 1.05 m と左 1.05 m、高さ 3.23 m、前の端の面の 0.62 m 奥、HID (4300 K)」) と、前照灯の光り方 (ロー・ハイの角度・届く距離・光軸)。
 - 正面から見た灯の並び。高さごとに 1 行で、見る人の左から右へ並べます。左右を取り違えていないかを、ここで確かめます。
@@ -838,8 +857,8 @@ BveShadow.ini に `VehicleDebug = true` と書くと、次のことをします�
 BveShadow.RouteProfileCheck.exe --vehicle "G:\Documents\BveTs\Scenarios\redballoon\KEIKYU1000s_VehiclePac\Vehicle\1081_2012.txt" --extension "C:\…\BveShadow" --vehicle-out "C:\work\vehicle"
 ```
 
-- `--vehicle` は何度でも書けます。車両のフォルダーと 1 つ上の `BveShadow.Vehicle.txt` と、`--extension` の `BveShadow.Vehicles` (プリセットを含む)・`BveShadow.user.txt`・`BveShadow.ini` を読みます。
-- `--vehicle-profile <パス>` で、指定のファイルを足せます (`BveShadow.user.txt` は V4、`BveShadow.Vehicle*.txt` は V1、`Presets` フォルダーのファイルは V0、ほかは V2 として読みます)。
+- `--vehicle` は何度でも書けます。車両のフォルダーと 1 つ上の `BveShadow.Vehicle.txt` と、`--extension` の `BveShadow.Vehicles` (プリセットを含む)・`BveShadow.user.txt`・`BveShadow.ini` を読みます。同梱のプリセットは道具の中にもあるので、`--extension` のフォルダーが空でも、BveShadow.dll だけを置いたときと同じに解きます。
+- `--vehicle-profile <パス>` で、指定のファイルを足せます (`BveShadow.user.txt` は V4、`BveShadow.Vehicle*.txt` は V1、`Presets` フォルダーのファイルは V0、ほかは V2 として読みます)。`Presets` フォルダーのファイルは、同じ名前のプリセットの代わりになります (1.1 と同じ決まり。空のファイルならそのプリセットを止めます)。
 - `--vehicle-out <フォルダー>` で、パネルの部品の表 (CSV) と、指定の無い車両の下書きを書きます。BVE の部品の一覧は無いので、CSV の `bve_element` の列は空です。
 - 入口の ATS は BVE 6 と同じく `Ats64` から選びます (`--x86` で `Ats32`)。BVE の寸法 (`CarLength`・両数・`[ViewPoint]`) は読まないので、灯の原点は ini の値で書きます。
 
@@ -1009,9 +1028,9 @@ RailSim は灯ごとに `Headlight` を書き、`Mirror` がありません。�
 
 ---
 
-## 17. まだ BVE で確かめていないこと
+## 17. BVE の画面で確かめること
 
-次の点は、BVE を動かして確かめるまで決められません。外れたときの逃げ道も書いておきます。
+次の点は、BVE を動かして決めます。外れたときの逃げ道も書いておきます。
 
 | 確かめること | 外れたときの逃げ道 |
 |---|---|
@@ -1093,6 +1112,11 @@ RailSim は灯ごとに `Headlight` を書き、`Mirror` がありません。�
 ## 付録 C. プリセットに入れたビルドと入れなかったもの
 
 プリセットに入れるのは、番号の意味を確かめたビルドの、前照灯の状態と隠す候補の決まりだけです。灯の位置は車両ごとに違うので入れません (書かなければ、BveShadow.ini の 2 灯のままです)。
+
+- 2 つのプリセットは BveShadow.dll に入っています。配布物の `samples\BveShadow.Vehicles\Presets\` に同じ中身のファイルがあります。
+- 書き換えるときは、そのファイルを `<拡張>\BveShadow.Vehicles\Presets\` に同じ名前で写して直します。止めるときは、同じ名前の空のファイルを置きます (1.1)。
+- 前の版の配布物で `Presets` に入れたファイルを書き換えずに残していれば、BveShadow.dll の中の新しいほうを使います。
+- 本体のプリセットを直したときは、その中身の値 (`BuiltInPresets` の表) も足します。足し忘れると単体試験が失敗します。
 
 `Presets\C-ATS.txt` (C-ATS、ゆにこん氏):
 
