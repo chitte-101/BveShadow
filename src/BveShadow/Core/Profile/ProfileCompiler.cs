@@ -79,7 +79,7 @@ namespace BveShadow.Core.Profile
                 "AlwaysCastShadow", "AlwaysReceiveShadow", "LightSource", "NotLightSource", "AutoShadow", "RestoreMaterial", "ChangeAlpha",
             },
             new[] { "MaterialID", "Diffuse", "Ambient", "Specular", "Emissive", "Power" },
-            new[] { "Point", "Bearing", "Latitude", "Longitude", "TimeZone", "North", "Fit" },
+            new[] { "Point", "Line", "Bearing", "Latitude", "Longitude", "TimeZone", "North", "Fit" },
         };
 
         /// <summary>ブロックの種類ごとの、ブロックの形で書ける語です。並びは Context と同じです。</summary>
@@ -828,6 +828,8 @@ namespace BveShadow.Core.Profile
 
                 var sun = new SunSpec { SourceFile = FilePath, Layer = Layer, MapCondition = condition, Line = node.Line };
                 bool fitSeen = false, zoneSeen = false;
+                // Line は、Sun の中の Point を全部読んでから結びます (Point より前に書いてもかまいません)。
+                List<ProfileNode> lines = null;
                 foreach (ProfileNode child in node.Children)
                 {
                     if (ContainsWord(RailSimSunWords, child.Name) && child.Kind != NodeKind.Reserved)
@@ -847,6 +849,12 @@ namespace BveShadow.Core.Profile
                             {
                                 SunPointSpec point = ReadSunPoint(child);
                                 if (point != null) sun.Points.Add(point);
+                                continue;
+                            }
+                        case "line":
+                            {
+                                if (lines is null) lines = new List<ProfileNode>();
+                                lines.Add(child);
                                 continue;
                             }
                         case "bearing":
@@ -910,9 +918,10 @@ namespace BveShadow.Core.Profile
                                 SunFit fit;
                                 if (value.IsWord("Local")) fit = SunFit.Local;
                                 else if (value.IsWord("Global")) fit = SunFit.Global;
+                                else if (value.IsWord("Ends")) fit = SunFit.Ends;
                                 else
                                 {
-                                    Warn(value, "『Fit』は Local か Global で書きます。この文を飛ばします。");
+                                    Warn(value, "『Fit』は Local、Global、Ends のどれかで書きます。この文を飛ばします。");
                                     continue;
                                 }
                                 if (fitSeen) Warn(child, "『Fit』を 2 回書きました。後の値を使います。");
@@ -923,6 +932,13 @@ namespace BveShadow.Core.Profile
                     }
                     Reject(child, Context.Sun);
                 }
+
+                if (lines != null)
+                    foreach (ProfileNode line in lines)
+                    {
+                        SunLineSpec spec = ReadSunLine(line, sun.Points);
+                        if (spec != null) sun.Lines.Add(spec);
+                    }
 
                 if (sun.IsEmpty)
                 {
@@ -999,6 +1015,56 @@ namespace BveShadow.Core.Profile
                 point.Latitude = latitude;
                 point.Longitude = longitude;
                 return point;
+            }
+
+            /// <summary>
+            /// Line = 点, 点; を読みます。点は、同じ Sun の Point に書いた駅名か距離程を、そのとおりに書きます。
+            /// 誤りなら警告して null を返します。2 点が地図で 2 km より近ければ、警告して使います。
+            /// </summary>
+            private SunLineSpec ReadSunLine(ProfileNode node, List<SunPointSpec> points)
+            {
+                const string Skipped = "この Line を飛ばします。";
+                const string HowTo = "Line には、この Sun の Point を 2 つ書きます (例: Line = \"高砂\", \"金沢文庫\";)。" + Skipped;
+                if (!CheckSunValues(node, Skipped)) return null;
+                if (node.Values.Count != 2)
+                {
+                    Warn(node, HowTo);
+                    return null;
+                }
+
+                var found = new SunPointSpec[2];
+                for (int i = 0; i < 2; i++)
+                {
+                    ProfileValue value = node.Values[i];
+                    if (!ReadSunPlace(node, value, Skipped, HowTo, out double? location, out string station, out string text)) return null;
+                    foreach (SunPointSpec point in points)
+                    {
+                        bool same = station != null
+                            ? point.Station != null && string.Equals(StationMatcher.Key(point.Station), StationMatcher.Key(station), StringComparison.Ordinal)
+                            : point.Location.HasValue && Math.Abs(point.Location.Value - location.Value) < Sun.SunResolver.SameLocation;
+                        if (!same) continue;
+                        found[i] = point;
+                        break;
+                    }
+                    if (found[i] is null)
+                    {
+                        Warn(value, $"Line の『{text}』は、この Sun の Point にありません。Point に書いた駅名か距離程を、そのとおりに書きます。{Skipped}");
+                        return null;
+                    }
+                }
+
+                if (ReferenceEquals(found[0], found[1]))
+                {
+                    Warn(node, $"Line に同じ点『{found[0].DisplayName}』を 2 回書きました。{Skipped}");
+                    return null;
+                }
+
+                var line = new SunLineSpec { A = found[0], B = found[1], Line = node.Line };
+                double chord = Sun.SunResolver.GroundDistance(line.A.Latitude, line.A.Longitude, line.B.Latitude, line.B.Longitude);
+                if (chord < Sun.SunResolver.LineMinChord)
+                    Warn(node, $"Line {line.DisplayName} の 2 点は {(chord / 1000).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture)} km しか離れていません。"
+                        + "北の向きの誤差が大きくなるので、2 km 以上離れた点を結びます。");
+                return line;
             }
 
             /// <summary>Bearing = 方位; か Bearing = 場所, 方位; を読みます。誤りなら警告して null を返します。</summary>

@@ -20,6 +20,9 @@ namespace BveShadow.Core.Sun
         /// <summary>北の向きを決めるのに要る、2 点の間の地図の距離 [m] です。</summary>
         public const double MinChord = 1000;
 
+        /// <summary>Line の 2 点の地図の距離 [m] がこれより短ければ、書いたときに知らせます (北の向きの誤差が大きくなるため)。</summary>
+        public const double LineMinChord = 2000;
+
         /// <summary>同じ点とみなす距離程の差 [m] です。</summary>
         public const double SameLocation = 1;
 
@@ -445,8 +448,41 @@ namespace BveShadow.Core.Sun
                 double globalNorth = SunSite.Wrap360(psi / ToRadians);
                 Site.GlobalNorth = globalNorth;
                 Site.Scale = scale;
+
+                // どの点で北を決めるかです。Line (書いた順で、両方の点がこのマップにある初めの組)、無ければ Fit で決めます。
+                SunNorthBasis basis = ChooseBasis(out Usable pairA, out Usable pairB, out SunLineSpec line);
+                double north = globalNorth;
+                if (basis == SunNorthBasis.Line || basis == SunNorthBasis.Ends)
+                {
+                    north = SunSite.Wrap360(SegmentNorth(pairA, pairB));
+                    // 点のずれは、その北の向きで地図の点を回して、重心を重ねたときの値にします。
+                    double northCos = Math.Cos(north * ToRadians), northSin = Math.Sin(north * ToRadians);
+                    maxResidual = 0;
+                    var pairResiduals = new double[n];
+                    for (int i = 0; i < n; i++)
+                    {
+                        double rz = realN[i] * northCos - realE[i] * northSin;
+                        double rx = realN[i] * northSin + realE[i] * northCos;
+                        double dz = trackZ[i] - rz, dx = trackX[i] - rx;
+                        pairResiduals[i] = Math.Sqrt(dz * dz + dx * dx);
+                        if (pairResiduals[i] > maxResidual) maxResidual = pairResiduals[i];
+                    }
+                    for (int i = 0; i < n; i++) Site.Points[i].Residual = pairResiduals[i];
+                }
+                else
+                {
+                    pairA = Points[farA];
+                    pairB = Points[farB];
+                    for (int i = 0; i < n; i++) Site.Points[i].Residual = residuals[i];
+                }
                 Site.MaxResidual = maxResidual;
-                for (int i = 0; i < n; i++) Site.Points[i].Residual = residuals[i];
+                Site.PairFrom = pairA.Name;
+                Site.PairTo = pairB.Name;
+                Site.PairLine = line?.Line ?? 0;
+                Site.PairChord = RealChord(pairA, pairB);
+                Site.PairTrackChord = TrackChord(pairA, pairB);
+                // Line は書いた人が選んだ組なので、マップの形と地図の形の違い (点のずれ、区間の向き) は知らせずに、報告 (ログと scene.txt) に書きます。
+                bool checkShape = basis != SunNorthBasis.Line;
 
                 // 確かめ: 距離の比、左右の反転、外れた点。
                 if (Math.Abs(scale - 1) > ScaleTolerance)
@@ -459,7 +495,7 @@ namespace BveShadow.Core.Sun
                 bool mirrored = n >= 3 && mirrorRms < 0.5 * rms && rms > 0.05 * span;
                 if (mirrored)
                     Warn(Spec.Line, "点の並びが左右反転しているようです。緯度と経度、または距離程の向きの取り違えがないか確かめてください。");
-                if (n >= 3 && !mirrored)
+                if (n >= 3 && !mirrored && checkShape)
                 {
                     double limit = Math.Max(ResidualLimit, 0.03 * span);
                     for (int i = 0; i < n; i++)
@@ -471,9 +507,11 @@ namespace BveShadow.Core.Sun
                 }
 
                 // 区間ごとの向きです。隣の点までが 1 km に足りなければ、その先の点までを 1 つの区間にします。
+                // 区間の向きの差は、使う北の向き (Fit = Local では全体の向き) からの差です。
                 var knotLocations = new List<double>();
                 var knotValues = new List<double>();
-                if (n >= 3)
+                var sections = new List<SunSiteSection>();
+                double reference = basis == SunNorthBasis.Local ? globalNorth : north;
                 {
                     int from = 0;
                     while (from < n - 1)
@@ -483,23 +521,84 @@ namespace BveShadow.Core.Sun
                         if (to >= n) break;
 
                         double segment = SegmentNorth(Points[from], Points[to]);
-                        // 全体の向きの近く (±180 度以内) の値にして、距離程に沿ってなめらかにつなぎます。
-                        double near = globalNorth + SunPath.Wrap180(segment - globalNorth);
-                        double off = Math.Abs(near - globalNorth);
-                        if (off > SegmentLimit && !mirrored)
-                            Warn(Points[to].Spec.Line, $"『{Points[from].Name}』〜『{Points[to].Name}』の区間だけ向きが {off.ToString("0", CultureInfo.InvariantCulture)} 度ずれています。"
-                                + "どちらかの点を確かめてください。");
-                        knotLocations.Add((Points[from].Location + Points[to].Location) * 0.5);
-                        knotValues.Add(near);
+                        sections.Add(new SunSiteSection { From = Points[from].Name, To = Points[to].Name, Offset = SunPath.Wrap180(segment - reference) });
+                        if (n >= 3)
+                        {
+                            // 全体の向きの近く (±180 度以内) の値にして、距離程に沿ってなめらかにつなぎます。
+                            double near = globalNorth + SunPath.Wrap180(segment - globalNorth);
+                            double off = Math.Abs(near - globalNorth);
+                            if (off > SegmentLimit && !mirrored && checkShape)
+                                Warn(Points[to].Spec.Line, $"『{Points[from].Name}』〜『{Points[to].Name}』の区間だけ向きが {off.ToString("0", CultureInfo.InvariantCulture)} 度ずれています。"
+                                    + "どちらかの点を確かめてください。");
+                            knotLocations.Add((Points[from].Location + Points[to].Location) * 0.5);
+                            knotValues.Add(near);
+                        }
                         from = to;
                     }
                 }
+                Site.Sections = sections.ToArray();
 
-                if (Spec.Fit == SunFit.Local && knotLocations.Count >= 2)
+                if (basis == SunNorthBasis.Local && knotLocations.Count >= 2)
+                {
+                    Site.Basis = SunNorthBasis.Local;
                     Site.SetProfileNorth(SunNorthMethod.Points, globalNorth, knotLocations.ToArray(), knotValues.ToArray());
+                }
                 else
-                    Site.SetProfileNorth(SunNorthMethod.Points, globalNorth, null, null);
+                {
+                    // 区間が 1 つしか無い Fit = Local は、全体の向き 1 つと同じです。
+                    Site.Basis = basis == SunNorthBasis.Local ? SunNorthBasis.Global : basis;
+                    Site.SetProfileNorth(SunNorthMethod.Points, north, null, null);
+                }
                 return true;
+            }
+
+            /// <summary>
+            /// 北の向きを決める点を選びます。Line を書いた順に見て、両方の点がこのマップにあり、1 km 以上離れている初めの組を使います。
+            /// そのような組が無ければ、Fit で決めます (Ends なら、線路の上でいちばん離れた 2 点です)。
+            /// </summary>
+            private SunNorthBasis ChooseBasis(out Usable a, out Usable b, out SunLineSpec chosen)
+            {
+                a = null;
+                b = null;
+                chosen = null;
+                foreach (SunLineSpec line in Spec.Lines)
+                {
+                    Usable first = Find(line.A), second = Find(line.B);
+                    if (first is null || second is null) continue;
+                    double distance = Math.Min(RealChord(first, second), TrackChord(first, second));
+                    if (distance < MinChord)
+                    {
+                        Info(line.Line, $"Line {line.DisplayName} の 2 点は、このマップでは {Km(distance)} km しか離れていないので使いません。");
+                        continue;
+                    }
+                    a = first;
+                    b = second;
+                    chosen = line;
+                    return SunNorthBasis.Line;
+                }
+
+                if (Spec.Lines.Count > 0)
+                    Info(Spec.Lines[0].Line, $"このマップには、Line の 2 点がそろう組が無いので、Fit = {Spec.Fit} で北の向きを決めます。");
+
+                if (Spec.Fit == SunFit.Ends)
+                {
+                    Usable first = Points[0], second = Points[Points.Count - 1];
+                    if (Math.Min(RealChord(first, second), TrackChord(first, second)) >= MinChord)
+                    {
+                        a = first;
+                        b = second;
+                        return SunNorthBasis.Ends;
+                    }
+                    return SunNorthBasis.Global;
+                }
+                return Spec.Fit == SunFit.Local ? SunNorthBasis.Local : SunNorthBasis.Global;
+            }
+
+            private Usable Find(SunPointSpec spec)
+            {
+                foreach (Usable point in Points)
+                    if (ReferenceEquals(point.Spec, spec)) return point;
+                return null;
             }
 
             // 2 点の中点で接する平面で、線路の上の向きと地図の向きの差 (真北の BVE の向き) [度] を求めます。
@@ -586,6 +685,15 @@ namespace BveShadow.Core.Sun
             private static string Km(double metres) => (metres / 1000).ToString("0.0", CultureInfo.InvariantCulture);
 
             private static string Fmt(double value) => value.ToString("0.###", CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>2 つの緯度・経度 [度] の間の、まっすぐ測った距離 [m] です。</summary>
+        internal static double GroundDistance(double latitudeA, double longitudeA, double latitudeB, double longitudeB)
+        {
+            UnitVector(latitudeA, longitudeA, out double ax, out double ay, out double az);
+            UnitVector(latitudeB, longitudeB, out double bx, out double by, out double bz);
+            double dx = ax - bx, dy = ay - by, dz = az - bz;
+            return EarthRadius * Math.Sqrt(dx * dx + dy * dy + dz * dz);
         }
 
         /// <summary>緯度と経度 [度] の、地球の中心から見た向き (単位ベクトル) です。</summary>

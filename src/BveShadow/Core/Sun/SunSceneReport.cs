@@ -2,6 +2,8 @@ using System;
 using System.Globalization;
 using System.Text;
 
+using BveShadow.Core.Profile;
+
 namespace BveShadow.Core.Sun
 {
     /// <summary>調査データ (scene.txt) の「[太陽の向き]」に書く、そのフレームの値です。</summary>
@@ -166,6 +168,14 @@ namespace BveShadow.Core.Sun
                 text.AppendLine();
             }
 
+            // どの 2 点で北を決めたかと、区間ごとの向きの差 (使う北の向きからの差) です。マップの形が地図と違う所が分かります。
+            if (site.Method == SunNorthMethod.Points && site.Basis != SunNorthBasis.None)
+            {
+                text.Append("北の決め方: ").AppendLine(site.DescribeBasis());
+                if (site.Sections.Count > 0)
+                    text.Append("区間の向きの差 (最大 ").Append(Fmt(site.MaxSectionOffset, "0.0")).Append(" 度): ").AppendLine(site.SectionList(" | "));
+            }
+
             if (!string.IsNullOrEmpty(v.InferenceMessage)) text.Append("推定: ").AppendLine(v.InferenceMessage);
             if (!string.IsNullOrEmpty(v.InferenceNote)) text.Append("推定: ").AppendLine(v.InferenceNote);
             return text.ToString();
@@ -180,7 +190,11 @@ namespace BveShadow.Core.Sun
                     var text = new StringBuilder("路線の指定 (");
                     text.Append(site.FileName).Append(' ').Append((site.Spec?.Line ?? 0).ToString(CultureInfo.InvariantCulture)).Append(" 行目、");
                     if (site.Method == SunNorthMethod.Points)
-                        text.Append("点 ").Append(site.Points.Count.ToString(CultureInfo.InvariantCulture)).Append(" つ、Fit = ").Append(site.Fit);
+                    {
+                        text.Append("点 ").Append(site.Points.Count.ToString(CultureInfo.InvariantCulture)).Append(" つ、");
+                        if (site.Basis == SunNorthBasis.Line) text.Append("Line ").Append(site.PairLine.ToString(CultureInfo.InvariantCulture)).Append(" 行目");
+                        else text.Append("Fit = ").Append(site.Basis == SunNorthBasis.Ends ? SunFit.Ends : site.Fit);
+                    }
                     else text.Append(site.Method == SunNorthMethod.Bearing ? "Bearing" : "North");
                     return text.Append(')').ToString();
 

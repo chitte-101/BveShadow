@@ -69,7 +69,7 @@ namespace BveShadow.Tests
             string[] lines = Lines(SunSceneReport.Build(site, in v));
 
             Assert.Equal("[太陽の向き]", lines[0]);
-            Assert.Equal("出どころ: 路線の指定 (BveShadow.user.txt 2 行目、点 2 つ、Fit = Local)", lines[1]);
+            Assert.Equal("出どころ: 路線の指定 (BveShadow.user.txt 2 行目、点 2 つ、Fit = Ends)", lines[1]);
             Assert.Equal("真北の BVE の向き: 30.0 度、補正 SunNorthTrim 0 度", lines[2]);
             Assert.StartsWith("場所: 北緯 35.03", lines[3]);
             Assert.EndsWith("、UTC+9 (書いた値)", lines[3]);
@@ -80,12 +80,38 @@ namespace BveShadow.Tests
             Assert.StartsWith("太陽 (この場所で求めた値): 時計 7:12、太陽の時刻 7:28、赤緯 -23.44 (winter、北半球)、方位 ", lines[6]);
             Assert.EndsWith(" 度", lines[6]);
             Assert.StartsWith("点: 0 m 35.0000/139.0000 ずれ 0 m | 10000 m 35.0779/138.94", lines[7]);
-            Assert.Equal(8, lines.Length);
+            Assert.Equal("北の決め方: 北は両端の点『0 m』〜『10000 m』(Fit = Ends) で決めました (地図で 10.0 km、マップで 10.0 km)。", lines[8]);
+            Assert.Equal("区間の向きの差 (最大 0.0 度): 0 m〜10000 m 0.0 度", lines[9]);
+            Assert.Equal(10, lines.Length);
 
             // 太陽の行の数は、同じ場所で求めた太陽と同じです。
             SunPath.Compute(site.SolarHoursAt(7.2, 5000), -23.44, site.LatitudeAt(5000), out double elevation, out double azimuth);
             Assert.Contains("方位 " + azimuth.ToString("0.0", CultureInfo.InvariantCulture) + " 度、高さ "
                 + elevation.ToString("0.0", CultureInfo.InvariantCulture) + " 度", lines[6]);
+        }
+
+        [Fact]
+        public void LineAndSectionOffsetsAreWritten()
+        {
+            SunSite site = ProfileSite(35.0, 139.0, "    Line = 0, 10000;\n");
+            string[] lines = Lines(SunSceneReport.Build(site, Values(5000, 0, 140.3)));
+            Assert.Equal("出どころ: 路線の指定 (BveShadow.user.txt 2 行目、点 2 つ、Line 5 行目)", lines[1]);
+            Assert.Equal("北の決め方: 北は Line『0 m』〜『10000 m』(5 行目) で決めました (地図で 10.0 km、マップで 10.0 km)。", lines[lines.Length - 2]);
+            Assert.Equal("区間の向きの差 (最大 0.0 度): 0 m〜10000 m 0.0 度", lines[lines.Length - 1]);
+
+            // 区間の向きの差は、決めた北からの差を符号付きで書きます。ログの 1 行 (Describe) にも、点のずれと一緒に入ります。
+            site.Sections = new[]
+            {
+                new SunSiteSection { From = "高砂", To = "押上", Offset = -42.44 },
+                new SunSiteSection { From = "押上", To = "泉岳寺", Offset = 3.06 },
+                new SunSiteSection { From = "泉岳寺", To = "品川", Offset = 0.02 },
+            };
+            Assert.Equal(42.44, site.MaxSectionOffset, 9);
+            Assert.Equal("高砂〜押上 -42.4 度 | 押上〜泉岳寺 +3.1 度 | 泉岳寺〜品川 0.0 度", site.SectionList(" | "));
+            lines = Lines(SunSceneReport.Build(site, Values(5000, 0, 140.3)));
+            Assert.Equal("区間の向きの差 (最大 42.4 度): 高砂〜押上 -42.4 度 | 押上〜泉岳寺 +3.1 度 | 泉岳寺〜品川 0.0 度", lines[lines.Length - 1]);
+            Assert.Contains("北は Line『0 m』〜『10000 m』(5 行目) で決めました (地図で 10.0 km、マップで 10.0 km)。点のずれ: 0 m 0 m、10000 m 0 m。"
+                + "区間の向きの差: 高砂〜押上 -42.4 度、押上〜泉岳寺 +3.1 度、泉岳寺〜品川 0.0 度。", site.Describe());
         }
 
         [Fact]

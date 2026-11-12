@@ -628,14 +628,32 @@ namespace BveShadow.Core.Profile
         }
     }
 
-    /// <summary>点が 3 つ以上あるときの、北の向きの決め方 (Sun の Fit) です。</summary>
+    /// <summary>点が 2 つ以上あり、どの Line も使えないときの、北の向きの決め方 (Sun の Fit) です。</summary>
     public enum SunFit
     {
-        /// <summary>隣り合う点の区間ごとに向きを決め、距離程に沿ってなめらかにつなぎます (既定)。</summary>
+        /// <summary>隣り合う点の区間ごとに向きを決め、距離程に沿ってなめらかにつなぎます。</summary>
         Local,
 
         /// <summary>すべての点から 1 つの向きを決めます。</summary>
         Global,
+
+        /// <summary>マップにある点のうち、線路の上でいちばん離れた 2 点 (両端) を結んで 1 つの向きを決めます (既定)。</summary>
+        Ends,
+    }
+
+    /// <summary>
+    /// Sun の Line (北の向きを決めるのに結ぶ 2 つの Point) です。マップごとに、両方の点がそのマップにある初めの Line を使います。
+    /// </summary>
+    public sealed class SunLineSpec
+    {
+        /// <summary>結ぶ点です (同じ Sun の Point)。</summary>
+        public SunPointSpec A;
+        public SunPointSpec B;
+
+        public int Line;
+
+        /// <summary>知らせに出す形です (『高砂』〜『金沢文庫』)。</summary>
+        public string DisplayName => $"『{A.DisplayName}』〜『{B.DisplayName}』";
     }
 
     /// <summary>Sun の Point (線路の上の場所と、その場所の地図の緯度・経度) です。</summary>
@@ -697,6 +715,9 @@ namespace BveShadow.Core.Profile
         public List<SunPointSpec> Points = new List<SunPointSpec>();
         public List<SunBearingSpec> Bearings = new List<SunBearingSpec>();
 
+        /// <summary>北の向きを決めるのに結ぶ点の組 (書いた順) です。マップごとに、両方の点がある初めの組を使います。</summary>
+        public List<SunLineSpec> Lines = new List<SunLineSpec>();
+
         /// <summary>点を書かないときの場所 (Latitude、Longitude) [度] です。書いていなければ null です。</summary>
         public double? Latitude;
         public double? Longitude;
@@ -707,7 +728,11 @@ namespace BveShadow.Core.Profile
         /// <summary>North (BVE の向きでの真北 [度]。路線の初めの直線から時計回り) です。書いていなければ null です。</summary>
         public double? North;
 
-        public SunFit Fit = SunFit.Local;
+        /// <summary>
+        /// どの Line も使えないマップでの、北の向きの決め方です。既定は Ends (両端の 2 点) です。
+        /// マップの形が地図と違う路線では、Local だと北が距離程で大きく変わり、駅へのジャンプで北が変わるためです。
+        /// </summary>
+        public SunFit Fit = SunFit.Ends;
 
         /// <summary>North、Latitude、Longitude を書いた行です (知らせに使います)。書いていなければ 0 です。</summary>
         public int NorthLine;

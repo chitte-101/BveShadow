@@ -192,9 +192,10 @@ namespace BveShadow.Tests
                 east += Math.Sin(bearing);
             }
 
-            SunSite local = Resolve(PointLines(locations.ToArray(), latitudes.ToArray(), longitudes.ToArray()), track, out ProfileDiagnostics diag);
+            SunSite local = Resolve(PointLines(locations.ToArray(), latitudes.ToArray(), longitudes.ToArray()) + "    Fit = Local;\n", track, out ProfileDiagnostics diag);
             Assert.Empty(Warnings(diag));
             Assert.True(local.NorthVaries);
+            Assert.Equal(SunNorthBasis.Local, local.Basis);
 
             // 区間の真ん中 (2.5 km〜37.5 km) では、その場所の向きに沿います。
             for (double location = 2500; location <= 37500; location += 1250)
@@ -218,6 +219,126 @@ namespace BveShadow.Tests
             Assert.True(AngleDifference(global.NorthAt(0), psi0 + drift / 2) < 0.05, $"{global.NorthAt(0)}");
             Assert.Equal(global.NorthAt(0), global.NorthAt(40000));
             Assert.True(AngleDifference(local.GlobalNorth, global.GlobalNorth) < 1e-9);
+
+            // 何も書かなければ Fit = Ends です。両端 (0 km と 40 km) の点を結んだ向き 1 つで、ジャンプしても北は変わりません。
+            SunSite ends = Resolve(PointLines(locations.ToArray(), latitudes.ToArray(), longitudes.ToArray()), track, out ProfileDiagnostics endsDiag);
+            Assert.Empty(Warnings(endsDiag));
+            Assert.Equal(SunNorthBasis.Ends, ends.Basis);
+            Assert.False(ends.NorthVaries);
+            Assert.Equal(locations.First().ToString("0") + " m", ends.PairFrom);
+            Assert.Equal(locations.Last().ToString("0") + " m", ends.PairTo);
+            Assert.True(AngleDifference(ends.NorthAt(0), psi0 + drift / 2) < 0.05, $"{ends.NorthAt(0)}");
+        }
+
+        // ---- Line (北を決める 2 点を選ぶ) ---------------------------------------------------
+
+        // 曲がった線路の上の 5 駅 (A〜E) を、真北が BVE の向きで psi 度の世界に置きます。shift [m] だけ、真ん中の C を線路の右へずらします
+        // (マップの形が地図と違う区間の代わりです)。
+        private static string FivePoints(TrackGeometry track, double psi, double shift, out StationPoint[] stations)
+        {
+            double[] locations = { 1000, 4000, 8000, 13000, 18000 };
+            RealPoints(track, locations, psi, 35.4, 139.6, 1, out double[] latitudes, out double[] longitudes);
+            // C の所の線路の方位は (線路の向き − ψ) で、その右は +90 度です。
+            double right = (track.HeadingDegreesAt(locations[2]) - psi + 90) * ToRadians;
+            FromTangent(latitudes[2], longitudes[2], shift * Math.Cos(right), shift * Math.Sin(right), out latitudes[2], out longitudes[2]);
+            stations = locations.Select((l, i) => new StationPoint(((char)('A' + i)).ToString(), l, false)).ToArray();
+            var body = new StringBuilder();
+            for (int i = 0; i < locations.Length; i++)
+                body.Append("    Point = \"").Append((char)('A' + i)).Append("\", ").Append(N(latitudes[i])).Append(", ").Append(N(longitudes[i])).Append(";\n");
+            return body.ToString();
+        }
+
+        [Theory]
+        [InlineData(47.3, 0.0)]
+        [InlineData(47.3, 800.0)]
+        [InlineData(212.0, 800.0)]
+        public void LineTakesNorthFromItsTwoPoints(double psi, double shift)
+        {
+            TrackGeometry track = CurvedTrack();
+            string points = FivePoints(track, psi, shift, out StationPoint[] stations);
+
+            SunSite site = Resolve(points + "    Line = \"A\", \"E\";\n", track, out ProfileDiagnostics diag, stations);
+
+            // 両端の点は正しいので、真ん中の区間が地図と違っても、北は psi のままです。Line は書いた人が選んだ組なので、ずれは知らせません。
+            Assert.Empty(Warnings(diag));
+            Assert.Equal(SunNorthBasis.Line, site.Basis);
+            Assert.Equal(SunNorthMethod.Points, site.Method);
+            Assert.False(site.NorthVaries);
+            Assert.True(AngleDifference(site.NorthAt(0), psi) < 0.01, $"{site.NorthAt(0)} 度、期待 {psi} 度");
+            Assert.Equal("A", site.PairFrom);
+            Assert.Equal("E", site.PairTo);
+            Assert.Equal(8, site.PairLine);
+            Assert.InRange(site.PairChord, 13000, 15000);
+            Assert.Equal(site.PairChord, site.PairTrackChord, 0);
+
+            // 区間は 4 つ (A〜B、B〜C、C〜D、D〜E)。ずらした C の両側の区間だけが、決めた北から逆向きにずれます。
+            // (ほかの区間の 0.1 度未満の差は、区間の所と重心の所の子午線の向きの差です。)
+            Assert.Equal(new[] { "A〜B", "B〜C", "C〜D", "D〜E" }, site.Sections.Select(s => s.From + "〜" + s.To).ToArray());
+            Assert.True(Math.Abs(site.Sections[0].Offset) < 0.1);
+            Assert.True(Math.Abs(site.Sections[3].Offset) < 0.1);
+            if (shift == 0)
+            {
+                Assert.All(site.Sections, s => Assert.True(Math.Abs(s.Offset) < 0.1));
+                Assert.True(site.MaxResidual < 1);
+                return;
+            }
+            Assert.True(Math.Abs(site.Sections[1].Offset) > 5, $"{site.Sections[1].Offset}");
+            Assert.True(Math.Sign(site.Sections[1].Offset) == -Math.Sign(site.Sections[2].Offset));
+            Assert.Equal(site.MaxSectionOffset, site.Sections.Max(s => Math.Abs(s.Offset)));
+
+            // 点のずれは、決めた北で地図の点を回して重心を重ねた値です。C は 800 m のうち 4/5、ほかの点は 1/5 (160 m) ずれます。
+            Assert.InRange(site.Points[2].Residual, 600, 680);
+            foreach (int i in new[] { 0, 1, 3, 4 }) Assert.InRange(site.Points[i].Residual, 140, 180);
+            Assert.Equal(site.Points[2].Residual, site.MaxResidual);
+
+            // Line を書かないと (Fit = Global)、真ん中の点も北の向きに入ります。
+            SunSite global = Resolve(points + "    Fit = Global;\n", track, out _, stations);
+            Assert.Equal(SunNorthBasis.Global, global.Basis);
+            Assert.True(AngleDifference(global.GlobalNorth, site.GlobalNorth) < 1e-9);
+        }
+
+        [Fact]
+        public void FirstLineWhosePointsAreInTheMapIsUsed()
+        {
+            TrackGeometry track = CurvedTrack();
+            string points = FivePoints(track, 120, 0, out StationPoint[] stations);
+            const string lines =
+                "    Line = \"A\", \"E\";\n" +
+                "    Line = \"B\", \"D\";\n" +
+                "    Line = \"A\", \"D\";\n";
+
+            // E の無いマップでは、書いた順で 2 番目の B〜D を使います (A〜D のほうが長くても、書いた順です)。
+            StationPoint[] withoutE = stations.Take(4).ToArray();
+            SunSite second = Resolve(points + lines, track, out ProfileDiagnostics a, withoutE);
+            Assert.Equal(SunNorthBasis.Line, second.Basis);
+            Assert.Equal(("B", "D", 9), (second.PairFrom, second.PairTo, second.PairLine));
+            Assert.Empty(Warnings(a));
+            Assert.Equal("駅『E』がこのマップにないので、この点は使いません。", Assert.Single(Infos(a)));
+
+            // どの Line の点もそろわないマップでは、Fit (既定は Ends) で決めます。A〜C の両端です。
+            StationPoint[] onlyAtoC = stations.Take(3).ToArray();
+            SunSite fallback = Resolve(points + lines, track, out ProfileDiagnostics b, onlyAtoC);
+            Assert.Equal(SunNorthBasis.Ends, fallback.Basis);
+            Assert.Equal(("A", "C", 0), (fallback.PairFrom, fallback.PairTo, fallback.PairLine));
+            Assert.Contains("このマップには、Line の 2 点がそろう組が無いので、Fit = Ends で北の向きを決めます。", Infos(b));
+            // 地図の点は 5 点の重心で接する平面から作ったので、重心から離れた A〜C では子午線の向きの差 (0.1 度未満) が入ります。
+            Assert.True(AngleDifference(fallback.NorthAt(0), 120) < 0.1, $"{fallback.NorthAt(0)}");
+
+            // Fit = Local と書けば、使える Line が無いマップでは区間ごとの向きです。
+            SunSite local = Resolve(points + lines + "    Fit = Local;\n", track, out _, onlyAtoC);
+            Assert.Equal(SunNorthBasis.Local, local.Basis);
+        }
+
+        [Fact]
+        public void LineWhosePointsAreTooCloseInThisMapIsSkipped()
+        {
+            TrackGeometry track = CurvedTrack();
+            string points = FivePoints(track, 30, 0, out StationPoint[] stations);
+            // このマップでは B が A の 600 m 先にあります (地図では 3 km 離れています)。
+            stations[1] = new StationPoint("B", 1600, false);
+            SunSite site = Resolve(points + "    Line = \"A\", \"B\";\n    Line = \"A\", \"D\";\n", track, out ProfileDiagnostics diag, stations);
+            Assert.Contains("Line 『A』〜『B』 の 2 点は、このマップでは 0.6 km しか離れていないので使いません。", Infos(diag));
+            Assert.Equal(("A", "D"), (site.PairFrom, site.PairTo));
         }
 
         [Fact]
@@ -495,8 +616,10 @@ namespace BveShadow.Tests
 
             string describe = site.Describe();
             Assert.Matches(new Regex("^太陽の向き: 路線の指定「BveShadow\\.user\\.txt」\\(BveShadow\\.user\\.txt、2 行目\\) の Sun から決めました。"
-                + "使った点 3 つ \\(押上 1000 m、泉岳寺 8000 m、品川 13000 m\\)、真北は BVE の向きで 31\\.2 度 \\(区間ごと 31\\.2〜31\\.2 度\\)、"
-                + "点のずれ 最大 0 m、距離の比 1\\.00。緯度 35\\.\\d\\d〜35\\.\\d\\d、経度 139\\.\\d\\d〜139\\.\\d\\d、UTC\\+9 \\(書いた値\\)。$"), describe);
+                + "使った点 3 つ \\(押上 1000 m、泉岳寺 8000 m、品川 13000 m\\)、真北は BVE の向きで 31\\.2 度、"
+                + "点のずれ 最大 0 m、距離の比 1\\.00。北は両端の点『押上』〜『品川』\\(Fit = Ends\\) で決めました \\(地図で \\d+\\.\\d km、マップで \\d+\\.\\d km\\)。"
+                + "点のずれ: 押上 0 m、泉岳寺 0 m、品川 0 m。区間の向きの差: 押上〜泉岳寺 0\\.0 度、泉岳寺〜品川 0\\.0 度。"
+                + "緯度 35\\.\\d\\d〜35\\.\\d\\d、経度 139\\.\\d\\d〜139\\.\\d\\d、UTC\\+9 \\(書いた値\\)。$"), describe);
         }
 
         [Fact]
@@ -913,7 +1036,7 @@ namespace BveShadow.Tests
             TrackGeometry track = StraightTrack();
             double[] locations = { 0, 10000, 20000, 30000 };
             RealPoints(track, locations, 262.0, -16.8, 180.0, 1, out double[] latitudes, out double[] longitudes);
-            SunSite site = Resolve(PointLines(locations, latitudes, longitudes), track, out _);
+            SunSite site = Resolve(PointLines(locations, latitudes, longitudes) + "    Fit = Local;\n", track, out _);
             Assert.True(site.NorthVaries);
             site.NorthAt(1);
             site.LongitudeAt(1);

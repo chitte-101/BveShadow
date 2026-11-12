@@ -941,7 +941,8 @@ namespace BveShadow.Tests
             SunSpec inMap = file.Suns[1];
             Assert.NotNull(inMap.MapCondition);
             Assert.True(inMap.MapCondition.Matches("c:\\routes\\a\\map.txt"));
-            Assert.Equal(SunFit.Local, inMap.Fit);
+            // Fit を書かなければ Ends (両端の 2 点) です。
+            Assert.Equal(SunFit.Ends, inMap.Fit);
             Assert.Equal(10, inMap.UtcOffset);
             Assert.Equal(-33.8688, Assert.Single(inMap.Points).Latitude, 9);
             SunBearingSpec bearing = Assert.Single(inMap.Bearings);
@@ -1200,7 +1201,7 @@ namespace BveShadow.Tests
                 "TimeZone は UTC との差を時間で書きます (例: TimeZone = 9; TimeZone = \"UTC+5:30\";)。この文を飛ばします。",
                 "『North』は数で書きます。この文を飛ばします。",
                 "単位は書きません (10deg → 10)。この文を飛ばします。",
-                "『Fit』は Local か Global で書きます。この文を飛ばします。",
+                "『Fit』は Local、Global、Ends のどれかで書きます。この文を飛ばします。",
                 "『Latitude』を 2 回書きました。後の値を使います。",
                 "『TimeZone』を 2 回書きました。後の値を使います。",
                 "『North』を 2 回書きました。後の値を使います。",
@@ -1215,6 +1216,68 @@ namespace BveShadow.Tests
             Assert.Equal(20, sun.North);
             Assert.Equal(SunFit.Local, sun.Fit);
             Assert.Empty(sun.Bearings);
+        }
+
+        [Fact]
+        public void SunLinesNameTwoPointsOfTheSameBlock()
+        {
+            RouteProfileFile file = LoadBody(
+                "Sun{\n" +
+                "    Line = \"高砂\", \"金沢文庫\";\n" +          // Point より前に書いてもかまいません
+                "    Point = \"高砂\", 35.7510, 139.8669;\n" +
+                "    Point = \"押上\", 35.7108, 139.8129;\n" +
+                "    Point = 24300, 35.6282, 139.7387;\n" +
+                "    Point = \"金沢文庫\", 35.3430, 139.6217;\n" +
+                "    Line = \"押　上\", 24.3km;\n" +             // 駅名は空白を除いて、距離程は m に直して比べます
+                "    Fit = Ends;\n" +
+                "}\n", out ProfileDiagnostics diag);
+
+            Assert.Equal(new[] { "24.3km を距離程 24300 m として読みました。" }, Texts(diag, ProfileSeverity.Info));
+            Assert.Empty(Texts(diag, ProfileSeverity.Warning));
+            SunSpec sun = Assert.Single(file.Suns);
+            Assert.Equal(SunFit.Ends, sun.Fit);
+            Assert.Equal(2, sun.Lines.Count);
+            Assert.Same(sun.Points[0], sun.Lines[0].A);
+            Assert.Same(sun.Points[3], sun.Lines[0].B);
+            Assert.Equal(3, sun.Lines[0].Line);
+            Assert.Equal("『高砂』〜『金沢文庫』", sun.Lines[0].DisplayName);
+            Assert.Same(sun.Points[1], sun.Lines[1].A);
+            Assert.Same(sun.Points[2], sun.Lines[1].B);
+        }
+
+        [Fact]
+        public void SunLineErrors()
+        {
+            RouteProfileFile file = LoadBody(
+                "Line = \"押上\", \"泉岳寺\";\n" +
+                "Sun{\n" +
+                "    Point = \"押上\", 35.7108, 139.8129;\n" +
+                "    Point = \"本所吾妻橋\", 35.7086, 139.8046;\n" +
+                "    Point = \"泉岳寺\", 35.6387, 139.7400;\n" +
+                "    Point = 30000, 35.6282, 139.7387;\n" +
+                "    Line = \"押上\", \"横浜\";\n" +
+                "    Line = \"押上\", \"押上\";\n" +
+                "    Line = \"押上\";\n" +
+                "    Line = \"押上\", 30001;\n" +
+                "    Line = \"押上\", 5abc;\n" +
+                "    Line = \"押上\", \"本所吾妻橋\";\n" +
+                "    Line = \"押上\", \"泉岳寺\";\n" +
+                "}\n", out ProfileDiagnostics diag);
+
+            Assert.Equal(new[]
+            {
+                "『Line』はファイルの頭には書けません (Sun に書きます)。この文を飛ばします。",
+                "Line の『横浜』は、この Sun の Point にありません。Point に書いた駅名か距離程を、そのとおりに書きます。この Line を飛ばします。",
+                "Line に同じ点『押上』を 2 回書きました。この Line を飛ばします。",
+                "Line には、この Sun の Point を 2 つ書きます (例: Line = \"高砂\", \"金沢文庫\";)。この Line を飛ばします。",
+                "Line の『30001』は、この Sun の Point にありません。Point に書いた駅名か距離程を、そのとおりに書きます。この Line を飛ばします。",
+                "距離程は m か km で書きます (『5abc』)。この Line を飛ばします。",
+                "Line 『押上』〜『本所吾妻橋』 の 2 点は 0.8 km しか離れていません。北の向きの誤差が大きくなるので、2 km 以上離れた点を結びます。",
+            }, Texts(diag, ProfileSeverity.Warning));
+
+            // 近すぎる Line は知らせて使います (マップで 1 km より近ければ、SunResolver が使いません)。
+            SunSpec sun = Assert.Single(file.Suns);
+            Assert.Equal(new[] { "『押上』〜『本所吾妻橋』", "『押上』〜『泉岳寺』" }, sun.Lines.Select(l => l.DisplayName).ToArray());
         }
 
         [Fact]

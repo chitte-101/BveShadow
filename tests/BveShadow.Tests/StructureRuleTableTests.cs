@@ -417,7 +417,7 @@ namespace BveShadow.Tests
             RouteProfileFile sample = ZoneResolverTests.LoadSample(diag);
             StructureSpec spec = Assert.Single(sample.Structures);
             string line = StructureHitReport.Describe(spec, ProfileLayer.L2Distribution, keys, MapPath, xTables, id => counts[id], textureOf);
-            Assert.Equal("Structure (KTKH_浅草線.txt:104): キー 3 件 (モデル 2 個) に当たりました。扱いを変える材質 6 面、ChangeMaterial・ChangeAlpha の材質 0 面。"
+            Assert.Equal("Structure (KTKH_浅草線.txt:243): キー 3 件 (モデル 2 個) に当たりました。扱いを変える材質 6 面、ChangeMaterial・ChangeAlpha の材質 0 面。"
                 + "材質のテクスチャ: light.dds 6 面。", line);
 
             // 何にも当たらない Structure は文にしません (表を作るときに情報で出ます)。

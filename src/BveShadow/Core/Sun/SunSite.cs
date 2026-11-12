@@ -39,6 +39,35 @@ namespace BveShadow.Core.Sun
         North,
     }
 
+    /// <summary>点から北の向きを決めたとき、どの点で決めたかです。</summary>
+    internal enum SunNorthBasis
+    {
+        /// <summary>点からは決めていません。</summary>
+        None,
+
+        /// <summary>Line に書いた 2 点を結んで決めました。</summary>
+        Line,
+
+        /// <summary>Fit = Ends: 線路の上でいちばん離れた 2 点を結んで決めました。</summary>
+        Ends,
+
+        /// <summary>Fit = Global: すべての点から 1 つの向きを決めました。</summary>
+        Global,
+
+        /// <summary>Fit = Local: 区間ごとの向きを距離程に沿ってつなぎました。</summary>
+        Local,
+    }
+
+    /// <summary>隣り合う点の区間です。地図の向きと線路の上の向きの差を、使う北の向きと比べた値を持ちます (知らせと scene.txt に出します)。</summary>
+    internal sealed class SunSiteSection
+    {
+        public string From;
+        public string To;
+
+        /// <summary>この区間で地図と線路の上の向きを合わせる北の向きの、使う北の向きからの差 [度] (−180〜180) です。</summary>
+        public double Offset;
+    }
+
     /// <summary>UTC との差の出どころです。</summary>
     internal enum SunUtcOrigin
     {
@@ -88,7 +117,10 @@ namespace BveShadow.Core.Sun
         public double Latitude;
         public double Longitude;
 
-        /// <summary>全体から決めた向きに置いたときの、線路の上の位置とのずれ [m] です。向きを決めていなければ NaN です。</summary>
+        /// <summary>
+        /// 使う北の向きで地図の点を回し、点の重心を重ねたときの、線路の上の位置とのずれ [m] です (Fit = Local では全体の向き)。
+        /// 向きを決めていなければ NaN です。
+        /// </summary>
         public double Residual = double.NaN;
 
         public int Line;
@@ -153,6 +185,35 @@ namespace BveShadow.Core.Sun
 
         /// <summary>点のずれの最大 [m] です。点から決めていなければ NaN です。</summary>
         public double MaxResidual { get; internal set; } = double.NaN;
+
+        /// <summary>点から北の向きを決めたとき、どの点で決めたかです。</summary>
+        public SunNorthBasis Basis { get; internal set; }
+
+        /// <summary>北の向きを決めた 2 点 (Line か Ends) の名前です。Global と Local では、いちばん遠い 2 点です。</summary>
+        public string PairFrom { get; internal set; }
+        public string PairTo { get; internal set; }
+
+        /// <summary>使った Line の行です。Line で決めていなければ 0 です。</summary>
+        public int PairLine { get; internal set; }
+
+        /// <summary>その 2 点の間の、地図の距離と、マップの線路の上の距離 (まっすぐ測った長さ) [m] です。</summary>
+        public double PairChord { get; internal set; } = double.NaN;
+        public double PairTrackChord { get; internal set; } = double.NaN;
+
+        /// <summary>隣り合う点の区間 (1 km に足りない区間は次の点までつなぎます) と、その向きの差です。</summary>
+        public IReadOnlyList<SunSiteSection> Sections { get; internal set; } = new SunSiteSection[0];
+
+        /// <summary>区間の向きの差の、いちばん大きい値 (絶対値) [度] です。区間が無ければ NaN です。</summary>
+        public double MaxSectionOffset
+        {
+            get
+            {
+                double max = double.NaN;
+                foreach (SunSiteSection section in Sections)
+                    if (!(Math.Abs(section.Offset) <= max)) max = Math.Abs(section.Offset);
+                return max;
+            }
+        }
 
         /// <summary>BveShadow.ini の値です (知らせに使います)。</summary>
         public SunIniValues Ini { get; internal set; }
@@ -284,7 +345,7 @@ namespace BveShadow.Core.Sun
                     if (Method == SunNorthMethod.Points)
                     {
                         text.Append("使った点 ").Append(Points.Count).Append(" つ (").Append(PointList()).Append(")、真北は BVE の向きで ")
-                            .Append(Degrees(GlobalNorth)).Append(" 度");
+                            .Append(Degrees(NorthFromPair ? constantNorth : GlobalNorth)).Append(" 度");
                         if (NorthVaries)
                         {
                             MinMax(northValues, out double min, out double max);
@@ -292,6 +353,7 @@ namespace BveShadow.Core.Sun
                             text.Append(" (区間ごと ").Append(F1(Near(min, GlobalNorth))).Append('〜').Append(F1(Near(max, GlobalNorth))).Append(" 度)");
                         }
                         text.Append("、点のずれ 最大 ").Append(Fmt(MaxResidual, "0")).Append(" m、距離の比 ").Append(Fmt(Scale, "0.00")).Append('。');
+                        text.Append(DescribeFit());
                     }
                     else if (Method == SunNorthMethod.Bearing)
                     {
@@ -332,6 +394,84 @@ namespace BveShadow.Core.Sun
                     return text.ToString();
             }
         }
+
+        /// <summary>北の向きを 2 点 (Line か Fit = Ends) を結んで決めたかどうかです。</summary>
+        public bool NorthFromPair => Basis == SunNorthBasis.Line || Basis == SunNorthBasis.Ends;
+
+        /// <summary>
+        /// 北の向きをどの点で決めたかの文です (「北は Line『高砂』〜『金沢文庫』(30 行目) で決めました (地図で 52.3 km、マップで 51.9 km)。」)。
+        /// 点から決めていなければ空です。
+        /// </summary>
+        public string DescribeBasis()
+        {
+            var text = new StringBuilder();
+            switch (Basis)
+            {
+                case SunNorthBasis.Line:
+                    text.Append("北は Line『").Append(PairFrom).Append("』〜『").Append(PairTo).Append("』(").Append(PairLine).Append(" 行目) で決めました");
+                    break;
+                case SunNorthBasis.Ends:
+                    text.Append("北は両端の点『").Append(PairFrom).Append("』〜『").Append(PairTo).Append("』(Fit = Ends) で決めました");
+                    break;
+                case SunNorthBasis.Global:
+                    text.Append("北はすべての点 (Fit = Global) で決めました");
+                    break;
+                case SunNorthBasis.Local:
+                    text.Append("北は区間ごとの向き (Fit = Local) で決めました");
+                    break;
+                default:
+                    return string.Empty;
+            }
+            if (!double.IsNaN(PairChord))
+            {
+                if (NorthFromPair) text.Append(" (地図で ");
+                else text.Append(" (いちばん遠い『").Append(PairFrom).Append("』〜『").Append(PairTo).Append("』が地図で ");
+                text.Append(Km(PairChord)).Append(" km、マップで ").Append(Km(PairTrackChord)).Append(" km)");
+            }
+            return text.Append('。').ToString();
+        }
+
+        /// <summary>
+        /// 決め方、点ごとのずれ、区間ごとの向きの差を、知らせに入れる形にします。区間の向きの差は、使う北の向き (Fit = Local では全体の向き) からの差です。
+        /// </summary>
+        public string DescribeFit()
+        {
+            var text = new StringBuilder(DescribeBasis());
+            if (Points.Count > 0 && !double.IsNaN(Points[0].Residual))
+            {
+                text.Append("点のずれ: ");
+                for (int i = 0; i < Points.Count; i++)
+                {
+                    if (i > 0) text.Append('、');
+                    text.Append(Points[i].Name).Append(' ').Append(Fmt(Points[i].Residual, "0")).Append(" m");
+                }
+                text.Append('。');
+            }
+            if (Sections.Count > 0) text.Append("区間の向きの差: ").Append(SectionList("、")).Append('。');
+            return text.ToString();
+        }
+
+        /// <summary>区間の向きの差を並べます (「高砂〜青砥 +1.2 度」)。</summary>
+        public string SectionList(string separator)
+        {
+            var text = new StringBuilder();
+            for (int i = 0; i < Sections.Count; i++)
+            {
+                if (i > 0) text.Append(separator);
+                SunSiteSection section = Sections[i];
+                text.Append(section.From).Append('〜').Append(section.To).Append(' ').Append(Signed(section.Offset)).Append(" 度");
+            }
+            return text.ToString();
+        }
+
+        private static string Signed(double degrees)
+        {
+            string text = Math.Abs(degrees).ToString("0.0", CultureInfo.InvariantCulture);
+            if (text == "0.0") return "0.0";
+            return (degrees < 0 ? "-" : "+") + text;
+        }
+
+        private static string Km(double metres) => (metres / 1000).ToString("0.0", CultureInfo.InvariantCulture);
 
         /// <summary>場所と UTC との差を、知らせに入れる形にします (「緯度 35.47〜35.71、経度 139.62〜139.81、UTC+9 (書いた値)」)。</summary>
         public string DescribeSite()

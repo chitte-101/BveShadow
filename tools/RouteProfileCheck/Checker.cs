@@ -513,17 +513,32 @@ namespace BveShadow.RouteProfileCheck
             if (rows.Count == 0) return;
             Out.Line();
             Out.Line("== 太陽の向き (Sun{} が当たったマップ)");
-            Out.Line("  指定 | 決め方 | 点 | 真北 [度] | 距離の比 | ずれ 最大 [m] | マップ");
+            Out.Line("  指定 | 決め方 | 点 | 真北 [度] | 全体の向き [度] | 北を決めた 2 点 | 2 点の間 [km] | 距離の比 | ずれ 最大 [m] | 区間の差 最大 [度] | マップ");
             var inv = System.Globalization.CultureInfo.InvariantCulture;
             foreach (MapResult row in rows)
             {
                 SunSite site = row.Sun;
-                string method = site.Method == SunNorthMethod.Points ? "Point" : site.Method == SunNorthMethod.Bearing ? "Bearing" : site.Method == SunNorthMethod.North ? "North" : "(場所だけ)";
-                string north = site.Method == SunNorthMethod.Points ? SunSite.Wrap360(site.GlobalNorth).ToString("0.00", inv)
-                    : site.HasProfileNorth ? SunSite.Wrap360(site.NorthAt(row.Data.FirstDistance)).ToString("0.00", inv) : "-";
+                string method = site.Method == SunNorthMethod.Points ? BasisName(site) : site.Method == SunNorthMethod.Bearing ? "Bearing" : site.Method == SunNorthMethod.North ? "North" : "(場所だけ)";
+                string north = site.HasProfileNorth
+                    ? SunSite.Wrap360(site.Basis == SunNorthBasis.Local ? site.GlobalNorth : site.NorthAt(row.Data.FirstDistance)).ToString("0.00", inv) : "-";
+                string global = double.IsNaN(site.GlobalNorth) ? "-" : SunSite.Wrap360(site.GlobalNorth).ToString("0.00", inv);
+                string pair = site.PairFrom is null ? "-" : site.PairFrom + "〜" + site.PairTo;
+                string chord = double.IsNaN(site.PairChord) ? "-" : (site.PairChord / 1000).ToString("0.0", inv);
                 string scale = double.IsNaN(site.Scale) ? "-" : site.Scale.ToString("0.000", inv);
                 string residual = double.IsNaN(site.MaxResidual) ? "-" : site.MaxResidual.ToString("0", inv);
-                Out.Line($"  {site.FileName} | {method} | {site.Points.Count} | {north} | {scale} | {residual} | {Display(row.Job.MapPath)}");
+                string section = double.IsNaN(site.MaxSectionOffset) ? "-" : site.MaxSectionOffset.ToString("0.0", inv);
+                Out.Line($"  {site.FileName} | {method} | {site.Points.Count} | {north} | {global} | {pair} | {chord} | {scale} | {residual} | {section} | {Display(row.Job.MapPath)}");
+            }
+        }
+
+        private static string BasisName(SunSite site)
+        {
+            switch (site.Basis)
+            {
+                case SunNorthBasis.Line: return "Line " + site.PairLine.ToString(System.Globalization.CultureInfo.InvariantCulture) + " 行目";
+                case SunNorthBasis.Ends: return "Ends";
+                case SunNorthBasis.Local: return "Local";
+                default: return "Global";
             }
         }
 

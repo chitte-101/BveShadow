@@ -20,14 +20,25 @@ namespace BveShadow.Tests
 
         private static IEnumerable<string> SampleFiles => Directory.GetFiles(SampleDirectory, "*.txt").OrderBy(p => p, StringComparer.Ordinal);
 
-        /// <summary>Sun{} を有効にしてある見本です。ほかの見本の Sun{} は // を付けたひな形です。</summary>
+        /// <summary>Sun{} を有効にしてある見本です。見本はどれも Sun{} を有効にして配ります (// を付けたひな形にはしません)。</summary>
         private static readonly string[] ActiveSun =
         {
+            "KTKH_浅草線.txt",
             "YellowLine_Jakarta.txt",
             "りんかい線_TWR.txt",
             "中央西線_kuusemi.txt",
+            "京成本線_se.txt",
             "副都心線_shuttle.txt",
+            "南海高野線_Semboku.txt",
+            "新京成線_Shin_Keisei.txt",
             "有楽町線_40winks.txt",
+            "東京モノレール_shuttle.txt",
+            "東武東上線_tobu_TJ.txt",
+            "東海道線_70s.txt",
+            "武蔵野線・京葉線_maihime.txt",
+            "西武池袋線_nanakuro.txt",
+            "阪和線_iz.txt",
+            "阪急神戸線_BVE56.txt",
         };
 
         private static RouteProfileFile Load(byte[] bytes, string path, out ProfileDiagnostics diag)
@@ -72,32 +83,44 @@ namespace BveShadow.Tests
             {
                 string path = Path.Combine(SampleDirectory, name);
                 RouteProfileFile file = Load(File.ReadAllBytes(path), path, out _);
-                SunSpec sun = Assert.Single(file.Suns);
-                CheckSun(name, sun);
+                Assert.NotEmpty(file.Suns);
+                foreach (SunSpec sun in file.Suns) CheckSun(name, sun);
             }
         }
 
         [Fact]
-        public void TemplateSunBlocksReadWithoutWarningsWhenUncommented()
+        public void KtkhSunJoinsTheLongestEndsFirst()
         {
-            int templates = 0;
+            string path = Path.Combine(SampleDirectory, "KTKH_浅草線.txt");
+            RouteProfileFile file = Load(File.ReadAllBytes(path), path, out ProfileDiagnostics diag);
+            Assert.Empty(Problems(diag));
+            Assert.Equal(2, file.Suns.Count);
+
+            // ファイルの頭の Sun: 駅ごとの点と、北を決める Line。初めの Line は長いシナリオの両端 (京成高砂〜金沢文庫) です。
+            SunSpec top = file.Suns[0];
+            Assert.Null(top.MapCondition);
+            Assert.True(top.Points.Count >= 70, top.Points.Count.ToString());
+            Assert.Equal("『高砂』〜『金沢文庫』", top.Lines[0].DisplayName);
+            Assert.True(top.Lines.Count >= 20);
+            Assert.Equal(SunFit.Ends, top.Fit);
+            Assert.Equal(9, top.UtcOffset);
+
+            // 650H_MapB は空港線の駅が仮の位置なので、京急蒲田までの駅だけで決めます。
+            SunSpec mapB = file.Suns[1];
+            Assert.True(mapB.MapCondition.Matches(@"g:\bvets\scenarios\nanakuro\ktkh\650h_mapb.txt"));
+            Assert.Equal("『泉岳寺』〜『京急蒲田』", Assert.Single(mapB.Lines).DisplayName);
+        }
+
+        [Fact]
+        public void NoSampleShipsACommentedSunTemplate()
+        {
+            // 見本は、マップの形が地図と違っても Sun{} を有効にして配ります (ずれる区間は見本の頭に書きます)。
             foreach (string path in SampleFiles)
             {
                 string text = File.ReadAllText(path, Encoding.UTF8);
-                if (!TryUncommentSun(text, out string uncommented)) continue;
-                templates++;
-                string name = Path.GetFileName(path);
-                bool placeholder = uncommented.Contains("緯度, 経度");
-                // 座標をまだ書いていないひな形は、仮の数を入れて形だけを確かめます。
-                if (placeholder) uncommented = uncommented.Replace("緯度, 経度", "35.0, 139.0");
-                RouteProfileFile file = Load(Encoding.UTF8.GetBytes(uncommented), path, out ProfileDiagnostics diag);
-                Assert.True(file != null, name + ": " + Problems(diag));
-                Assert.True(!diag.Messages.Any(m => m.Severity != ProfileSeverity.Info), name + ": " + Problems(diag));
-                SunSpec sun = Assert.Single(file.Suns);
-                if (!placeholder) CheckSun(name, sun);
-                else Assert.True(sun.Points.Count >= 2, name);
+                Assert.False(TryUncommentSun(text, out _), Path.GetFileName(path));
             }
-            Assert.Equal(11, templates);
+            Assert.Equal(SampleFiles.Count(), ActiveSun.Length);
         }
 
         /// <summary>点が 2 つ以上 (駅名はどれも違う)、点 1 つと Bearing、North、または場所だけ (緯度と経度) のどれかであることを確かめます。</summary>
