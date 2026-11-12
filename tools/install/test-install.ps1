@@ -175,6 +175,8 @@ Check ((Compare-Object @($original) @(Listing $root)) -eq $null) 'restore gives 
 
 # --- Case 6: the guards ---
 Write-Host 'Case 6: guards'
+# The refused runs write their message to stderr; that must not stop this script.
+$ErrorActionPreference = 'Continue'
 $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $install -Mode Full -Package $Package -IgnoreRunningBve 2>&1
 Check ($LASTEXITCODE -ne 0) 'install refuses -IgnoreRunningBve on the real folder'
 $out = & powershell -NoProfile -ExecutionPolicy Bypass -File $install -Mode DllOnly -Ini $myIni -Package $Package -BveExRoot (Join-Path $Work 'fresh\BveEx\2.0') -IgnoreRunningBve 2>&1
