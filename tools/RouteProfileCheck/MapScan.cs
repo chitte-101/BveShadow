@@ -69,13 +69,21 @@ namespace BveShadow.RouteProfileCheck
 
         public double FirstDistance = double.NaN;
         public double LastDistance = double.NaN;
+
+        /// <summary>自線のカーブの節です (距離程 [m] と曲率 [1/m]、右カーブが正)。緩和曲線は 1 m ごとの節にしてあります。TrackGeometry.Build に渡す形です。</summary>
+        public readonly List<double> CurveLocations = new List<double>();
+        public readonly List<double> Curvatures = new List<double>();
+
+        /// <summary>読んだカーブの文 (Curve.* と Legacy.Curve / Legacy.Turn) の数です。</summary>
+        public int CurveStatements;
     }
 
     /// <summary>
     /// BVE のマップ (BveTs Map 2.xx) を、範囲の確かめに要る文だけ読みます。路線のファイルは読むだけで、何も書きません。
     /// 読む文: 距離程、変数 ($x = …)、include、Structure.Load、Station.Load、Station[…].Put、Legacy.Fog と Fog.*、
     /// CabIlluminance.Set / Interpolate、壁の Repeater[…].Begin / Begin0 / End、# と // のコメント。
-    /// ほかの文 (Track、Curve、Structure[…].Put など) は飛ばします。
+    /// 自線のカーブ (Curve.* と Legacy.Curve / Legacy.Turn) も読み、Sun{} の点の確かめに使う線路の形にします。
+    /// ほかの文 (Track、Structure[…].Put など) は飛ばします。
     /// </summary>
     internal sealed class MapScan
     {
@@ -101,7 +109,11 @@ namespace BveShadow.RouteProfileCheck
         {
             var scan = new MapScan(mapPath, wallPattern);
             scan.Data.Exists = File.Exists(scan.Data.Path);
-            if (scan.Data.Exists) scan.ReadFile(scan.Data.Path, 0);
+            if (scan.Data.Exists)
+            {
+                scan.ReadFile(scan.Data.Path, 0);
+                scan.BuildCurves();
+            }
             else scan.Data.Notes.Add("マップのファイルがありません。");
             return scan.Data;
         }
@@ -171,6 +183,8 @@ namespace BveShadow.RouteProfileCheck
                     continue;
                 }
                 if (c == '\r') continue;
+                // 表計算ソフトから書き出したマップは、文を "…" で囲んでいます ("Station['sta4'].Put(-1, -5, 5);")。BVE と同じく " は読み飛ばします。
+                if (c == '"' && !inQuote) continue;
                 if (inQuote)
                 {
                     statement.Append(c);
@@ -223,8 +237,12 @@ namespace BveShadow.RouteProfileCheck
             if (statement[0] == '$')
             {
                 int eq = statement.IndexOf('=');
-                if (eq > 1) Variables[statement.Substring(1, eq - 1).Trim()] = Evaluate(statement.Substring(eq + 1));
-                return;
+                if (eq > 1)
+                {
+                    Variables[statement.Substring(1, eq - 1).Trim()] = Evaluate(statement.Substring(eq + 1));
+                    return;
+                }
+                // 「=」が無ければ、変数で始まる距離程の式です ($pt_a + 20;)。下で距離程として読みます。
             }
 
             if (TryParseCall(statement, out string name, out string key, out List<string> members, out List<string> args))
@@ -259,6 +277,21 @@ namespace BveShadow.RouteProfileCheck
 
                 case "legacy":
                     if (members.Count == 1 && member == "fog") AddClue(ClueKind.Fog, $"Legacy.Fog({argText})", double.NaN, fileName, line);
+                    else if (members.Count == 1 && member == "curve") AddCurve(CurveKind.Change, args, fileName, line);
+                    else if (members.Count == 1 && member == "turn") AddCurve(CurveKind.Turn, args, fileName, line);
+                    break;
+
+                case "curve":
+                    if (key != null || members.Count != 1) break;
+                    switch (member)
+                    {
+                        case "begintransition": AddCurve(CurveKind.BeginTransition, args, fileName, line); break;
+                        case "begin":
+                        case "begincircular": AddCurve(CurveKind.Begin, args, fileName, line); break;
+                        case "change": AddCurve(CurveKind.Change, args, fileName, line); break;
+                        case "end": AddCurve(CurveKind.End, args, fileName, line); break;
+                        case "interpolate": AddCurve(CurveKind.Interpolate, args, fileName, line); break;
+                    }
                     break;
 
                 case "fog":
@@ -297,6 +330,126 @@ namespace BveShadow.RouteProfileCheck
                     }
                     break;
             }
+        }
+
+        // ---- カーブ -----------------------------------------------------------------------------
+
+        private enum CurveKind
+        {
+            /// <summary>Curve.BeginTransition: ここから次の節まで、曲率をなめらかに変えます。</summary>
+            BeginTransition,
+
+            /// <summary>Curve.Begin / BeginCircular: ここから先の半径です (0 は直線)。</summary>
+            Begin,
+
+            /// <summary>Curve.Change、Legacy.Curve: ここで半径を切り替えます (0 は直線)。</summary>
+            Change,
+
+            /// <summary>Curve.End: ここから先は直線です。</summary>
+            End,
+
+            /// <summary>Curve.Interpolate: ここでの半径です。前の節との間は曲率をなめらかに変えます。</summary>
+            Interpolate,
+
+            /// <summary>Legacy.Turn: ここで向きを変えます (値は横ずれ ÷ 進み)。</summary>
+            Turn,
+        }
+
+        private struct CurveStatement
+        {
+            public CurveKind Kind;
+            public double Location;
+            public double Value;
+            public bool HasValue;
+            public int Order;
+        }
+
+        private readonly List<CurveStatement> CurveList = new List<CurveStatement>();
+
+        private void AddCurve(CurveKind kind, List<string> args, string fileName, int line)
+        {
+            double value = double.NaN;
+            bool hasValue = args.Count > 0 && args[0].Length > 0;
+            if (hasValue)
+            {
+                value = ToNumber(Evaluate(args[0]));
+                if (double.IsNaN(value) || double.IsInfinity(value))
+                {
+                    Data.Notes.Add($"{fileName} {line} 行目のカーブの値を読めないので、この文を飛ばします。");
+                    return;
+                }
+            }
+            else if (kind == CurveKind.Begin || kind == CurveKind.Change || kind == CurveKind.Turn)
+            {
+                return;
+            }
+            CurveList.Add(new CurveStatement { Kind = kind, Location = Distance, Value = value, HasValue = hasValue, Order = CurveList.Count });
+        }
+
+        /// <summary>
+        /// カーブの文を距離程の順に並べ、節 (距離程と曲率) にします。BVE と同じく、書いた順ではなく距離程の順に効きます。
+        /// 緩和曲線 (BeginTransition から次の節まで、Interpolate どうしの間) は、曲率が距離にまっすぐ比例して変わるとして 1 m ごとの節にします
+        /// (BVE の緩和曲線の関数がサイン半波長でも、区間の向きの変わり方は同じです)。Legacy.Turn は長さ 1 m のカーブにします。
+        /// </summary>
+        private void BuildCurves()
+        {
+            Data.CurveStatements = CurveList.Count;
+            if (CurveList.Count == 0) return;
+            CurveList.Sort((a, b) =>
+            {
+                int byLocation = a.Location.CompareTo(b.Location);
+                return byLocation != 0 ? byLocation : a.Order.CompareTo(b.Order);
+            });
+
+            double current = 0;          // 最後の節の曲率
+            double nodeLocation = double.NaN;
+            bool ramp = false;           // 最後の節から次の節まで、なめらかに変える
+            foreach (CurveStatement statement in CurveList)
+            {
+                double s = statement.Location;
+                switch (statement.Kind)
+                {
+                    case CurveKind.BeginTransition:
+                        // 前の Interpolate からの区間は、値が変わらないので節を置くだけです。
+                        Step(s, current);
+                        nodeLocation = s;
+                        ramp = true;
+                        break;
+
+                    case CurveKind.Turn:
+                        // 1 m の間に atan(値) だけ曲げます。
+                        Step(s, current + Math.Atan(statement.Value));
+                        Step(s + 1, current);
+                        break;
+
+                    default:
+                        double target = statement.Kind == CurveKind.End ? 0
+                            : !statement.HasValue ? current
+                            : statement.Value == 0 ? 0 : 1 / statement.Value;
+                        bool smooth = ramp || statement.Kind == CurveKind.Interpolate && !double.IsNaN(nodeLocation);
+                        if (smooth && s > nodeLocation && target != current) Ramp(nodeLocation, current, s, target);
+                        Step(s, target);
+                        current = target;
+                        nodeLocation = s;
+                        ramp = false;
+                        break;
+                }
+            }
+        }
+
+        private void Step(double location, double curvature)
+        {
+            Data.CurveLocations.Add(location);
+            Data.Curvatures.Add(curvature);
+        }
+
+        /// <summary>from から to まで、曲率を a から b へまっすぐ変えます。1 m ほどの区間に分け、区間の真ん中の値を置きます。</summary>
+        private void Ramp(double from, double a, double to, double b)
+        {
+            double length = to - from;
+            int steps = Math.Max(1, (int)Math.Ceiling(length));
+            for (int i = 0; i < steps; i++)
+                Step(from + length * i / steps, a + (b - a) * (i + 0.5) / steps);
         }
 
         private void AddClue(ClueKind kind, string text, double value, string fileName, int line)

@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 
 using BveShadow.Core;
 using BveShadow.Core.Profile;
+using BveShadow.Core.Sun;
 
 namespace BveShadow.RouteProfileCheck
 {
@@ -25,6 +26,9 @@ namespace BveShadow.RouteProfileCheck
         public List<RouteProfileFile> Files = new List<RouteProfileFile>();
         public List<ResolvedZone> Zones = new List<ResolvedZone>();
         public int Fatal, Warnings, Infos;
+
+        /// <summary>このマップで Sun{} を解いた結果です。当たる Sun{} が無ければ null です。</summary>
+        public SunSite Sun;
     }
 
     /// <summary>
@@ -65,6 +69,7 @@ namespace BveShadow.RouteProfileCheck
             foreach (MapJob job in jobs) CheckMap(job, explicitFiles);
 
             WriteTable();
+            WriteSunTable();
             WriteStationDrift();
             int fatal = Results.Sum(r => r.Fatal);
             Out.Line();
@@ -246,6 +251,7 @@ namespace BveShadow.RouteProfileCheck
                     }
                 }
                 CheckStructures(result, diag);
+                CheckSun(result, diag);
             }
 
             var summaries = new HashSet<string>(result.Zones.Select(z => z.Summary));
@@ -468,6 +474,56 @@ namespace BveShadow.RouteProfileCheck
                     string texture = table != null && m < table.Count ? table[m].TextureFile ?? "(テクスチャ無し)" : "?";
                     Out.Line($"      {m,3}: {texture}  {axes}{(change is null || change.IsEmpty ? string.Empty : "  " + change)}");
                 }
+            }
+        }
+
+        // ---- 太陽の向き -----------------------------------------------------------------------------
+
+        /// <summary>Sun{} を解くときの BveShadow.ini の値です (初期値: 北 0 度、東京、日本標準時)。</summary>
+        private static readonly SunIniValues DefaultSunIni = new SunIniValues(0, 35.68, 139.77, 135);
+
+        /// <summary>
+        /// 当たった路線の指定に Sun{} があれば、マップのカーブから線路の形を作って、BveShadow と同じ SunResolver で解きます。
+        /// 北の向き、距離の比、点ごとのずれを書きます。カーブは Curve.* と Legacy.Curve / Legacy.Turn を自分で読んだものです。
+        /// </summary>
+        private void CheckSun(MapResult result, ProfileDiagnostics diag)
+        {
+            if (!result.Files.Any(f => f.Suns.Count > 0)) return;
+            MapData data = result.Data;
+            TrackGeometry track = TrackGeometry.Build(data.CurveLocations, data.Curvatures);
+            SunSite site = SunResolver.Resolve(result.Files, track, data.Stations, data.Path, DefaultSunIni, diag);
+            if (site.Spec is null) return;
+            result.Sun = site;
+            Out.Line($"  線路の形: カーブの文 {data.CurveStatements} 件、節 {track.NodeCount} 個。");
+            Out.Line("  " + site.Describe());
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (SunSitePoint point in site.Points)
+            {
+                track.PositionAt(point.Location, out double x, out double z);
+                Out.Line($"    {point.Name}: 距離程 {TextFiles.Number(Math.Round(point.Location, 1))} m、緯度 {point.Latitude.ToString("0.#####", inv)}、経度 {point.Longitude.ToString("0.#####", inv)}、"
+                    + $"線路の上の位置 右 {x.ToString("0", inv)} m・前 {z.ToString("0", inv)} m、線路の向き {SunSite.Wrap360(track.HeadingDegreesAt(point.Location)).ToString("0.0", inv)} 度"
+                    + (double.IsNaN(point.Residual) ? string.Empty : $"、ずれ {point.Residual.ToString("0", inv)} m"));
+            }
+        }
+
+        /// <summary>Sun{} が当たったマップの、北の向き・距離の比・点のずれの表です。</summary>
+        private void WriteSunTable()
+        {
+            List<MapResult> rows = Results.Where(r => r.Sun != null).ToList();
+            if (rows.Count == 0) return;
+            Out.Line();
+            Out.Line("== 太陽の向き (Sun{} が当たったマップ)");
+            Out.Line("  指定 | 決め方 | 点 | 真北 [度] | 距離の比 | ずれ 最大 [m] | マップ");
+            var inv = System.Globalization.CultureInfo.InvariantCulture;
+            foreach (MapResult row in rows)
+            {
+                SunSite site = row.Sun;
+                string method = site.Method == SunNorthMethod.Points ? "Point" : site.Method == SunNorthMethod.Bearing ? "Bearing" : site.Method == SunNorthMethod.North ? "North" : "(場所だけ)";
+                string north = site.Method == SunNorthMethod.Points ? SunSite.Wrap360(site.GlobalNorth).ToString("0.00", inv)
+                    : site.HasProfileNorth ? SunSite.Wrap360(site.NorthAt(row.Data.FirstDistance)).ToString("0.00", inv) : "-";
+                string scale = double.IsNaN(site.Scale) ? "-" : site.Scale.ToString("0.000", inv);
+                string residual = double.IsNaN(site.MaxResidual) ? "-" : site.MaxResidual.ToString("0", inv);
+                Out.Line($"  {site.FileName} | {method} | {site.Points.Count} | {north} | {scale} | {residual} | {Display(row.Job.MapPath)}");
             }
         }
 
