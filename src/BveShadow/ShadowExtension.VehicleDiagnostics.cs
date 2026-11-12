@@ -187,7 +187,7 @@ namespace BveShadow
             {
                 vehicle = "車両の灯火の様子を書けませんでした: " + ex.Message + Environment.NewLine;
             }
-            return route + Environment.NewLine + vehicle;
+            return DescribeSpecForCapture() + Environment.NewLine + Environment.NewLine + route + Environment.NewLine + vehicle;
         }
 
         /// <summary>scene.txt の「車両の灯火」の節です (車両の仕様 12.2)。保存するフレームでだけ呼びます。</summary>

@@ -30,6 +30,7 @@ namespace BveShadow
             typeof(string), typeof(string), typeof(double), typeof(double), typeof(double), typeof(string), typeof(Func<double>), typeof(Action<double>),
         };
         private static readonly Type[] ActionArgs = { typeof(string), typeof(string), typeof(Action) };
+        private static readonly Type[] StatusArgs = { typeof(string), typeof(string), typeof(Func<string>) };
         private static readonly Type[] GroupArgs = { typeof(string), typeof(string), typeof(int) };
         private static readonly Type[] DescribeArgs = { typeof(string), typeof(string), typeof(int), typeof(int), typeof(string), typeof(string) };
         private static readonly Type[] ConditionArgs = { typeof(string), typeof(Func<bool>), typeof(string), typeof(bool) };
@@ -96,6 +97,10 @@ namespace BveShadow
         /// <summary>Enter で実行する操作を登録します。</summary>
         public static bool RegisterAction(string id, string label, Action run)
             => Call("RegisterAction", ActionArgs, id, label, run);
+
+        /// <summary>読むだけの行 (名前と、その横の短い文) を登録します。RegisterStatus の無い hub では何もせず、偽を返します。</summary>
+        public static bool RegisterStatus(string id, string label, Func<string> text)
+            => Call("RegisterStatus", StatusArgs, id, label, text);
 
         /// <summary>表示のまとまり (部品のページ) の名前と並びの順です。</summary>
         public static bool RegisterGroup(string group, string label, int order)

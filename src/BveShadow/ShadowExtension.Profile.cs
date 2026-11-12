@@ -290,6 +290,8 @@ namespace BveShadow
 
         private void OnScenarioCreated(ScenarioCreatedEventArgs e)
         {
+            // PC の様子の知らせは、BVE の起動ごとに 1 回、最初のシナリオの読み込みエラーの一覧に出します。
+            ShowSpecNotice();
             Session = null;
             TrainZoneValid = false;
             LastZoneLocation = double.NaN;
@@ -475,6 +477,10 @@ namespace BveShadow
         }
 
         private void ThrowLoadError(ProfileMessage message)
+            => ThrowLoadErrorText(message.Text, message.File ?? string.Empty, message.Line, message.Column);
+
+        /// <summary>BVE の読み込みエラーの一覧に「BveShadow: 文」を書きます。書けなければ、以後はログだけにします。</summary>
+        private void ThrowLoadErrorText(string text, string file, int line, int column)
         {
             if (ErrorListClosed) return;
             try
@@ -490,7 +496,7 @@ namespace BveShadow
                 }
                 if (form is null) form = BveHacker.LoadingProgressForm;
                 if (form is null) throw new InvalidOperationException("読み込みの画面がありません。");
-                form.ThrowError(new LoadError("BveShadow: " + message.Text, message.File ?? string.Empty, Math.Max(0, message.Line), Math.Max(0, message.Column)));
+                form.ThrowError(new LoadError("BveShadow: " + text, file ?? string.Empty, Math.Max(0, line), Math.Max(0, column)));
             }
             catch (Exception ex)
             {

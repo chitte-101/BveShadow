@@ -320,6 +320,7 @@ namespace BveShadow.Core.Profile
             Control("StableAnchor"),
             Control("AutoCapture"),
             Control("MetricsIntervalSeconds"),
+            Control("SpecCheck"),
         };
 
         private static readonly Dictionary<string, IniKeyInfo> ByName = CreateIndex();

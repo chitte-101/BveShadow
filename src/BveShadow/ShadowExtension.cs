@@ -106,6 +106,8 @@ namespace BveShadow
             foreach (string warning in ruleWarnings) Log.Write("BveShadow.rules.txt: " + warning);
 
             IsEnabled = Settings.Enabled;
+            // PC の様子は別のスレッドで調べ、結果は最初のシナリオまでに使います (BVE の起動は待たせません)。
+            StartSpecCheck();
             ProfileInUse = Settings.RouteProfile != "off";
             Recorder = new FrameRecorder(Cache);
             Capture = new DiagnosticsCapture(directory, Settings.AutoCapture);
@@ -183,7 +185,7 @@ namespace BveShadow
             patch.Invoked += handler;
         }
 
-        private bool IsActive => IsEnabled && !HasFailed && !Settings.Bypass;
+        private bool IsActive => IsEnabled && !HasFailed && !SpecBlocked && !Settings.Bypass;
 
         /// <summary>
         /// Structure[].PutBetween で置いたストラクチャー (ホームの床など) の描画にも割り込みます。
@@ -689,6 +691,7 @@ namespace BveShadow
             if (!BeginObjectDraw()) return PatchInvokationResult.DoNothing(e);
 
             // 一時停止中は Tick が呼ばれないので、TS HUD のメニューで選んだ値はフレームの描き始めにも当てます。
+            UpdateSpecCheck();
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
             RefreshSunSettings();
@@ -2074,6 +2077,7 @@ namespace BveShadow
             UpdateHeadlightKey();
             UpdateRouteProfileKey();
             UpdateVehicleProfileKey();
+            UpdateSpecCheck();
             UpdateVisualToolRegistration();
             ApplyRuntimeChanges();
             RefreshSunSettings();

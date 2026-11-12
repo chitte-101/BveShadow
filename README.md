@@ -64,6 +64,7 @@ BVE Visual Tool が無いときなど、一時停止の画面が使えないと�
 | `RouteLight` | `1` | 路線の指定の明るさの補正 (`Exposure`・向きの無い光 `FlatLight`) の効き (0〜1) |
 | `RouteProfileKey` | `none` | 運転中に路線の指定を入り切りするキー (見比べ用)。例: `Ctrl+Shift+R` |
 | `RouteDebug` | `false` | 路線の指定を書く人のための調査。区間の出入りのログ、ストラクチャーと材質の一覧 (`diagnostics\structures-日時.csv`)、地下で光源に指定していない灯りらしい材質の知らせを出し、路線の指定の警告も BVE の読み込みエラーの一覧に出します |
+| `SpecCheck` | `auto` | 起動時に PC の様子を調べるか (`auto` / `off`)。影を出せない GPU では影を切り、目安に届かない PC では影の画質を「低」で始めて、BVE の読み込みエラーの一覧に 1 回知らせます。`Quality` に `medium` 以外を書いていれば、その画質のままです |
 | `IniVersion` | ひな形は `2` | ひな形の版。版の無い古いひな形では、`TunnelLighting = route` と `TunnelAmbient = 0.35` をひな形のままの値とみなして `auto` として読み、ログに 1 回知らせます。`route` や `0.35` に固定したいときは `IniVersion = 2` を書きます |
 | `StationLength` | `210` | 駅とみなす範囲の長さ [m]。停止位置から手前へ測ります |
 | `StationFade` | `120` | 駅の範囲の前後で、路線の光と暗いトンネルを切り替える長さ [m] |

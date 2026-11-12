@@ -927,6 +927,12 @@ namespace BveShadow.Core
         /// <summary>路線の指定を作る人のための調査です。区間の出入りをログに書き、ストラクチャーと材質の表を diagnostics に書きます。</summary>
         public bool RouteDebug { get; private set; }
 
+        /// <summary>
+        /// 起動時に PC の様子を調べるかどうかです (auto: 調べる、off: 調べない)。auto では、影を出せない PC で影を切り、
+        /// 目安に届かない PC で画質を「低」で始め、BVE の読み込みエラーの一覧に 1 回だけ知らせます (SystemRequirements)。
+        /// </summary>
+        public string SpecCheck { get; private set; } = "auto";
+
         // ---- 車両の灯火 (車両の仕様 11.1) ----
 
         /// <summary>
@@ -1440,6 +1446,13 @@ namespace BveShadow.Core
             string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
             if (mode != "on" && mode != "user" && mode != "off") throw new FormatException($"RouteProfile の「{value}」は分かりません。on、user、off のいずれかです。");
             RouteProfile = mode;
+        }
+
+        private void SetSpecCheck(string value)
+        {
+            string mode = (value ?? string.Empty).Trim().ToLowerInvariant();
+            if (mode != "auto" && mode != "off") throw new FormatException($"SpecCheck の「{value}」は分かりません。auto か off です。");
+            SpecCheck = mode;
         }
 
         private void SetRouteProfileKey(string value)
@@ -2014,6 +2027,7 @@ namespace BveShadow.Core
                 case "routelight": RouteLight = Clamp(ParseFloat(value), 0, 1); return true;
                 case "routeprofilekey": SetRouteProfileKey(value); return true;
                 case "routedebug": RouteDebug = ParseBool(value); return true;
+                case "speccheck": SetSpecCheck(value); return true;
                 case "vehicleprofile": SetVehicleProfile(value); return true;
                 case "vehiclepanelhide": SetVehiclePanelHide(value); return true;
                 case "headlightcontrol": SetHeadlightControl(value); return true;
