@@ -6,7 +6,7 @@
     <RootNamespace>BveShadow</RootNamespace>
     <LangVersion>7.3</LangVersion>
     <PlatformTarget>AnyCPU</PlatformTarget>
-    <Version>0.1.8-preview.2-gui.1</Version>
+    <Version>0.1.9-preview.1</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <EnableSourceLink>false</EnableSourceLink>
     <AssemblyTitle>BveShadow</AssemblyTitle>

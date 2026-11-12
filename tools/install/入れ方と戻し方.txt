@@ -1,0 +1,36 @@
+﻿BveShadow の入れ方と戻し方 (install.ps1 / restore.ps1)
+
+BVE を閉じてから行ってください。BVE が動いているときは何もしません。
+このフォルダーで PowerShell を開き、次のどれかを実行します。
+
+■ 入れる
+
+すべてを入れる
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full
+
+すべてを入れて、前の BveShadow.ini を使う
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Mode Full -Ini C:\Users\Public\Documents\BveEx\2.0\_Release202611Backup\20261101-1200\BveShadow.ini
+
+BveShadow.dll だけを入れる
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Mode DllOnly
+
+■ install.ps1 がすること
+
+・先に、Extensions の BveShadow で始まるファイルとフォルダー、LoadedExtensions.xml を写します。
+  写しの場所: C:\Users\Public\Documents\BveEx\2.0\_Release202611Backup\<日時>-next
+・Full: BveShadow.dll、BveShadow.ini、BveShadow.rules.txt、BveShadow.README.md と、
+  路線の見本 16 個 (BveShadow.Routes) を入れます。
+  BveShadow.Routes にある自分のファイルはそのままです。
+  前の版のまま置いてある車両のプリセット (BveShadow.Vehicles\Presets) は外します。BveShadow.dll に入っているからです。
+  直したプリセットと、空にしたプリセットは残します。
+・DllOnly: Extensions を BveShadow.dll だけにします。
+  BveShadow.ini、BveShadow.rules.txt、ログ、路線の見本、プリセットのコピーを外します。
+  BveShadow.Routes にある自分のファイルは残します。プリセットも残すときは -KeepPresets を付けます。
+・diagnostics フォルダーと LoadedExtensions.xml は変えません。
+
+■ 戻す
+
+  powershell -NoProfile -ExecutionPolicy Bypass -File .\restore.ps1 <写しの場所>
+
+写しの場所は install.ps1 が最後に出します。
+入れる前のファイルに戻し、install.ps1 が入れたファイルと、あとでできたログ (前は無かったもの) を消します。

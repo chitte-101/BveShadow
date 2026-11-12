@@ -73,6 +73,11 @@ $manifest = Get-ChildItem -LiteralPath $runtime -File -Recurse | Sort-Object Ful
 [IO.File]::WriteAllLines((Join-Path $runtime 'SHA256SUMS.txt'), $manifest, [Text.UTF8Encoding]::new($false))
 Compress-Archive -LiteralPath $runtime -DestinationPath $runtimeZip -CompressionLevel Optimal
 
+# install.ps1 / restore.ps1 and their Japanese how-to go next to the zip (not into it). They install into BveEx 2.0 with a backup.
+foreach ($file in Get-ChildItem -LiteralPath (Join-Path $projectRoot 'tools\install') -File | Where-Object { $_.Name -ne 'test-install.ps1' }) {
+    Copy-Item -LiteralPath $file.FullName -Destination $OutputDirectory
+}
+
 # git archive packages the committed source, so untracked files and credentials cannot enter the archive.
 & git -C $projectRoot archive --format=zip --prefix=BveShadow/ "--output=$sourceZip" HEAD
 if ($LASTEXITCODE -ne 0) { throw 'Source package creation failed.' }
