@@ -45,8 +45,60 @@ namespace BveShadow.Tests
             Assert.Equal(FrameRoom.Tight, BenchmarkReport.RoomOf(budget + 0.01));
             Assert.Equal(FrameRoom.Tight, BenchmarkReport.RoomOf(budget * 2));
             Assert.Equal(FrameRoom.Short, BenchmarkReport.RoomOf(budget * 2 + 0.01));
-            Assert.Equal(FrameRoom.Short, BenchmarkReport.RoomOf(double.NaN));
+            Assert.Equal(FrameRoom.Unknown, BenchmarkReport.RoomOf(double.NaN));
             Assert.Equal(budget * 2, BenchmarkReport.TightLimitMs, 9);
+        }
+
+        /// <summary>GPU の時間が 1 つも届かない PC (時刻の問い合わせを使えないドライバー) では、「足りない」とは言わず、測れなかったと伝えます。</summary>
+        [Fact]
+        public void MissingGpuTimesAreReportedAsNotMeasured()
+        {
+            LightRun cpuOnly() => new LightRun { Frames = 1800, GpuFrames = 0, GpuMeanMs = double.NaN, GpuP95Ms = double.NaN, CpuMeanMs = 0.4, CpuP95Ms = 0.5 };
+            var results = new List<LevelResult>();
+            foreach (string quality in BenchmarkReport.Qualities) results.Add(new LevelResult(quality, cpuOnly(), cpuOnly()));
+
+            Assert.False(results[0].Day.GpuMeasured);
+            Assert.True(double.IsNaN(results[0].CostMs));
+            Assert.Equal(FrameRoom.Unknown, results[0].Room);
+            Assert.Null(BenchmarkReport.Recommend(results));
+            Assert.Equal("分かりません", BenchmarkReport.RecommendLabel(results));
+            Assert.Equal(SpecTier.Unknown, BenchmarkReport.MeasuredTier(results));
+            Assert.Equal("測れませんでした", BenchmarkReport.RoomShortText(FrameRoom.Unknown));
+            string note = BenchmarkReport.RecommendNote(results);
+            Assert.DoesNotContain("足りません", note);
+            Assert.Contains("測れませんでした", note);
+            Assert.Contains("おすすめ「分かりません」", BenchmarkReport.CopyLine(Pc(), results, 1920, 1080, "0.1.9"));
+            Assert.Contains("GPU の時間: 測れませんでした", BenchmarkReport.Details(Pc(), SystemRequirements.Evaluate(Pc()), results, 1920, 1080, "0.1.9", 60));
+
+            // 一部の画質だけ測れたときは、測れた画質から決めます。
+            results[0] = new LevelResult("low", Run(1), Run(1));
+            Assert.Equal("low", BenchmarkReport.Recommend(results));
+        }
+
+        [Fact]
+        public void FailureTextSaysItOnce()
+        {
+            Assert.Equal("測れませんでした。Direct3D の装置を何度も失いました (画面のロックや GPU の切り替えなど)。",
+                BenchmarkReport.FailureText("Direct3D の装置を何度も失いました (画面のロックや GPU の切り替えなど)。"));
+            Assert.Equal("Direct3D の装置を作り直せず、測れませんでした。", BenchmarkReport.FailureText("Direct3D の装置を作り直せず、測れませんでした。"));
+            Assert.Equal("測れませんでした。", BenchmarkReport.FailureText(null));
+            // 道具の中の例外の文は、「測れませんでした」で終えません (重ならないように)。
+            string source = System.IO.File.ReadAllText(System.IO.Path.Combine(AppContext.BaseDirectory, "BenchmarkSource", "Measurement.cs"), System.Text.Encoding.UTF8);
+            Assert.DoesNotContain("測れませんでした。\")", source);
+        }
+
+        [Fact]
+        public void HybridPcGetsANoteAboutTheGpuSetting()
+        {
+            PcSpecs specs = Pc();
+            specs.Gpu = new GpuAdapterInfo { Name = "Intel(R) UHD Graphics 620", VendorId = 0x8086, DeviceId = 2, DedicatedMB = 128, SharedMB = 8000 };
+            specs.OtherGpus.Add(new GpuAdapterInfo { Name = "NVIDIA GeForce GTX 1650", VendorId = 0x10DE, DeviceId = 3, DedicatedMB = 4096, SharedMB = 8000 });
+            SpecVerdict verdict = SystemRequirements.Evaluate(specs);
+            Assert.True(verdict.Hybrid);
+            string note = BenchmarkReport.HybridNote(verdict);
+            Assert.Contains("BveTs.exe と同じ GPU", note);
+            Assert.Contains(note, BenchmarkReport.Details(specs, verdict, Results(1, 2, 3, 4), 1920, 1080, "0.1.9", 60));
+            Assert.Null(BenchmarkReport.HybridNote(SystemRequirements.Evaluate(Pc())));
         }
 
         [Fact]
@@ -58,6 +110,7 @@ namespace BveShadow.Tests
             Assert.Equal("余裕があります", BenchmarkReport.RoomShortText(FrameRoom.Plenty));
             Assert.Equal("ぎりぎりです", BenchmarkReport.RoomShortText(FrameRoom.Tight));
             Assert.Equal("足りません", BenchmarkReport.RoomShortText(FrameRoom.Short));
+            Assert.Equal("GPU の時間を測れませんでした", BenchmarkReport.RoomText(FrameRoom.Unknown));
         }
 
         [Fact]
@@ -120,7 +173,7 @@ namespace BveShadow.Tests
         public void DetailsListEveryRunAndTheVerdicts()
         {
             PcSpecs specs = Pc();
-            SpecVerdict verdict = SystemRequirements.Evaluate(specs, 2048, 2048);
+            SpecVerdict verdict = SystemRequirements.Evaluate(specs);
             string text = BenchmarkReport.Details(specs, verdict, Results(1, 2, 3, 4), 1920, 1080, "0.1.9", 61.6);
             Assert.Contains("GPU などからの判定: 推奨を満たします", text);
             Assert.Contains("測った大きさ: 1920×1080、かかった時間 62 秒", text);

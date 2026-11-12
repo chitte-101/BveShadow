@@ -18,6 +18,9 @@ namespace BveShadowBenchmark
 
         /// <summary>それより長くかかります。</summary>
         Short,
+
+        /// <summary>GPU の時間を測れませんでした (時刻の問い合わせを使えないドライバーなど)。</summary>
+        Unknown,
     }
 
     /// <summary>1 つの画質を、昼か夜で測った値 [ms] です (BveShadow の工程の合計。GPU と CPU、平均と 95 パーセンタイル)。</summary>
@@ -30,8 +33,14 @@ namespace BveShadowBenchmark
         public double CpuMeanMs;
         public double CpuP95Ms;
 
-        /// <summary>1 フレームに増える時間の見込みです。GPU と CPU の 95 パーセンタイルの長いほうです。</summary>
-        public double CostMs => Math.Max(GpuP95Ms, CpuP95Ms);
+        /// <summary>GPU の時間を測れたかどうかです。ドライバーが時刻の問い合わせを使えないと、GPU の時間が 1 つも届きません。</summary>
+        public bool GpuMeasured => GpuFrames > 0 && !double.IsNaN(GpuP95Ms);
+
+        /// <summary>
+        /// 1 フレームに増える時間の見込みです。GPU と CPU の 95 パーセンタイルの長いほうです。
+        /// GPU の時間を測れなかったときは NaN です (BveShadow の重さはふつう GPU の時間なので、CPU の時間だけでは決めません)。
+        /// </summary>
+        public double CostMs => GpuMeasured ? Math.Max(GpuP95Ms, CpuP95Ms) : double.NaN;
     }
 
     /// <summary>1 つの画質の結果です。</summary>
@@ -74,10 +83,11 @@ namespace BveShadowBenchmark
         /// <summary>「ぎりぎり」の上限 [ms] です。60 Hz の 1 フレームの半分です。</summary>
         public static double TightLimitMs => SystemRequirements.BudgetMs * 2;
 
-        /// <summary>1 フレームに増える時間から、60 fps のときの余裕を決めます。NaN は「足りない」にします。</summary>
+        /// <summary>1 フレームに増える時間から、60 fps のときの余裕を決めます。NaN (GPU の時間を測れなかった) は Unknown です。</summary>
         public static FrameRoom RoomOf(double costMs)
         {
-            if (double.IsNaN(costMs) || costMs > TightLimitMs) return FrameRoom.Short;
+            if (double.IsNaN(costMs)) return FrameRoom.Unknown;
+            if (costMs > TightLimitMs) return FrameRoom.Short;
             return costMs <= SystemRequirements.BudgetMs ? FrameRoom.Plenty : FrameRoom.Tight;
         }
 
@@ -87,7 +97,8 @@ namespace BveShadowBenchmark
             {
                 case FrameRoom.Plenty: return "60 fps でも余裕があります";
                 case FrameRoom.Tight: return "60 fps だとぎりぎりです";
-                default: return "60 fps には足りません";
+                case FrameRoom.Short: return "60 fps には足りません";
+                default: return "GPU の時間を測れませんでした";
             }
         }
 
@@ -98,24 +109,36 @@ namespace BveShadowBenchmark
             {
                 case FrameRoom.Plenty: return "余裕があります";
                 case FrameRoom.Tight: return "ぎりぎりです";
-                default: return "足りません";
+                case FrameRoom.Short: return "足りません";
+                default: return "測れませんでした";
             }
         }
 
         /// <summary>
         /// おすすめの画質です。余裕のある画質のうち一番高いものです。どれも余裕が無ければ「低」にします。
-        /// 測っていない画質は飛ばします。何も測っていなければ null です。
+        /// 測っていない画質は飛ばします。何も測っていないときと、GPU の時間をどの画質でも測れなかったときは null です。
         /// </summary>
         public static string Recommend(IList<LevelResult> results)
         {
             if (results is null || results.Count == 0) return null;
             string best = null;
+            bool measured = false;
             foreach (string quality in Qualities)
             {
                 LevelResult result = Find(results, quality);
-                if (result != null && result.Room == FrameRoom.Plenty) best = quality;
+                if (result is null || result.Room == FrameRoom.Unknown) continue;
+                measured = true;
+                if (result.Room == FrameRoom.Plenty) best = quality;
             }
+            if (!measured) return null;
             return best ?? SystemRequirements.LowQuality;
+        }
+
+        /// <summary>おすすめの画質の表示です。決められないときは「分かりません」です。</summary>
+        public static string RecommendLabel(IList<LevelResult> results)
+        {
+            string recommended = Recommend(results);
+            return recommended is null ? "分かりません" : SystemRequirements.QualityLabel(recommended);
         }
 
         /// <summary>おすすめの画質の下に書く 1 文です。</summary>
@@ -127,8 +150,29 @@ namespace BveShadowBenchmark
             {
                 case FrameRoom.Plenty: return "画質は、BVE の一時停止の画面で変えられます。";
                 case FrameRoom.Tight: return "画質「低」でも 60 fps だとぎりぎりです。重いときは Ctrl+S で影を切れます。";
-                default: return "この PC では、影を入れると 60 fps に足りません。重いときは Ctrl+S で影を切れます。";
+                case FrameRoom.Short: return "この PC では、影を入れると 60 fps に足りません。重いときは Ctrl+S で影を切れます。";
+                default: return "この PC の GPU では、描く時間を測れませんでした。CPU の時間は「くわしく」にあります。";
             }
+        }
+
+        /// <summary>測れなかったときの文です。わけの文が「測れませんでした」で終わっていても、重ねて書きません。</summary>
+        public static string FailureText(string reason)
+        {
+            const string head = "測れませんでした。";
+            string text = (reason ?? string.Empty).Trim();
+            if (text.Length == 0) return head;
+            return text.EndsWith(head, StringComparison.Ordinal) ? text : head + text;
+        }
+
+        /// <summary>
+        /// GPU が 2 つある PC (ノート PC など) で、この道具と BVE が別の GPU で描くかもしれないときの注意です。無ければ null です。
+        /// この道具は Direct3D 9 のアダプター 0 で描くので、BveTs.exe だけを速い GPU にしていると、遅いほうの GPU を測ってしまいます。
+        /// </summary>
+        public static string HybridNote(SpecVerdict verdict)
+        {
+            if (verdict is null || !verdict.Hybrid) return null;
+            return "この PC には GPU が 2 つあります。BVE と同じ GPU で測るため、Windows の設定 (システム > ディスプレイ > グラフィック) で、"
+                + "BveShadowBenchmark.exe を BveTs.exe と同じ GPU にしてから測ってください。";
         }
 
         /// <summary>
@@ -189,7 +233,7 @@ namespace BveShadowBenchmark
                     first = false;
                     text.Append(SystemRequirements.QualityLabel(quality)).Append(' ').Append(Ms(result.CostMs));
                 }
-                text.Append("、おすすめ「").Append(SystemRequirements.QualityLabel(Recommend(results))).Append("」");
+                text.Append("、おすすめ「").Append(RecommendLabel(results)).Append("」");
             }
             text.Append(" / BveShadowBenchmark ").Append(string.IsNullOrWhiteSpace(version) ? "?" : version.Trim());
             return text.ToString();
@@ -203,6 +247,8 @@ namespace BveShadowBenchmark
             text.Append("BveShadowBenchmark ").Append(version).Append(nl);
             text.Append("PC: ").Append(SystemRequirements.SpecLine(specs)).Append(nl);
             text.Append("GPU などからの判定: ").Append(SystemRequirements.TierText(verdict)).Append(nl);
+            string hybrid = HybridNote(verdict);
+            if (hybrid != null) text.Append(hybrid).Append(nl);
             if (results != null && results.Count > 0)
             {
                 text.Append(nl);
@@ -212,7 +258,8 @@ namespace BveShadowBenchmark
                 text.Append("目安: 60 fps の 1 フレーム (16.7 ms) のうち、影に ").Append(Ms(SystemRequirements.BudgetMs))
                     .Append(" までなら余裕あり、").Append(Ms(TightLimitMs)).Append(" までならぎりぎり").Append(nl);
                 text.Append("測った速さの判定: ").Append(MeasuredTierText(MeasuredTier(results))).Append(nl);
-                text.Append("おすすめの画質: ").Append(SystemRequirements.QualityLabel(Recommend(results))).Append(nl);
+                text.Append("おすすめの画質: ").Append(RecommendLabel(results)).Append(nl);
+                if (Recommend(results) is null) text.Append("GPU の時間: 測れませんでした (ドライバーが Direct3D 9 の時刻の問い合わせを使えません)").Append(nl);
                 text.Append(nl);
                 text.Append("BveShadow の時間 [ms] (95% は 95 パーセンタイル)").Append(nl);
                 text.Append("画質   昼/夜  GPU 平均  GPU 95%  CPU 平均  CPU 95%  フレーム数").Append(nl);

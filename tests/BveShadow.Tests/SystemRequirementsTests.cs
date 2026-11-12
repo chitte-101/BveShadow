@@ -32,7 +32,7 @@ namespace BveShadow.Tests
                 DetectMs = 42,
             };
 
-        private static SpecVerdict Judge(PcSpecs specs) => SystemRequirements.Evaluate(specs, 2048, 2048);
+        private static SpecVerdict Judge(PcSpecs specs) => SystemRequirements.Evaluate(specs);
 
         private const int Nvidia = 0x10DE, Amd = 0x1002, Intel = 0x8086;
 
@@ -52,17 +52,42 @@ namespace BveShadow.Tests
         [Fact]
         public void MidRangePcMeetsTheMinimum()
         {
-            SpecVerdict verdict = Judge(Pc(Gpu("NVIDIA GeForce GTX 1050 Ti", Nvidia, 4096), 4, 8192));
+            SpecVerdict verdict = Judge(Pc(Gpu("NVIDIA GeForce GTX 1660", Nvidia, 6144), 4, 8192));
             Assert.Equal(SpecTier.Minimum, verdict.Tier);
             Assert.Null(SystemRequirements.NoticeText(verdict, null, "medium"));
         }
 
         [Fact]
-        public void RecentIntegratedGpuMeetsTheMinimum()
+        public void IntegratedGpusAreJudgedBySpeed()
         {
-            SpecVerdict verdict = Judge(Pc(Gpu("Intel(R) Iris(R) Xe Graphics", Intel, 128), 8, 16384));
-            Assert.True(verdict.Integrated);
-            Assert.Equal(SpecTier.Minimum, verdict.Tier);
+            // 速い内蔵の GPU (Ryzen AI Max の Radeon 8060S) は推奨です。
+            SpecVerdict fast = Judge(Pc(Gpu("AMD Radeon(TM) 8060S Graphics", Amd, 512), 16, 32768));
+            Assert.True(fast.Integrated);
+            Assert.Equal(SpecTier.Recommended, fast.Tier);
+
+            // Iris Xe は画質「低」に要る速さ (測った GPU の約 0.56) に届きません。
+            SpecVerdict iris = Judge(Pc(Gpu("Intel(R) Iris(R) Xe Graphics", Intel, 128), 8, 16384));
+            Assert.True(iris.Integrated);
+            Assert.Equal(SpecTier.BelowMinimum, iris.Tier);
+        }
+
+        /// <summary>AMD の古い APU の内蔵 GPU (「Radeon(TM) R5 Graphics」など) は、(TM) が付いても内蔵として見分けます。</summary>
+        [Theory]
+        [InlineData("AMD Radeon(TM) R5 Graphics")]
+        [InlineData("AMD Radeon(TM) R7 Graphics")]
+        [InlineData("AMD Radeon R7 Graphics")]
+        [InlineData("AMD Radeon(TM) R2 Graphics")]
+        public void OldAmdApusAreIntegrated(string name)
+        {
+            GpuAdapterInfo gpu = Gpu(name, Amd, 256);
+            Assert.True(SystemRequirements.IsIntegrated(gpu), name);
+            // 共有のメモリで描くので、VRAM (256 MB) を理由に影を切ったり、VRAM が足りないと言ったりしません。
+            SpecVerdict verdict = Judge(Pc(gpu, 2, 4096));
+            Assert.Equal(SpecTier.BelowMinimum, verdict.Tier);
+            Assert.Empty(verdict.Missing);
+            Assert.DoesNotContain(verdict.Short, s => s.StartsWith("VRAM", StringComparison.Ordinal));
+            // 専用の GPU の「Radeon R7 250」などは内蔵ではありません。
+            Assert.False(SystemRequirements.IsIntegrated(Gpu("AMD Radeon R7 250", Amd, 1024)));
         }
 
         [Fact]
@@ -90,14 +115,32 @@ namespace BveShadow.Tests
         }
 
         [Fact]
-        public void MissingFormatsAndSmallVramAreHardFailures()
+        public void MissingFormatsAreHardFailures()
         {
             PcSpecs specs = Pc(Gpu("NVIDIA GeForce 8400 GS", Nvidia, 256), 2, 4096);
             specs.FloatTarget = false;
             specs.MaxTextureSize = 1024;
             SpecVerdict verdict = Judge(specs);
             Assert.Equal(SpecTier.Unsupported, verdict.Tier);
-            Assert.Equal(new[] { "R32F の描画先", "2048px のテクスチャ", "VRAM (影に約 436 MB、この GPU は 256 MB)" }, verdict.Missing);
+            Assert.Equal(new[] { "R32F の描画先", "2048px のテクスチャ" }, verdict.Missing);
+        }
+
+        /// <summary>
+        /// VRAM が少なくても影は切りません (影マップは Pool.Default で、Windows が足りない分をメモリへ逃がせます)。
+        /// 目安の 1 GB に届かなければ「低」で始めて知らせるだけです。判定は ini の Resolution などを見ないので、設定で重くしても影は切れません。
+        /// </summary>
+        [Fact]
+        public void SmallVramIsASoftShortage()
+        {
+            SpecVerdict small = Judge(Pc(Gpu("NVIDIA GeForce 8400 GS", Nvidia, 256), 2, 4096));
+            Assert.Equal(SpecTier.BelowMinimum, small.Tier);
+            Assert.Empty(small.Missing);
+            Assert.Contains("VRAM (256 MB。目安は 1 GB 以上)", small.Short);
+
+            SpecVerdict oneGb = Judge(Pc(Gpu("NVIDIA GeForce GTX 750", Nvidia, 1024), 4, 8192));
+            Assert.NotEqual(SpecTier.Unsupported, oneGb.Tier);
+            Assert.Empty(oneGb.Missing);
+            Assert.DoesNotContain(oneGb.Short, s => s.StartsWith("VRAM", StringComparison.Ordinal));
         }
 
         [Fact]
@@ -116,33 +159,55 @@ namespace BveShadow.Tests
         public void UnreadCapsAreNotJudged()
         {
             Assert.Equal(SpecTier.Unknown, Judge(new PcSpecs()).Tier);
-            Assert.Equal(SpecTier.Unknown, SystemRequirements.Evaluate(null, 2048, 2048).Tier);
+            Assert.Equal(SpecTier.Unknown, SystemRequirements.Evaluate(null).Tier);
         }
 
         [Theory]
         [InlineData("NVIDIA GeForce RTX 4090", Nvidia, 24576, GpuClass.Recommended)]
-        [InlineData("NVIDIA GeForce GTX 1650", Nvidia, 4096, GpuClass.Recommended)]
-        [InlineData("NVIDIA GeForce GTX 1060 6GB", Nvidia, 6144, GpuClass.Recommended)]
-        [InlineData("NVIDIA GeForce GTX 970", Nvidia, 4096, GpuClass.Recommended)]
-        [InlineData("NVIDIA GeForce GTX 1050", Nvidia, 2048, GpuClass.Minimum)]
-        [InlineData("NVIDIA GeForce GTX 960", Nvidia, 2048, GpuClass.Minimum)]
+        [InlineData("NVIDIA GeForce RTX 3060 Laptop GPU", Nvidia, 6144, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce RTX 4050 Laptop GPU", Nvidia, 6144, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce RTX 2060", Nvidia, 6144, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce RTX 3050", Nvidia, 8192, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce RTX 3050 Laptop GPU", Nvidia, 4096, GpuClass.Minimum)]
+        [InlineData("NVIDIA GeForce RTX 2050", Nvidia, 4096, GpuClass.BelowMinimum)]
+        [InlineData("NVIDIA GeForce GTX 1660 SUPER", Nvidia, 6144, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce GTX 1660 Ti", Nvidia, 6144, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce GTX 1660", Nvidia, 6144, GpuClass.Minimum)]
+        [InlineData("NVIDIA GeForce GTX 1650 SUPER", Nvidia, 4096, GpuClass.Minimum)]
+        [InlineData("NVIDIA GeForce GTX 1650", Nvidia, 4096, GpuClass.BelowMinimum)]
+        [InlineData("NVIDIA GeForce GTX 1080", Nvidia, 8192, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce GTX 1070", Nvidia, 8192, GpuClass.Recommended)]
+        [InlineData("NVIDIA GeForce GTX 1060 6GB", Nvidia, 6144, GpuClass.BelowMinimum)]
+        [InlineData("NVIDIA GeForce GTX 1050 Ti", Nvidia, 4096, GpuClass.BelowMinimum)]
+        [InlineData("NVIDIA GeForce GTX 980 Ti", Nvidia, 6144, GpuClass.Minimum)]
+        [InlineData("NVIDIA GeForce GTX 970", Nvidia, 4096, GpuClass.BelowMinimum)]
+        [InlineData("NVIDIA GeForce GTX 950", Nvidia, 2048, GpuClass.BelowMinimum)]
         [InlineData("NVIDIA GeForce GTX 750 Ti", Nvidia, 2048, GpuClass.BelowMinimum)]
-        [InlineData("NVIDIA GeForce MX450", Nvidia, 2048, GpuClass.Minimum)]
-        [InlineData("NVIDIA GeForce MX250", Nvidia, 2048, GpuClass.BelowMinimum)]
+        [InlineData("NVIDIA GeForce MX450", Nvidia, 2048, GpuClass.BelowMinimum)]
         [InlineData("NVIDIA GeForce GT 1030", Nvidia, 2048, GpuClass.BelowMinimum)]
+        [InlineData("AMD Radeon RX 9070 XT", Amd, 16384, GpuClass.Recommended)]
+        [InlineData("AMD Radeon RX 6750 XT", Amd, 12288, GpuClass.Recommended)]
         [InlineData("AMD Radeon RX 6600", Amd, 8192, GpuClass.Recommended)]
-        [InlineData("Radeon RX 580 Series", Amd, 8192, GpuClass.Recommended)]
-        [InlineData("AMD Radeon RX 560", Amd, 4096, GpuClass.Minimum)]
-        [InlineData("AMD Radeon RX 550", Amd, 2048, GpuClass.BelowMinimum)]
-        [InlineData("AMD Radeon 780M Graphics", Amd, 512, GpuClass.Minimum)]
+        [InlineData("AMD Radeon RX 5600 XT", Amd, 6144, GpuClass.Recommended)]
+        [InlineData("AMD Radeon RX 5500 XT", Amd, 8192, GpuClass.Minimum)]
+        [InlineData("AMD Radeon RX 6400", Amd, 4096, GpuClass.BelowMinimum)]
+        [InlineData("AMD Radeon RX 590", Amd, 8192, GpuClass.Minimum)]
+        [InlineData("Radeon RX 580 Series", Amd, 8192, GpuClass.BelowMinimum)]
+        [InlineData("AMD Radeon RX 560", Amd, 4096, GpuClass.BelowMinimum)]
+        [InlineData("AMD Radeon 780M Graphics", Amd, 512, GpuClass.BelowMinimum)]
+        [InlineData("AMD Radeon(TM) 8060S Graphics", Amd, 512, GpuClass.Recommended)]
         [InlineData("AMD Radeon(TM) Graphics", Amd, 512, GpuClass.BelowMinimum)]
         [InlineData("AMD Radeon(TM) Vega 8 Graphics", Amd, 512, GpuClass.BelowMinimum)]
+        [InlineData("AMD Radeon(TM) R5 Graphics", Amd, 256, GpuClass.BelowMinimum)]
         [InlineData("Intel(R) Arc(TM) A770 Graphics", Intel, 16384, GpuClass.Recommended)]
-        [InlineData("Intel(R) Arc(TM) A380 Graphics", Intel, 6144, GpuClass.Minimum)]
-        [InlineData("Intel(R) Arc(TM) Graphics", Intel, 128, GpuClass.Minimum)]
-        [InlineData("Intel(R) Iris(R) Xe Graphics", Intel, 128, GpuClass.Minimum)]
+        [InlineData("Intel(R) Arc(TM) A580 Graphics", Intel, 8192, GpuClass.Recommended)]
+        [InlineData("Intel(R) Arc(TM) A770M Graphics", Intel, 16384, GpuClass.Recommended)]
+        [InlineData("Intel(R) Arc(TM) A380 Graphics", Intel, 6144, GpuClass.BelowMinimum)]
+        [InlineData("Intel(R) Arc(TM) Graphics", Intel, 128, GpuClass.BelowMinimum)]
+        [InlineData("Intel(R) Iris(R) Xe Graphics", Intel, 128, GpuClass.BelowMinimum)]
         [InlineData("Intel(R) HD Graphics 4600", Intel, 128, GpuClass.BelowMinimum)]
         [InlineData("Some Future GPU", 0x1234, 8192, GpuClass.Recommended)]
+        [InlineData("Some Future GPU", 0x1234, 4096, GpuClass.Unknown)]
         [InlineData("Some Future GPU", 0x1234, 512, GpuClass.BelowMinimum)]
         [InlineData("Some Future iGPU", 0x1234, 128, GpuClass.Unknown)]
         public void GpuNamesAreClassified(string name, int vendor, long dedicated, GpuClass expected)
@@ -153,16 +218,44 @@ namespace BveShadow.Tests
         [Fact]
         public void BelowMinimumStartsLowOnlyWithTheDefaultQuality()
         {
-            Assert.Equal("low", SystemRequirements.StartQuality(SpecTier.BelowMinimum, "medium", false));
-            Assert.Equal("low", SystemRequirements.StartQuality(SpecTier.BelowMinimum, " Medium ", false));
+            Assert.Equal("low", SystemRequirements.StartQuality(SpecTier.BelowMinimum, "medium", false, false));
+            Assert.Equal("low", SystemRequirements.StartQuality(SpecTier.BelowMinimum, " Medium ", false, false));
             // ini で選んだ画質 (既定と違う) は、そのままにします。
-            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "high", false));
-            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "low", false));
+            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "high", false, false));
+            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "low", false, false));
             // 一時停止の画面などで画質を選んだあとも、そのままにします。
-            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "medium", true));
+            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "medium", true, false));
+            // 画質がまとめて決める項目 (Cascades など) を ini に書いているときも、そのままにします。
+            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, "medium", false, true));
             // 目安を満たす PC と、判定できない PC では変えません。
             foreach (SpecTier tier in new[] { SpecTier.Unknown, SpecTier.Unsupported, SpecTier.Minimum, SpecTier.Recommended })
-                Assert.Null(SystemRequirements.StartQuality(tier, "medium", false));
+                Assert.Null(SystemRequirements.StartQuality(tier, "medium", false, false));
+        }
+
+        /// <summary>
+        /// 運転中に Quality を変えると、ini の Cascades や AoDistance などの行は外して読みます (ShadowSettings.Overlay)。
+        /// 利用者がそれらを ini に書いているときに「低」で始めると、その値が消えるので、書いているかどうかを見分けます。
+        /// </summary>
+        [Fact]
+        public void QualityKeysInTheIniKeepTheUsersChoice()
+        {
+            string[] shipped = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "BveShadow.ini"));
+            Assert.False(SystemRequirements.SetsQualityKeys(ShadowSettings.Parse(shipped, null)));
+            Assert.False(SystemRequirements.SetsQualityKeys(ShadowSettings.Parse(new[] { "Quality = medium", "Resolution = 4096" }, null)));
+            var custom = new List<string>(shipped) { "AoDistance = 120", "Cascades = 4" };
+            ShadowSettings file = ShadowSettings.Parse(custom, null);
+            Assert.True(SystemRequirements.SetsQualityKeys(file));
+            Assert.Null(SystemRequirements.StartQuality(SpecTier.BelowMinimum, file.Quality, false, SystemRequirements.SetsQualityKeys(file)));
+
+            // 「低」にしたときに Overlay が外す行 (ShadowSettings.QualityKeys) は、どれを書いていても見分けます。
+            List<string> overlaid = ShadowSettings.Overlay(custom, new[] { new KeyValuePair<string, string>("Quality", "low") });
+            Assert.DoesNotContain(overlaid, l => l.StartsWith("AoDistance", StringComparison.Ordinal));
+            foreach (string key in ShadowSettings.QualityKeys)
+            {
+                string value = key == "Cascades" ? "20, 80, 300" : key == "CascadeUpdateInterval" ? "1, 2, 4" : key == "StaticCacheMargin" ? "1.2" : key == "FarCacheMargin" ? "1.2" : "100";
+                var warnings = new List<string>();
+                Assert.True(SystemRequirements.SetsQualityKeys(ShadowSettings.Parse(new[] { key + " = " + value }, warnings)), key + " " + string.Join(" ", warnings));
+            }
         }
 
         [Fact]
@@ -171,8 +264,6 @@ namespace BveShadow.Tests
             Assert.Equal(SystemRequirements.DefaultQuality, ShadowSettings.Default.Quality);
             string[] shipped = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, "BveShadow.ini"));
             Assert.Equal(SystemRequirements.DefaultQuality, ShadowSettings.Parse(shipped, null).Quality);
-            foreach (string quality in new[] { "low", "medium", "high", "ultra" })
-                Assert.Equal(ShadowSettings.Parse(new[] { "Quality = " + quality }, null).CascadeDistances.Count, SystemRequirements.CascadesOf(quality));
         }
 
         // ---- SpecCheck の切り替え ------------------------------------------------------------------
@@ -249,22 +340,21 @@ namespace BveShadow.Tests
             Assert.Equal(
                 "この PC は BveShadow の目安に届きません。足りないもの: GPU の速さ (Intel(R) UHD Graphics 620。目安は "
                 + SystemRequirements.MinimumGpuExamples + " 以上)。影の画質を「低」で始めました。一時停止の画面で変えられます。"
-                + "合う画質は BveShadowBenchmark.exe で調べられます。",
+                + @"合う画質は、BveShadow の zip の tools\BveShadowBenchmark フォルダーにある BveShadowBenchmark.exe で調べられます。",
                 SystemRequirements.NoticeText(below, "low", "low"));
             Assert.Equal(
                 "この PC は BveShadow の目安に届きません。足りないもの: GPU の速さ (Intel(R) UHD Graphics 620。目安は "
                 + SystemRequirements.MinimumGpuExamples + " 以上)。影の画質は選んだまま (「高」) にしています。"
-                + "合う画質は BveShadowBenchmark.exe で調べられます。",
+                + @"合う画質は、BveShadow の zip の tools\BveShadowBenchmark フォルダーにある BveShadowBenchmark.exe で調べられます。",
                 SystemRequirements.NoticeText(below, null, "high"));
             Assert.Equal("目安に届かないので、画質「低」で始めました", SystemRequirements.StatusText(below, "low"));
             Assert.Equal("目安に届きません", SystemRequirements.StatusText(below, null));
 
             SpecVerdict unsupported = Judge(Pc(Gpu("Old GPU", 0x1234, 64, 0), 2, 4096, shader: 20));
             Assert.Equal(
-                "この GPU では影を出せないので、影を切りました。無いもの: 頂点シェーダー 3.0、ピクセルシェーダー 3.0、VRAM (影に約 436 MB、この GPU は 64 MB)。"
-                + "PC の様子は BveShadowBenchmark.exe で調べられます。",
+                "この GPU では影を出せないので、影を切りました。無いもの: 頂点シェーダー 3.0、ピクセルシェーダー 3.0。",
                 SystemRequirements.NoticeText(unsupported, null, "medium"));
-            Assert.Equal("影を出せません (頂点シェーダー 3.0、ピクセルシェーダー 3.0、VRAM (影に約 436 MB、この GPU は 64 MB) がありません)",
+            Assert.Equal("影を出せません (頂点シェーダー 3.0、ピクセルシェーダー 3.0 がありません)",
                 SystemRequirements.StatusText(unsupported, null));
 
             Assert.Equal("PC: GPU: Intel(R) UHD Graphics 620 (内蔵) / シェーダー 3.0 / CPU: CPU (8 スレッド) / メモリ: 8 GB / Windows 11 (26100) / 判定: 最低限に届きません (GPU の速さ (Intel(R) UHD Graphics 620。目安は "
@@ -278,6 +368,10 @@ namespace BveShadow.Tests
             Assert.True(SystemRequirements.StatusHelp.Length <= 50, SystemRequirements.StatusHelp);
             Assert.Contains(SystemRequirements.BenchmarkToolName, SystemRequirements.StatusHelp);
             Assert.Equal("BveShadowBenchmark.exe", SystemRequirements.BenchmarkToolName);
+            Assert.Contains("tools", SystemRequirements.StatusHelp);
+            // 知らせが書く道具の場所は、配布の zip を作る tools/package.ps1 が道具を置く所と同じです。
+            string package = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "BenchmarkSource", "package.ps1"), Encoding.UTF8);
+            Assert.Contains("Join-Path $runtime '" + SystemRequirements.BenchmarkToolFolder + "'", package);
             string all = string.Join("\n", new[]
             {
                 SystemRequirements.NoticeText(Judge(Pc(Gpu("Intel(R) UHD Graphics 620", Intel, 128), 8, 8192)), "low", "low"),
@@ -302,15 +396,25 @@ namespace BveShadow.Tests
             }
             double low = SystemRequirements.RequiredGpuSpeed("low");
             double medium = SystemRequirements.RequiredGpuSpeed("medium");
-            Assert.True(low > 0 && low < medium && medium < 1, $"low {low:0.00}、medium {medium:0.00}");
+            double ultra = SystemRequirements.RequiredGpuSpeed("ultra");
+            // low と medium は揺れの幅の中で同じ (この PC で 2.36 と 2.34 ms) です。ultra は low より重くなります。
+            Assert.True(low > 0 && medium > 0 && Math.Abs(medium - low) < 0.05 && ultra > low && ultra < 1, $"low {low:0.00}、medium {medium:0.00}、ultra {ultra:0.00}");
             Assert.True(double.IsNaN(SystemRequirements.RequiredGpuSpeed("none")));
         }
 
+        /// <summary>
+        /// GPU の組の分け方 (ClassifyGpu の注) は、画質「低」に約 0.56、「中」に約 0.58 の速さが要るとして作っています。
+        /// 測った時間を変えて、要る速さがこの幅から外れたら、GPU の表と例も見直してください。
+        /// </summary>
         [Fact]
-        public void ShadowMemoryEstimate()
+        public void GpuTableMatchesTheMeasuredCosts()
         {
-            Assert.Equal(308, SystemRequirements.EstimateShadowMemoryMB(2048, 3, 2048, 1920, 1080));
-            Assert.Equal(368,SystemRequirements.EstimateShadowMemoryMB(2048, 4, 2048, 1920, 1080));
+            double low = SystemRequirements.RequiredGpuSpeed("low");
+            double medium = SystemRequirements.RequiredGpuSpeed("medium");
+            Assert.InRange(low, 0.50, 0.62);
+            Assert.InRange(medium, 0.50, 0.65);
+            // 測った大きさは、BveShadowBenchmark.exe が測る大きさ (1920×1080 まで) と同じです。
+            Assert.Contains("1920×1080", SystemRequirements.MeasuredWith);
         }
 
         [Fact]

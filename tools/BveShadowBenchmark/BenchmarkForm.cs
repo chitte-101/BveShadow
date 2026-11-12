@@ -219,8 +219,7 @@ namespace BveShadowBenchmark
         private void OnSpecs(PcSpecs specs)
         {
             Specs = specs;
-            ShadowSettings defaults = ShadowSettings.Default;
-            Verdict = SystemRequirements.Evaluate(specs, defaults.Resolution, defaults.FarResolution);
+            Verdict = SystemRequirements.Evaluate(specs);
             SpecTable.SuspendLayout();
             SpecTable.Controls.Clear();
             GpuAdapterInfo gpu = specs.Gpu ?? new GpuAdapterInfo();
@@ -235,6 +234,11 @@ namespace BveShadowBenchmark
             if (Verdict.Tier == SpecTier.Unsupported)
             {
                 StatusText.Text = "この GPU では BveShadow の影を出せません (" + string.Join("、", Verdict.Missing) + " がありません)。";
+                StatusText.ForeColor = Warning;
+            }
+            else if (BenchmarkReport.HybridNote(Verdict) != null)
+            {
+                StatusText.Text = BenchmarkReport.HybridNote(Verdict);
                 StatusText.ForeColor = Warning;
             }
             else StatusText.Text = " ";
@@ -343,7 +347,7 @@ namespace BveShadowBenchmark
                 MainButton.Text = "はかる";
                 StatusText.Visible = true;
                 StatusText.ForeColor = error != null ? Warning : Secondary;
-                StatusText.Text = error != null ? "測れませんでした。" + error : "途中でやめました。";
+                StatusText.Text = error != null ? BenchmarkReport.FailureText(error) : "途中でやめました。";
                 ExitCode = error != null ? 1 : 3;
                 if (Start.Report != null)
                 {
@@ -396,8 +400,10 @@ namespace BveShadowBenchmark
             MainButton.Text = "もう一度はかる";
             SaveButton.Visible = true;
             string recommended = BenchmarkReport.Recommend(Results);
-            RecommendValue.Text = SystemRequirements.QualityLabel(recommended);
-            RecommendNote.Text = BenchmarkReport.RecommendNote(Results);
+            RecommendValue.Text = BenchmarkReport.RecommendLabel(Results);
+            string note = BenchmarkReport.RecommendNote(Results);
+            string hybrid = BenchmarkReport.HybridNote(Verdict);
+            RecommendNote.Text = hybrid != null ? note + Environment.NewLine + hybrid : note;
 
             ResultTable.SuspendLayout();
             ResultTable.Controls.Clear();
@@ -410,7 +416,7 @@ namespace BveShadowBenchmark
                 if (result is null) continue;
                 FrameRoom room = result.Room;
                 AddResultRow(SystemRequirements.QualityLabel(quality), "約 " + BenchmarkReport.Ms(result.CostMs), BenchmarkReport.RoomShortText(room),
-                    false, quality == recommended, room == FrameRoom.Short ? Warning : Ink);
+                    false, quality == recommended, room == FrameRoom.Short ? Warning : room == FrameRoom.Unknown ? Secondary : Ink);
             }
             ResultTable.ResumeLayout();
 

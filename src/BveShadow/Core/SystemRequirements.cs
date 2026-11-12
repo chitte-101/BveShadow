@@ -113,14 +113,18 @@ namespace BveShadow.Core
     /// <summary>
     /// BveShadow の動作の条件 (要るもの、最低限、推奨) です。README、起動時の知らせ、BveShadowBenchmark.exe はここの値と文を使います。
     ///
-    /// 最低限と推奨は、ShadowBench で測った画質ごとの時間から決めます。BveShadow の GPU の時間 (95 パーセンタイル) が
+    /// 最低限と推奨は、ShadowBench で測った画質ごとの時間から決めます。BveShadow の GPU の時間 (95 パーセンタイル、昼と夜の重いほう) が
     /// 60 Hz の 1 フレーム (16.7 ms) の 1/4 (4.2 ms) に収まる GPU を、画質「低」なら最低限、既定の画質「中」なら推奨とします。
     /// 測った GPU に比べて何分の 1 の速さまでよいかを <see cref="RequiredGpuSpeed"/> で出し、GPU の世代の例 (下の表) に置き換えます。
+    /// BveShadowBenchmark.exe も同じ大きさ (1920×1080 まで) と同じ決まりで測るので、起動時の判定と道具の結果が揃います。
     /// </summary>
     public static class SystemRequirements
     {
         /// <summary>速さを調べる道具のファイル名です (BVE を起動せずに、BveShadow と同じ描画で画質ごとの fps を測ります)。</summary>
         public const string BenchmarkToolName = "BveShadowBenchmark.exe";
+
+        /// <summary>配布の zip の中で、速さを調べる道具のあるフォルダーです (tools/package.ps1 と同じ。試験で確かめます)。</summary>
+        public const string BenchmarkToolFolder = @"tools\BveShadowBenchmark";
 
         /// <summary>同梱の BveShadow.ini の画質です (ShadowSettings.Default.Quality と同じ。試験で確かめます)。</summary>
         public const string DefaultQuality = "medium";
@@ -137,15 +141,19 @@ namespace BveShadow.Core
         public const string MeasuredOn = "NVIDIA GeForce RTX 3060 Laptop GPU (VRAM 6 GB)、Core i7-11800H、メモリ 32 GB";
 
         /// <summary>測った道具と場面です。</summary>
-        public const string MeasuredWith = "ShadowBench (tools/ShadowBench/ab.ps1)、昼、走行の区間、1920×1080、各 3 回の中央値";
+        public const string MeasuredWith = "ShadowBench (tools/ShadowBench/ab.ps1、--size 1920x1080 --ini BveShadow.ini)、走行の区間、1920×1080、昼と夜 (--light 0.1,0.1) の重いほう、目安の比の揃った 3〜5 組の中央値";
 
-        /// <summary>画質ごとに測った時間です (MeasuredOn の PC)。low・medium・high・ultra の順です。</summary>
+        /// <summary>
+        /// 画質ごとに測った時間です (MeasuredOn の PC、2026-11-12)。low・medium・high・ultra の順です。
+        /// 値はどれも、昼と夜のうち重いほうです (この場面では、どの値も夜のほうが重くなりました)。
+        /// この PC では、low と medium の GPU の 95 パーセンタイルは揺れの幅の中で同じです (2.36 と 2.34)。
+        /// </summary>
         public static readonly IReadOnlyList<LevelCost> MeasuredCosts = new[]
         {
-            new LevelCost("low", 0.83, 1.02, 0.38, 0.48),
-            new LevelCost("medium", 0.90, 1.12, 0.43, 0.54),
-            new LevelCost("high", 1.00, 1.25, 0.47, 0.60),
-            new LevelCost("ultra", 1.10, 1.40, 0.52, 0.66),
+            new LevelCost("low", 1.94, 2.36, 0.81, 0.96),
+            new LevelCost("medium", 1.96, 2.34, 0.84, 0.98),
+            new LevelCost("high", 2.01, 2.41, 0.84, 0.98),
+            new LevelCost("ultra", 2.06, 2.50, 0.92, 1.07),
         };
 
         /// <summary>画質の時間です。知らない画質は null です。</summary>
@@ -173,25 +181,8 @@ namespace BveShadow.Core
         /// <summary>テクスチャの大きさの上限 [px] の下限です。影マップは解像度をこの上限に合わせて縮めるので、2048 あれば動きます。</summary>
         public const int RequiredTextureSize = 2048;
 
-        /// <summary>影マップのほかに見込む VRAM [MB] です (BVE の景色のテクスチャのための余り)。</summary>
-        public const long VramMarginMB = 128;
-
-        /// <summary>
-        /// 影マップと画面の大きさの面に使う VRAM [MB] の見込みです。
-        /// カスケード 1 枚に 1 テクセルあたり 15 バイト (影マップ R32F 4、深度 4、取り置き 4、ガラスの面 (半分の解像度) 3)、
-        /// 遠景の影マップに 12 バイト (R32F 2 枚と深度)、画面 1 画素あたり 40 バイト (影の面、AO、Bloom など) とします。
-        /// </summary>
-        public static long EstimateShadowMemoryMB(int resolution, int cascades, int farResolution, int screenWidth, int screenHeight)
-        {
-            double bytes = (double)resolution * resolution * cascades * 15
-                + (double)farResolution * farResolution * 12
-                + (double)screenWidth * screenHeight * 40;
-            return (long)Math.Ceiling(bytes / (1024.0 * 1024.0));
-        }
-
-        /// <summary>画質のカスケードの数です (ShadowSettings の Quality と同じ。low と medium は 3 枚、high と ultra は 4 枚)。</summary>
-        public static int CascadesOf(string quality)
-            => string.Equals(quality, "high", StringComparison.OrdinalIgnoreCase) || string.Equals(quality, "ultra", StringComparison.OrdinalIgnoreCase) ? 4 : 3;
+        // VRAM は「要るもの」にしません。影マップは Pool.Default の描画先で、Windows (WDDM) が足りない分をメモリへ逃がせるので、
+        // VRAM が少なくても影は出せます (遅くはなります)。少ない VRAM は、下の最低限の目安 (1 GB) で知らせます。
 
         // ---- 最低限と推奨 -------------------------------------------------------------------------
 
@@ -205,10 +196,10 @@ namespace BveShadow.Core
         public const long RecommendedRamMB = 7500;
 
         /// <summary>最低限の GPU の例です (画質「低」が目安の時間に収まる速さ)。</summary>
-        public const string MinimumGpuExamples = "GeForce GTX 950 / GTX 1050、Radeon RX 460、Intel Iris Xe、Radeon 680M";
+        public const string MinimumGpuExamples = "GeForce GTX 1660 / GTX 1650 SUPER / RTX 3050 Laptop、Radeon RX 590 / RX 5500 XT";
 
-        /// <summary>推奨の GPU の例です (画質「中」が目安の時間に収まる速さ)。</summary>
-        public const string RecommendedGpuExamples = "GeForce GTX 970 / GTX 1060 / GTX 1650、Radeon RX 470 / RX 5500、Intel Arc A580";
+        /// <summary>推奨の GPU の例です (画質「中」が目安の時間に余裕をもって収まる速さ)。</summary>
+        public const string RecommendedGpuExamples = "GeForce GTX 1070 / GTX 1660 SUPER / RTX 2060、Radeon RX 5600 XT / RX 6600、Intel Arc A580";
 
         /// <summary>README に載せる表の行です (項目、最低限、推奨)。</summary>
         public static readonly IReadOnlyList<string[]> RequirementRows = new[]
@@ -228,7 +219,7 @@ namespace BveShadow.Core
         private const int Intel = 0x8086;
 
         private static readonly Regex IntelDiscreteArc = new Regex(@"arc\(tm\)\s*[ab]\d{3}|arc\s*[ab]\d{3}", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
-        private static readonly Regex AmdIntegrated = new Regex(@"radeon(\(tm\))?\s*graphics|vega\s*\d+\s*graphics|radeon(\(tm\))?\s*\d{3}m\b|radeon(\(tm\))?\s*80[4-6]0s\b|radeon\s*r[2-7]\s*graphics",
+        private static readonly Regex AmdIntegrated = new Regex(@"radeon(\(tm\))?\s*graphics|vega\s*\d+\s*graphics|radeon(\(tm\))?\s*\d{3}m\b|radeon(\(tm\))?\s*80[4-6]0s\b|radeon(\(tm\))?\s*r[2-7]\s*graphics",
             RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
         private static readonly Regex Number = new Regex(@"\d{3,4}", RegexOptions.CultureInvariant);
 
@@ -247,7 +238,11 @@ namespace BveShadow.Core
 
         /// <summary>
         /// GPU の速さの組を、名前 (と分からない名前なら専用の VRAM) から見分けます。
-        /// 組は、測った GPU (RTX 3060 Laptop) に比べた速さで分けています: 最低限は約 1/4、推奨は約 1/3 以上です。
+        /// 組は、測った GPU (RTX 3060 Laptop) に比べたおおよその速さ (公開されている GPU どうしの比べ方による目安) で分けています。
+        /// 画質「低」に要る速さ (<see cref="RequiredGpuSpeed"/>、約 0.57) に届く GPU を最低限、
+        /// 既定の画質「中」に要る速さ (約 0.56。「低」と揺れの幅の中で同じ) に 1 割ほどの余裕を足した速さ (約 0.65) に届く GPU を推奨にします。
+        /// 名前からの速さは大まかなので、その間 (約 0.56〜0.65) の GPU は最低限としています。
+        /// 試験 GpuTableMatchesTheMeasuredCosts が、測った時間とこの分け方がずれていないかを見ます。
         /// </summary>
         public static GpuClass ClassifyGpu(GpuAdapterInfo gpu)
         {
@@ -259,19 +254,32 @@ namespace BveShadow.Core
 
             if (gpu.VendorId == Nvidia || name.Contains("nvidia") || name.Contains("geforce"))
             {
-                if (name.Contains("rtx") || name.Contains("titan")) return GpuClass.Recommended;
-                int model = ModelAfter(name, "gtx");
+                bool laptop = name.Contains("laptop") || name.Contains("mobile") || Regex.IsMatch(name, @"\d{3,4}m\b");
+                int model = ModelAfter(name, "rtx");
                 if (model > 0)
                 {
-                    if (model >= 1600) return GpuClass.Recommended;      // GTX 16xx
-                    if (model >= 1000) return model % 100 >= 60 ? GpuClass.Recommended : model % 100 >= 50 ? GpuClass.Minimum : GpuClass.BelowMinimum;
-                    if (model >= 900) return model >= 970 ? GpuClass.Recommended : model >= 950 ? GpuClass.Minimum : GpuClass.BelowMinimum;
-                    if (model >= 700) return model >= 770 ? GpuClass.Minimum : GpuClass.BelowMinimum;
+                    if (model == 2050) return GpuClass.BelowMinimum;                               // RTX 2050 (約 0.43)
+                    if (model == 3050) return laptop ? GpuClass.Minimum : GpuClass.Recommended;    // RTX 3050 Laptop (約 0.58)、RTX 3050 (約 0.7)
+                    return GpuClass.Recommended;                                                   // RTX 2060 から上、RTX 4050 Laptop など
+                }
+                if (name.Contains("rtx") || name.Contains("titan")) return GpuClass.Minimum;       // 番号の無い RTX (業務用) と TITAN
+                model = ModelAfter(name, "gtx");
+                if (model > 0)
+                {
+                    if (model >= 1600)
+                    {
+                        if (model >= 1660) return name.Contains("super") || name.Contains(" ti") ? GpuClass.Recommended : GpuClass.Minimum;   // 1660 SUPER/Ti (約 0.7)、1660 (約 0.63)
+                        return model >= 1650 && name.Contains("super") ? GpuClass.Minimum : GpuClass.BelowMinimum;                          // 1650 SUPER (約 0.58)、1650 (約 0.42)
+                    }
+                    if (model >= 1000)
+                    {
+                        if (model % 100 >= 70) return laptop ? GpuClass.Minimum : GpuClass.Recommended;   // GTX 1070・1080 (約 0.69〜0.85)
+                        return GpuClass.BelowMinimum;                                                     // GTX 1060 (約 0.49) から下
+                    }
+                    if (model >= 900) return model >= 980 && name.Contains(" ti") ? GpuClass.Minimum : GpuClass.BelowMinimum;   // GTX 980 Ti (約 0.62)、GTX 970 (約 0.4)
                     return GpuClass.BelowMinimum;
                 }
-                model = ModelAfter(name, "mx");
-                if (model > 0) return model >= 450 ? GpuClass.Minimum : GpuClass.BelowMinimum;
-                if (ModelAfter(name, "gt") > 0) return GpuClass.BelowMinimum;   // GT 730、GT 1030 など
+                if (ModelAfter(name, "mx") > 0 || ModelAfter(name, "gt") > 0) return GpuClass.BelowMinimum;   // MX450、GT 1030 など
                 return ByVram(gpu, integrated);
             }
 
@@ -279,17 +287,21 @@ namespace BveShadow.Core
             {
                 if (integrated)
                 {
-                    int model = ModelBefore(name, "m");
-                    if (model >= 600 && model < 1000) return GpuClass.Minimum;    // Radeon 680M、780M、890M
-                    if (Regex.IsMatch(name, @"80[4-6]0s\b")) return GpuClass.Minimum;
-                    return GpuClass.BelowMinimum;                                  // Vega の内蔵、Radeon(TM) Graphics
+                    Match halo = Regex.Match(name, @"80([4-6])0s\b");
+                    if (halo.Success) return halo.Groups[1].Value == "4" ? GpuClass.Minimum : GpuClass.Recommended;   // Radeon 8040S・8050S・8060S
+                    return GpuClass.BelowMinimum;                                  // Radeon 680M・780M・890M (約 0.3〜0.47)、Vega の内蔵、Radeon(TM) Graphics
                 }
                 if (name.Contains("rx vega") || name.Contains("radeon vii")) return GpuClass.Recommended;
                 int rx = ModelAfter(name, "rx");
-                if (rx >= 1000) return GpuClass.Recommended;                       // RX 5000〜9000
-                if (rx > 0) return rx % 100 >= 70 ? GpuClass.Recommended : rx % 100 >= 60 ? GpuClass.Minimum : GpuClass.BelowMinimum;   // RX 460・560 は最低限、RX 550 は届かない
-                if (name.Contains("r9 ")) return GpuClass.Minimum;
-                if (name.Contains("r7 ") || name.Contains("r5 ") || name.Contains(" hd ")) return GpuClass.BelowMinimum;
+                if (rx >= 1000)
+                {
+                    int tier = rx >= 9000 ? rx / 10 % 10 : rx / 100 % 10;          // RX 9070 は 7、RX 6750 は 7
+                    if (tier >= 6) return GpuClass.Recommended;                    // RX 5600・6600・7600・9060 から上
+                    return tier == 5 ? GpuClass.Minimum : GpuClass.BelowMinimum;   // RX 5500 XT (約 0.58)、RX 6400 (約 0.41)
+                }
+                if (rx > 0) return rx % 100 >= 90 ? GpuClass.Minimum : GpuClass.BelowMinimum;   // RX 590 (約 0.56)、RX 580 (約 0.5) から下
+                if (name.Contains("fury")) return GpuClass.Minimum;
+                if (name.Contains("r9 ") || name.Contains("r7 ") || name.Contains("r5 ") || name.Contains(" hd ")) return GpuClass.BelowMinimum;
                 return ByVram(gpu, integrated);
             }
 
@@ -298,23 +310,21 @@ namespace BveShadow.Core
                 if (!integrated)
                 {
                     int arc = ModelAfterLetter(name);
-                    return arc >= 500 ? GpuClass.Recommended : GpuClass.Minimum;  // A380 は最低限、A580・B580 などは推奨
+                    return arc >= 500 ? GpuClass.Recommended : GpuClass.BelowMinimum;  // A580・A750・B580 などは推奨、A380 (約 0.5) は届かない
                 }
-                if (name.Contains("arc")) return GpuClass.Minimum;                // Core Ultra の内蔵 (Arc Graphics)
-                if (name.Contains("iris") && name.Contains("xe")) return GpuClass.Minimum;
-                if (name.Contains("iris") || name.Contains("uhd") || name.Contains("hd graphics")) return GpuClass.BelowMinimum;
+                if (name.Contains("arc") || name.Contains("iris") || name.Contains("uhd") || name.Contains("hd graphics"))
+                    return GpuClass.BelowMinimum;                                   // Iris Xe (約 0.2)、Core Ultra の Arc Graphics (約 0.45) など
                 return GpuClass.Unknown;
             }
 
             return ByVram(gpu, integrated);
         }
 
-        /// <summary>名前で見分けられない GPU です。内蔵なら判定しません。専用の VRAM で大まかに分けます。</summary>
+        /// <summary>名前で見分けられない GPU です。内蔵なら判定しません。専用の VRAM が 1 GB 未満なら届かない、8 GB 以上なら推奨とし、そのほかは判定しません。</summary>
         private static GpuClass ByVram(GpuAdapterInfo gpu, bool integrated)
         {
             if (integrated || gpu.DedicatedMB < 0) return GpuClass.Unknown;
-            if (gpu.DedicatedMB >= 4096) return GpuClass.Recommended;
-            if (gpu.DedicatedMB >= 2048) return GpuClass.Minimum;
+            if (gpu.DedicatedMB >= 8192) return GpuClass.Recommended;
             if (gpu.DedicatedMB < MinimumVramMB) return GpuClass.BelowMinimum;
             return GpuClass.Unknown;
         }
@@ -326,26 +336,19 @@ namespace BveShadow.Core
             return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
         }
 
-        /// <summary>「780m」のように、番号のすぐあとに文字が付くものの番号です。無ければ 0 です。</summary>
-        private static int ModelBefore(string name, string suffix)
-        {
-            Match match = Regex.Match(name, @"(\d{3,4})" + suffix + @"\b", RegexOptions.CultureInvariant);
-            return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
-        }
-
-        /// <summary>「a580」「b580」の番号です。無ければ 0 です。</summary>
+        /// <summary>「a580」「b580」「a770m」の番号です。無ければ 0 です。</summary>
         private static int ModelAfterLetter(string name)
         {
-            Match match = Regex.Match(name, @"\b[ab](\d{3})\b", RegexOptions.CultureInvariant);
+            Match match = Regex.Match(name, @"\b[ab](\d{3})m?\b", RegexOptions.CultureInvariant);
             return match.Success ? int.Parse(match.Groups[1].Value, CultureInfo.InvariantCulture) : 0;
         }
 
         // ---- 判定 -----------------------------------------------------------------------------
 
         /// <summary>
-        /// PC の様子を判定します。resolution と farResolution は ini の Resolution と FarResolution です (VRAM の見込みに使います)。
+        /// PC の様子を判定します。利用者の設定 (ini の Resolution など) は見ません。設定で重くしても、影が切れることはありません。
         /// </summary>
-        public static SpecVerdict Evaluate(PcSpecs specs, int resolution, int farResolution)
+        public static SpecVerdict Evaluate(PcSpecs specs)
         {
             var verdict = new SpecVerdict();
             if (specs is null || !specs.CapsRead)
@@ -368,9 +371,6 @@ namespace BveShadow.Core
             if (!specs.FloatTarget) verdict.Missing.Add("R32F の描画先");
             if (!specs.DepthTarget) verdict.Missing.Add("D24X8 の深度バッファー");
             if (specs.MaxTextureSize < RequiredTextureSize) verdict.Missing.Add($"{RequiredTextureSize}px のテクスチャ");
-            long need = EstimateShadowMemoryMB(resolution, CascadesOf(LowQuality), farResolution, 1920, 1080) + VramMarginMB;
-            if (!verdict.Integrated && gpu.DedicatedMB >= 0 && gpu.DedicatedMB < need)
-                verdict.Missing.Add($"VRAM (影に約 {need} MB、この GPU は {gpu.DedicatedMB} MB)");
             if (verdict.Missing.Count > 0)
             {
                 verdict.Tier = SpecTier.Unsupported;
@@ -410,13 +410,24 @@ namespace BveShadow.Core
         /// <summary>
         /// 始める画質を返します。変えないときは null です。
         /// 最低限に届かない PC だけ「低」で始めます。ただし、BveShadow.ini で既定 (medium) と違う画質を選んでいるときと、
+        /// 画質がまとめて決める項目 (Cascades、AoDistance など) を ini に書いているとき (fileSetsQualityKeys)、
         /// 運転中に画質を選んだあと (一時停止の画面など) は、利用者の選んだ画質のままにします。
+        /// 画質を運転中に変えると、ini のそれらの項目は外して読むので (ShadowSettings.Overlay)、利用者の値が消えてしまうためです。
         /// </summary>
-        public static string StartQuality(SpecTier tier, string fileQuality, bool qualityChosenAtRuntime)
+        public static string StartQuality(SpecTier tier, string fileQuality, bool qualityChosenAtRuntime, bool fileSetsQualityKeys)
         {
-            if (tier != SpecTier.BelowMinimum || qualityChosenAtRuntime) return null;
+            if (tier != SpecTier.BelowMinimum || qualityChosenAtRuntime || fileSetsQualityKeys) return null;
             if (!string.Equals((fileQuality ?? string.Empty).Trim(), DefaultQuality, StringComparison.OrdinalIgnoreCase)) return null;
             return LowQuality;
+        }
+
+        /// <summary>設定ファイルが、画質がまとめて決める項目 (ShadowSettings.QualityKeys) のどれかを書いているかどうかです。</summary>
+        public static bool SetsQualityKeys(ShadowSettings fileSettings)
+        {
+            if (fileSettings is null) return false;
+            foreach (string key in ShadowSettings.QualityKeys)
+                if (fileSettings.ExplicitKeys.Contains(key)) return true;
+            return false;
         }
 
         // ---- 文 -----------------------------------------------------------------------------------
@@ -490,15 +501,14 @@ namespace BveShadow.Core
         {
             if (verdict is null) return null;
             if (verdict.Tier == SpecTier.Unsupported)
-                return $"この GPU では影を出せないので、影を切りました。無いもの: {string.Join("、", verdict.Missing)}。"
-                    + $"PC の様子は {BenchmarkToolName} で調べられます。";
+                return $"この GPU では影を出せないので、影を切りました。無いもの: {string.Join("、", verdict.Missing)}。";
             if (verdict.Tier != SpecTier.BelowMinimum) return null;
 
             string head = $"この PC は BveShadow の目安に届きません。足りないもの: {string.Join("、", verdict.Short)}。";
             string action = startedQuality != null
                 ? $"影の画質を「{QualityLabel(startedQuality)}」で始めました。一時停止の画面で変えられます。"
                 : $"影の画質は選んだまま (「{QualityLabel(keptQuality)}」) にしています。";
-            return head + action + $"合う画質は {BenchmarkToolName} で調べられます。";
+            return head + action + $"合う画質は、BveShadow の zip の {BenchmarkToolFolder} フォルダーにある {BenchmarkToolName} で調べられます。";
         }
 
         /// <summary>一時停止の画面の「この PC」の行に出す短い文です。知らせることが無ければ null です。</summary>
@@ -511,7 +521,7 @@ namespace BveShadow.Core
         }
 
         /// <summary>「この PC」の行の説明です (50 文字以内)。</summary>
-        public static string StatusHelp => $"合う画質は、{BenchmarkToolName} で調べられます。";
+        public static string StatusHelp => $"zip の tools の {BenchmarkToolName} で合う画質を調べられます。";
 
         private static string GpuName(GpuAdapterInfo gpu)
             => string.IsNullOrWhiteSpace(gpu?.Name) ? "不明" : gpu.Name.Trim();

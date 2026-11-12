@@ -12,7 +12,8 @@ namespace BveShadow
     /// - Tick とフレームの描き始め: 調べ終えていれば 1 回だけ判定し、ログに 1 行書きます。そのあとは真偽を 1 つ見るだけです。
     /// - 最初のシナリオの読み込み: 調べ終えるのを最大 3 秒待ち、知らせることがあれば BVE の読み込みエラーの一覧に 1 回出します。
     /// 影を出せない GPU では、この起動の間は影を切ります。目安に届かない PC では、画質を「低」で始めます
-    /// (BveShadow.ini で medium 以外を選んでいるときと、運転中に画質を選んだあとは、そのままにします)。
+    /// (BveShadow.ini で medium 以外を選んでいるとき、画質がまとめて決める項目 (Cascades など) を ini に書いているとき、
+    /// 運転中に画質を選んだあとは、そのままにします)。
     /// </summary>
     internal sealed partial class ShadowExtension
     {
@@ -87,7 +88,7 @@ namespace BveShadow
             }
 
             Specs = specs;
-            SpecResult = SystemRequirements.Evaluate(specs, FileSettings.Resolution, FileSettings.FarResolution);
+            SpecResult = SystemRequirements.Evaluate(specs);
             Log.Write(SystemRequirements.LogLine(specs, SpecResult));
 
             if (SpecResult.Tier == SpecTier.Unsupported)
@@ -97,7 +98,8 @@ namespace BveShadow
             }
             else if (SpecResult.Tier == SpecTier.BelowMinimum)
             {
-                SpecStartedQuality = SystemRequirements.StartQuality(SpecResult.Tier, FileSettings.Quality, QualityChosenAtRuntime());
+                SpecStartedQuality = SystemRequirements.StartQuality(SpecResult.Tier, FileSettings.Quality, QualityChosenAtRuntime(),
+                    SystemRequirements.SetsQualityKeys(FileSettings));
                 if (SpecStartedQuality != null)
                 {
                     // 一時停止の画面で選んだのと同じ、運転中の値にします。「設定ファイルの値に戻す」で ini の画質に戻ります。

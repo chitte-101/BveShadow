@@ -292,7 +292,7 @@ namespace BveShadowBenchmark
         private void RecoverDevice(ShadowRenderer renderer)
         {
             DeviceLostCount++;
-            if (DeviceLostCount > MaxDeviceLost) throw new InvalidOperationException("Direct3D の装置を何度も失ったので、測れませんでした。");
+            if (DeviceLostCount > MaxDeviceLost) throw new InvalidOperationException("Direct3D の装置を何度も失いました (画面のロックや GPU の切り替えなど)。");
             renderer?.ReleaseDeviceResources();
             Driver.ReleaseSurfaces();
             Stopwatch wait = Stopwatch.StartNew();
