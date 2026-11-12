@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    BveShadowBenchmark.exe: 利用者が BVE を起動せずに、自分の PC で BveShadow の影の重さを画質ごとに測る道具です。配布物に入れます。
+    描画は ShadowBench と同じです (ShadowBench の Scene、Driver、BenchAccess と、本体の Core、Rendering、Log.cs、シェーダーをそのまま取り込みます)。
+    ShadowBench の Program.cs (Main) は使いませんが、Options と FrameRow を使うので取り込み、入口は BveShadowBenchmark.App にします。
+    SlimDX と BveEX の DLL は配布しません (README の「ライセンス」)。SlimDX は BVE と一緒に入る SlimDX Runtime (GAC) を使い、
+    ほかの DLL が要るときは BveEX のフォルダーから読みます (App.cs)。
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>BveShadowBenchmark</AssemblyName>
+    <RootNamespace>BveShadowBenchmark</RootNamespace>
+    <StartupObject>BveShadowBenchmark.App</StartupObject>
+    <LangVersion>7.3</LangVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <Optimize>true</Optimize>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <!-- 版は本体 (src/BveShadow/BveShadow.csproj) と同じにします。 -->
+    <BveShadowProject>$(MSBuildThisFileDirectory)..\..\src\BveShadow\BveShadow.csproj</BveShadowProject>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText($(BveShadowProject))), '&lt;Version&gt;([^&lt;]+)&lt;/Version&gt;').Groups[1].Value)</Version>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <AssemblyTitle>BveShadowBenchmark</AssemblyTitle>
+    <Product>BveShadow</Product>
+    <Copyright>Copyright © 2026 chitte-101</Copyright>
+    <BveShadowSourceRoot>$(MSBuildThisFileDirectory)..\..\src\BveShadow</BveShadowSourceRoot>
+    <ShadowBenchRoot>$(MSBuildThisFileDirectory)..\ShadowBench</ShadowBenchRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- 参照だけにして、出力フォルダーにはコピーしません (配布しません)。 -->
+    <PackageReference Include="SlimDX" Version="4.0.13.44" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="BveEx.PluginHost" Version="2.1.0" IncludeAssets="compile" PrivateAssets="all" />
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Numerics" />
+    <Reference Include="System.Web.Extensions" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Include="App.cs;BenchmarkForm.cs;Measurement.cs;BenchmarkReport.cs" />
+    <Compile Include="$(ShadowBenchRoot)\Program.cs;$(ShadowBenchRoot)\Scene.cs;$(ShadowBenchRoot)\Driver.cs;$(ShadowBenchRoot)\Analysis.cs;$(ShadowBenchRoot)\Compare.cs;$(ShadowBenchRoot)\BenchAccess.cs" Link="ShadowBench\%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Core\**\*.cs" Link="Core\%(RecursiveDir)%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Rendering\*.cs" Link="Rendering\%(Filename)%(Extension)" />
+    <Compile Include="$(BveShadowSourceRoot)\Log.cs" Link="Log.cs" />
+    <Compile Include="$(BveShadowSourceRoot)\SpecProbe.cs" Link="SpecProbe.cs" />
+    <EmbeddedResource Include="$(BveShadowSourceRoot)\Shaders\*.hlsl" LogicalName="BveShadow.Shaders.%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>

@@ -23,6 +23,11 @@ if ($LASTEXITCODE -ne 0 -or ($committedVersion -join "`n") -notmatch ([regex]::E
 
 & dotnet build $projectPath -c Release
 if ($LASTEXITCODE -ne 0) { throw 'Plugin build failed.' }
+# BveShadowBenchmark.exe (measures BveShadow's cost per quality level without BVE). It uses the SlimDX Runtime that BVE installs,
+# so no third-party DLL is shipped with it.
+$benchmarkProject = Join-Path $projectRoot 'tools\BveShadowBenchmark\BveShadowBenchmark.csproj'
+& dotnet build $benchmarkProject -c Release
+if ($LASTEXITCODE -ne 0) { throw 'Benchmark tool build failed.' }
 
 $staging = Join-Path $OutputDirectory ('staging-' + [guid]::NewGuid().ToString('N'))
 $runtime = Join-Path $staging 'runtime\BveShadow'
@@ -33,6 +38,13 @@ foreach ($file in $files) {
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\BveShadow\bin\Release\BveShadow.dll') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $runtime -Recurse
+$benchmarkOut = Join-Path $runtime 'tools\BveShadowBenchmark'
+New-Item -ItemType Directory -Path $benchmarkOut -Force | Out-Null
+foreach ($file in @('BveShadowBenchmark.exe', 'BveShadowBenchmark.exe.config')) {
+    Copy-Item -LiteralPath (Join-Path $projectRoot "tools\BveShadowBenchmark\bin\Release\$file") -Destination $benchmarkOut
+}
+$unexpected = Get-ChildItem -LiteralPath $benchmarkOut -Filter '*.dll' -File
+if ($unexpected) { throw 'The benchmark tool folder must not contain third-party DLLs.' }
 # Route profile samples go under samples\ so that BveShadow does not load them until the user copies one into BveShadow.Routes\.
 # samples\NightAlphaTest is a private test scenario (it points to a vehicle on the developer's PC) and is not packaged.
 $sampleRoutes = Join-Path $runtime 'samples\BveShadow.Routes'

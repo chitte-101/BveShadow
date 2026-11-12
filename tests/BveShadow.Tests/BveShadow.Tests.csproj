@@ -15,6 +15,8 @@
     <Compile Include="..\..\src\BveShadow\FrameMetrics.cs" Link="FrameMetrics.cs" />
     <!-- ログ (ファイルに書くか、書かずに持つか) も試験します (dropin-and-merge A4)。 -->
     <Compile Include="..\..\src\BveShadow\Log.cs" Link="Log.cs" />
+    <!-- BveShadowBenchmark.exe の結果の判定と文 (SlimDX に依存しない部分) も試験します。 -->
+    <Compile Include="..\..\tools\BveShadowBenchmark\BenchmarkReport.cs" Link="BenchmarkReport.cs" />
     <!-- 頼まれないのにファイルを書く所が増えていないかを、ソースを読んで確かめるためです (dropin-and-merge A4 の表)。 -->
     <None Include="..\..\src\BveShadow\**\*.cs" Exclude="..\..\src\BveShadow\obj\**;..\..\src\BveShadow\bin\**" Link="Source\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\BveShadow.ini" Link="BveShadow.ini" CopyToOutputDirectory="PreserveNewest" />
