@@ -1,5 +1,10 @@
 ﻿# BveShadow
 
+> [!WARNING]
+> **サポートはしません。** このプラグインの不具合や入れ方について、Issue やメッセージで質問されてもお答えしません。使うときは自己責任でお願いします。MIT License のとおり、何の保証も付きません。
+>
+> **No support.** Questions about bugs or installation, including Issues and messages, will not be answered. Use it at your own risk. As the MIT License says, it comes with no warranty.
+
 BVE Trainsim の景色に影を足す、BveEX の拡張機能です。建物や架線柱、ホームの屋根の影を描画距離まで描きます。季節を選ぶと、シナリオの時刻に合わせて太陽が動きます。夜とトンネルの中では、前照灯と灯りで周りを照らします。路線と車両のファイルは変えません。
 
 > **開発は終わりました (2026年12月)。**
