@@ -6,7 +6,7 @@ Windows の PC が使えないあいだに、GPU も BVE も要らない手順�
 ## 確かめ方と、ここでは確かめられないこと
 
 - 試験は `dotnet test tests/BveShadow.Tests -c Release` (.NET SDK 8.0.134、Ubuntu 24.04) で回しました。
-- 作業を始める前 (5b273eb) は 977 件のうち 926 件が通り、51 件が落ちます。落ちる 51 件はどれも Windows のパスの区切り (`\`) や
+- 作業を始める前 (作業前の版) は 977 件のうち 926 件が通り、51 件が落ちます。落ちる 51 件はどれも Windows のパスの区切り (`\`) や
   ドライブ名を前提にした試験で、Linux では始めから通りません。内訳は次のとおりです。今回の変更とは関係が無く、どの手順でもこの 51 件は増減していません。
   - XMaterialTableTests 9、HidePanelResolverTests 7、PanelFileTests 6、AtsModuleChainTests 5、VehicleFileInfoTests 5、VehicleReportTests 5、
     StructureRuleTableTests 3、VehicleCatalogTests 3、ZoneResolverTests 3、VehicleSamplesTests 2、
@@ -17,7 +17,7 @@ Windows の PC が使えないあいだに、GPU も BVE も要らない手順�
 
 ## N1. 太陽の計算
 
-親: 5b273eb
+親: 作業前の版
 
 **したこと**
 - `SunPath.Compute` を atan2 の形にしました。時角は −180〜180 度に直します (`SunPath.Wrap180`)。真上の太陽と極でも NaN になりません。
@@ -45,7 +45,7 @@ Windows の PC が使えないあいだに、GPU も BVE も要らない手順�
 
 ## N2. 線路の形 (TrackGeometry)
 
-親: c811574
+親: N1 の版
 
 **したこと**
 - `Core/Sun/TrackGeometry.cs` を足しました。カーブの節 (距離程、曲率) から、どの距離程でも線路の向き (`HeadingAt`、rad) と
@@ -64,7 +64,7 @@ Windows の PC が使えないあいだに、GPU も BVE も要らない手順�
 
 ## N3. 緯度・経度と UTC との差の読み取り
 
-親: 9178de8
+親: N2 の版
 
 **したこと**
 - `Core/Sun/GeoCoordinate.cs`: 緯度と経度を読みます。設計 3 章の文法 (小数、N/S/E/W、北緯・南緯・東経・西経、度分秒の単位、空白区切り、全角) と、
@@ -100,7 +100,7 @@ Windows の PC が使えないあいだに、GPU も BVE も要らない手順�
 
 ## N4. 路線の指定の Sun{}
 
-親: edb077d
+親: N3 の版
 
 **したこと**
 - `ProfileModel.cs`: `RouteProfileFile.Suns`、`SunSpec`、`SunPointSpec`、`SunBearingSpec`、`SunFit` を足しました。
@@ -150,11 +150,11 @@ ProfileCompilerTests に 10 件、ProfileParserTests に 4 件を足し、`RailS
 **PC で確かめること (ここでは飛ばしました)**
 - 本体のビルドが警告 0 で通ること。
 - `RouteProfileCheck` を `samples/BveShadow.Routes` のファイルに掛けて、新しい警告が無いこと。
-- `RouteProfileCheck` を G:/Documents/BveTs の路線のフォルダーに掛けて、親 (edb077d) と比べ、Sun と EnvInfo と上の 4 つの ini のキーの文のほかに違いが無いこと。
+- `RouteProfileCheck` を G:/Documents/BveTs の路線のフォルダーに掛けて、親 (N3 の版) と比べ、Sun と EnvInfo と上の 4 つの ini のキーの文のほかに違いが無いこと。
 
 ## N5. SunResolver、SunSite、SunInference、SunYaw、AnchorHeading
 
-親: 91a6c9a
+親: N4 の版
 
 **したこと** (どれも `Core/Sun/` の新しいファイルで、BVE にも SlimDX にも依存しません。まだ本体からは呼んでいません)
 - `SunSite.cs`: 1 つのシナリオで使う値です。`NorthAt(距離程)` (真北の BVE の向き)、`LatitudeAt`、`LongitudeAt`、`SolarHoursAt`、`UtcOffsetHours`、
@@ -214,14 +214,14 @@ ProfileCompilerTests に 10 件、ProfileParserTests に 4 件を足し、`RailS
 
 ## まとめ (N1〜N5)
 
-| 手順 | コミット | 試験 (通った数 / 全部) |
+| 手順 | 版 (作業ブランチは公開していません) | 試験 (通った数 / 全部) |
 |---|---|---|
-| 始める前 | 5b273eb | 926 / 977 |
-| N1 太陽の計算 | c811574 | 949 / 1000 |
-| N2 TrackGeometry | 9178de8 | 964 / 1015 |
-| N3 GeoCoordinate、UtcOffset | edb077d | 1108 / 1159 |
-| N4 Sun{} の構文 | 91a6c9a | 1122 / 1173 |
-| N5 SunResolver ほか | c06da1e | 1181 / 1232 |
+| 始める前 | 作業前の版 | 926 / 977 |
+| N1 太陽の計算 | N1 の版 | 949 / 1000 |
+| N2 TrackGeometry | N2 の版 | 964 / 1015 |
+| N3 GeoCoordinate、UtcOffset | N3 の版 | 1108 / 1159 |
+| N4 Sun{} の構文 | N4 の版 | 1122 / 1173 |
+| N5 SunResolver ほか | N5 の版 | 1181 / 1232 |
 
 落ちる 51 件は、どの手順でも始めからの同じ 51 件 (Windows のパスを前提にした試験) です。新しく足した 255 件はすべて通っています。
 
@@ -233,7 +233,7 @@ ProfileCompilerTests に 10 件、ProfileParserTests に 4 件を足し、`RailS
 1. `dotnet build src/BveShadow/BveShadow.csproj -c Release` が警告 0 で通ること (N1〜N5 のすべて)。
 2. `dotnet test tests/BveShadow.Tests -c Release` が Windows で全部通ること (1232 件)。
 3. `tools/RenderCheck`、`tools/RouteProfileCheck`、`tools/ShadowBench` のビルドと `tools/check.ps1`。
-4. N1: 測定道具の `--time 7.2` と `--time 15.0` (DayCycle あり) の PNG が、5b273eb と 1 ビットも変わらないこと。
+4. N1: 測定道具の `--time 7.2` と `--time 15.0` (DayCycle あり) の PNG が、作業前の版 と 1 ビットも変わらないこと。
 5. N4: `RouteProfileCheck` を `samples/BveShadow.Routes` に掛けて新しい警告が無いこと。G:/Documents/BveTs の路線のフォルダーに掛けて、
-   edb077d と比べ、Sun・EnvInfo・4 つの ini のキーの文のほかに違いが無いこと。
+   N3 の版 と比べ、Sun・EnvInfo・4 つの ini のキーの文のほかに違いが無いこと。
 6. N6・N7・N8 (本体へのつなぎ込み、太陽の向きの切り替え、見本) は手を付けていません。
