@@ -19,9 +19,9 @@ C:/Users/user/AppData/Local/Temp/shadow-next/results.md.
 ## 0. What was re-checked for this plan (2026-11-02, read only)
 
 **Branches.** The tips are unchanged since the research notes:
-- master = 3013fe7 (BveShadow-fix)
-- vehicle-lights = 2ad56cf (BveShadow-lights)
-- shadow-quality = bd9f1e3, with stage 3 still uncommitted (BveShadow-quality)
+- master = b83310e (BveShadow-fix)
+- vehicle-lights = c52881e (BveShadow-lights)
+- shadow-quality = 48fd7f9, with stage 3 still uncommitted (BveShadow-quality)
 
 The quality workflow has not yet merged master in, as `dropin-and-merge.md` B5 step 3 recommends. Nothing in the quality
 plan schedules that merge, so this plan assumes the merge happens **after stage 7** (B8, "plan B"). Step M1 checks this and
@@ -120,7 +120,7 @@ results.md section.
   - `Log.Initialize(string)`;
   - the 4-argument `VehicleCatalog.FindFiles` and `VehicleCatalog.Load(string, VehicleLayer, out …)`.
 - `BenchAccess` stays the only place where the bench touches internals by name. The bench must keep compiling against
-  37c3106 and every later commit.
+  4a8441b and every later commit.
 
 **Commands** (from the worktree root)
 - Build the plugin: `dotnet build src/BveShadow/BveShadow.csproj -c Release`, with 0 warnings.
@@ -144,7 +144,7 @@ results.md section.
 `git worktree remove` at the end of the step.
 
 **What "not slower" means**
-- No quality level is slower than the quality branch's final tip (call it Q7) in daytime, or than 2ad56cf at night.
+- No quality level is slower than the quality branch's final tip (call it Q7) in daytime, or than c52881e at night.
 - No SLOWER line in pairs.txt.
 - CPU/GPU `shadowTotal` mean and p95 medians ≤ 1.00 at every level, unless a step's acceptance allows otherwise.
 
@@ -152,7 +152,7 @@ results.md section.
 
 ## 3. Step 1: merge the three branches
 
-Topology: master (3013fe7) is an ancestor of vehicle-lights (2ad56cf). So "three branches" means two lines:
+Topology: master (b83310e) is an ancestor of vehicle-lights (c52881e). So "three branches" means two lines:
 - settings + lights (vehicle-lights);
 - quality (Q7).
 
@@ -162,7 +162,7 @@ Topology: master (3013fe7) is an ancestor of vehicle-lights (2ad56cf). So "three
 1. **Pre-flight (read only).**
    - Q7 is committed, and `git -C G:/Claude/Release-202611/BveShadow-quality status --porcelain` is empty.
    - No `BveShadow.Bench` process is running.
-   - Record Q7, 2ad56cf and 3013fe7.
+   - Record Q7, c52881e and b83310e.
    - Check whether master or vehicle-lights is already an ancestor of Q7 (`git merge-base --is-ancestor`). If vehicle-lights
      is already in Q7, the quality workflow did B5 step 3. Then skip items 3-4 and do only M2-M3, against the parts not yet
      merged.
@@ -252,22 +252,22 @@ Topology: master (3013fe7) is an ancestor of vehicle-lights (2ad56cf). So "three
      - identical motion and coverage numbers;
      - 0 bytes per frame;
      - the reset segment passes.
-   - **Night:** the same with `-Extra '--light','0.1,0.1'`, vs Q7 and vs 2ad56cf. Night PNGs are compared with 2ad56cf.
+   - **Night:** the same with `-Extra '--light','0.1,0.1'`, vs Q7 and vs c52881e. Night PNGs are compared with c52881e.
    - **Runtime switch:** at medium, `--switch 300:Quality=low --switch 420:Quality=ultra --switch 540:Quality=medium --switch 660:AmbientOcclusion=0 --switch 720:AmbientOcclusion=2 --switch 780:Resolution=1024 --switch 900:Resolution=2048 --switch 1000:ColorTemperature=…`
      (a non-shadow key). Expected:
      - no exception;
      - images back to the steady state within the rebuild frames;
      - the non-shadow key causes no cascade or far rebuild;
      - 0 bytes per frame afterwards.
-   - **vs the vehicle-lights tip** (`-Base 2ad56cf`, timing only): the gains as the user will see them. Record them.
+   - **vs the vehicle-lights tip** (`-Base c52881e`, timing only): the gains as the user will see them. Record them.
    - **Hub harness** (`shadow-next/hubcheck`, SrcRoot = release-next `src/BveShadow`): rebuild hub-new from a read-only copy
      of today's installed BveVisualTool.dll, or from the matching source if available. The rows must equal dropin A5, plus
      「遠くの影」 at order 125. Also run with `vehicle`.
    - **check-defaults** (`shadow-next/check-defaults`, SrcRoot = release-next): only `IniVersion` differs.
 
 **Acceptance**
-- All of the above hold, and the bench builds against 37c3106, 2ad56cf, Q7 and HEAD.
-- If the night timing of any level is slower than 2ad56cf, do M4 before continuing. Otherwise M4 is skipped and noted.
+- All of the above hold, and the bench builds against 4a8441b, c52881e, Q7 and HEAD.
+- If the night timing of any level is slower than c52881e, do M4 before continuing. Otherwise M4 is skipped and noted.
 - Committed (bench changes, plus any Core helper with tests).
 
 ### M4 (only if M3's night timing fails). Lights performance
@@ -276,7 +276,7 @@ This is the first step where LocalLights.cs may change, with bit-identical night
 - the instanced SpotCaster depth pass, using the quality grouping and `InstanceBuffer`;
 - the precomputed `IntersectsView` overload in LocalLights.
 
-**Acceptance:** the night bench is not slower than 2ad56cf at any level, and the PNGs are identical to the parent. Committed.
+**Acceptance:** the night bench is not slower than c52881e at any level, and the PNGs are identical to the parent. Committed.
 
 ---
 
@@ -654,7 +654,7 @@ The design is `dropin-and-merge.md` part A. A2.1 (the reflection test) and A5.1 
 
   Update the table at the old line ~780 (路線の事実 v1 未対応) and the `EnvInfo` row (~802).
 - **docs/vehicle-syntax.md:** the V0 row (built-in), and appendix C.
-- **docs/VALIDATION.md:** add the final per-level table (37c3106 vs 2ad56cf vs HEAD, day and night) from results.md, the
+- **docs/VALIDATION.md:** add the final per-level table (4a8441b vs c52881e vs HEAD, day and night) from results.md, the
   sunset-probe bench case, the runtime-switch segment, and how to run hubcheck and check-defaults.
 - **docs/PROVENANCE.md:** the sources of the sample coordinates (N8).
 
@@ -674,7 +674,7 @@ The design is `dropin-and-merge.md` part A. A2.1 (the reflection test) and A5.1 
 2. **Full gate on HEAD:**
    - build, tests, tools and `tools/check.ps1`;
    - check-shaders with the report;
-   - bench `ab.ps1 -Base 37c3106 -Rounds 3 -Look -Motion` (day), the night pair vs 2ad56cf, the runtime-switch segment, the
+   - bench `ab.ps1 -Base 4a8441b -Rounds 3 -Look -Motion` (day), the night pair vs c52881e, the runtime-switch segment, the
      sunset case, `--draw 800` and `--size 1920x1080` at medium;
    - hubcheck (no ini, vehicle, nogroup) against a read-only copy of today's installed BveVisualTool.dll;
    - check-defaults;
@@ -702,7 +702,7 @@ The design is `dropin-and-merge.md` part A. A2.1 (the reflection test) and A5.1 
      listing).
 
 **Acceptance**
-- The whole gate passes: no SLOWER vs 37c3106 at any level by day, and none vs 2ad56cf at night.
+- The whole gate passes: no SLOWER vs 4a8441b at any level by day, and none vs c52881e at night.
 - master == release-next.
 - The zip and the scripts exist, and the script test passes.
 - results.md has the final summary: user-facing numbers, the commit list, and the open items that can only be checked in BVE.

@@ -93,13 +93,13 @@ namespace BveShadow.Core.Vehicles
         {
             ["C-ATS.txt"] = new[]
             {
-                "6d213bf41bf9c4129483a01996e24707f1f87ffc22a2e210ee7478a44755aacf", // e97be3b (車両の灯火の最初の版)
-                "53a962e87197e04a3d344c23d7bb1f7926c8a943d855881616ad1020dcb6f930", // c5356ef (BveShadow.dll に入れたときの説明)
+                "6d213bf41bf9c4129483a01996e24707f1f87ffc22a2e210ee7478a44755aacf", // 8e0031a (車両の灯火の最初の版)
+                "53a962e87197e04a3d344c23d7bb1f7926c8a943d855881616ad1020dcb6f930", // cf7e5b4 (BveShadow.dll に入れたときの説明)
             },
             ["keisei.txt"] = new[]
             {
-                "95cc5b955c6843dbd477a309769dd96d5dbb15e5295e589a0a5768686ceb6985", // e97be3b
-                "f19295d80a2bee8adb9af50e030cdb7ec2cac1009fe6dfbe3869cede462bdc8b", // c5356ef
+                "95cc5b955c6843dbd477a309769dd96d5dbb15e5295e589a0a5768686ceb6985", // 8e0031a
+                "f19295d80a2bee8adb9af50e030cdb7ec2cac1009fe6dfbe3869cede462bdc8b", // cf7e5b4
             },
         };
 

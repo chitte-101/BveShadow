@@ -126,9 +126,9 @@ namespace BveShadow.Tests
 
         private static byte[] ToCrLf(byte[] bytes) => Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(ToLf(bytes)).Replace("\n", "\r\n"));
 
-        private static string OldPresetFolder => Path.Combine(AppContext.BaseDirectory, "Fixtures", "OldPresets", "e97be3b");
+        private static string OldPresetFolder => Path.Combine(AppContext.BaseDirectory, "Fixtures", "OldPresets", "8e0031a");
 
-        // 前の版のコピー (02d7c62 までの導入で Presets に置いたもの) が残っていても、BveShadow.dll の新しいプリセットを使います。
+        // 前の版のコピー (9ec1bd6 までの導入で Presets に置いたもの) が残っていても、BveShadow.dll の新しいプリセットを使います。
         [Fact]
         public void EarlierShippedCopyGivesWayToTheBuiltIn()
         {

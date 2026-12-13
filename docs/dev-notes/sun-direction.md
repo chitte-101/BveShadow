@@ -1,6 +1,6 @@
 # BveShadow: fixing the sun direction (route-absolute north, Sun{} block, inferred north)
 
-Status: design only, no code written. Base for the work: branch `vehicle-lights` (BveShadow-lights, which already contains master 3013fe7). Every line number below refers to that tree.
+Status: design only, no code written. Base for the work: branch `vehicle-lights` (BveShadow-lights, which already contains master b83310e). Every line number below refers to that tree.
 All user-facing strings are in plain Japanese, worded like the existing ProfileCompiler messages.
 
 ---

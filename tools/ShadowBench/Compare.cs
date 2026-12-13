@@ -20,7 +20,7 @@ namespace ShadowBench
         private static readonly StringBuilder Text = new StringBuilder();
 
         /// <summary>
-        /// 遅くなったとみなす幅です。同じ版を交互に 3 組測ったとき (runs/aa-37c3106) の比の中央値は、
+        /// 遅くなったとみなす幅です。同じ版を交互に 3 組測ったとき (runs/aa-4a8441b) の比の中央値は、
         /// 影の合計の平均で 0.97〜1.04、95% 点で 0.98〜1.06、工程ごとの平均で 0.91〜1.32 (小さな値ほど揺れる) でした。それより広く取ります。
         /// </summary>
         private static bool IsSlower(string metric, string stat, double ratio, double diff)

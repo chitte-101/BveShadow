@@ -26,9 +26,9 @@ New-Item -ItemType Directory -Path $pkg -Force | Out-Null
 Expand-Archive -LiteralPath $zip.FullName -DestinationPath $pkg
 $pkg = Join-Path $pkg 'BveShadow'
 $routeNames = @(Get-ChildItem -LiteralPath (Join-Path $pkg 'samples\BveShadow.Routes') -Filter '*.txt' | ForEach-Object { $_.Name })
-# The interim install's route samples (02d7c62), as the user has them.
+# The interim install's route samples (9ec1bd6), as the user has them.
 $oldZip = Join-Path $Work 'old-routes.zip'
-& git -C $Repo archive --format=zip -o $oldZip 02d7c62 samples/BveShadow.Routes
+& git -C $Repo archive --format=zip -o $oldZip 9ec1bd6 samples/BveShadow.Routes
 if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
 $oldRoutes = Join-Path $Work 'old-routes'
 Expand-Archive -LiteralPath $oldZip -DestinationPath $oldRoutes
@@ -57,7 +57,7 @@ function New-Fake([string]$name) {
     New-Item -ItemType Directory -Path $presets -Force | Out-Null
     foreach ($p in 'C-ATS.txt', 'keisei.txt') {
         # The interim install's copies: the first shipped version, saved with CRLF.
-        $bytes = [IO.File]::ReadAllBytes((Join-Path $Repo "tests\BveShadow.Tests\Fixtures\OldPresets\e97be3b\$p"))
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $Repo "tests\BveShadow.Tests\Fixtures\OldPresets\8e0031a\$p"))
         $crlf = New-Object 'System.Collections.Generic.List[byte]'
         for ($i = 0; $i -lt $bytes.Length; $i++) {
             if ($bytes[$i] -eq 10 -and ($i -eq 0 -or $bytes[$i - 1] -ne 13)) { $crlf.Add(13) }

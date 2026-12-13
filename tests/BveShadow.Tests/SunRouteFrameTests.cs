@@ -338,7 +338,7 @@ namespace BveShadow.Tests
         [InlineData(35.7, 9.0)]
         public void LegacyKeepsTheNorthernDeclinationInTheSouth(double latitude, double clock)
         {
-            // SunNorthMode = legacy は今までの式です (3c4e7f0): 南の SunLatitude でも、季節の赤緯をそのまま使います。
+            // SunNorthMode = legacy は今までの式です (54f9df9): 南の SunLatitude でも、季節の赤緯をそのまま使います。
             const double summer = SunSeasonMath.Tilt;
             Assert.Equal(summer, SunSeasonMath.Declination(summer, latitude, true));
             Assert.Equal(latitude < 0 ? -summer : summer, SunSeasonMath.Declination(summer, latitude, false));

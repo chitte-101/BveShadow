@@ -85,10 +85,10 @@ namespace BveShadow.Tests
         [Fact]
         public void SpeedRatiosMatchTheValidationTables()
         {
-            // README の「37c3106 と比べて」の比は、VALIDATION.md の昼と夜の表 (37c3106 → 今の版) の平均の比の幅です。
+            // README の「4a8441b と比べて」の比は、VALIDATION.md の昼と夜の表 (4a8441b → 今の版) の平均の比の幅です。
             string[] validation = Read("VALIDATION.md").Split('\n');
-            string day = Range(validation, "昼、37c3106 → 今の版:");
-            string night = Range(validation, "夜、37c3106 → 今の版:");
+            string day = Range(validation, "昼、4a8441b → 今の版:");
+            string night = Range(validation, "夜、4a8441b → 今の版:");
             string expected = "昼は " + day + "、夜は " + night;
             string readme = Read("README.md");
             Assert.Equal(2, Regex.Matches(readme, Regex.Escape(expected)).Count);

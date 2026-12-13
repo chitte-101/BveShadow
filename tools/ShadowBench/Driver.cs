@@ -21,7 +21,7 @@ namespace ShadowBench
         public double WallMs, PollMs, RecordMs, BveCpuMs, RenderMs, PresentMs;
         public double Cpu0, Cpu1, Cpu2, Cpu3, Cpu4, Cpu5;
 
-        /// <summary>PerfTimer の 7 番目より後の工程 (あとの版で工程が増えたとき) の合計です。37c3106 では 0 です。</summary>
+        /// <summary>PerfTimer の 7 番目より後の工程 (あとの版で工程が増えたとき) の合計です。4a8441b では 0 です。</summary>
         public double CpuOther;
         public bool GpuFresh;
         public double GpuBve, Gpu0, Gpu1, Gpu2, Gpu3, Gpu4, Gpu5, GpuOther;
@@ -106,7 +106,7 @@ namespace ShadowBench
 
         /// <summary>
         /// 真なら、Present のあと GPU が描き終えるまで待ちます。時間を測る前のならし (warmup) だけで使います。
-        /// 37c3106 の SunProbe は、印 (イベントのクエリ) が終わった次のフレームで読み戻すので、GPU が遅れると読み戻しが 1 フレームずれ、
+        /// 4a8441b の SunProbe は、印 (イベントのクエリ) が終わった次のフレームで読み戻すので、GPU が遅れると読み戻しが 1 フレームずれ、
         /// 以後の読み戻しのフレーム (6 フレームおき) とカスケードの描き直しのフレームが重なるかどうかが、測るたびに変わっていました
         /// (ultra の CPU の 95% 点が 2.97 ms と 3.3 ms の 2 通りに分かれました)。ならしの間だけ GPU を待たせて、ずれを無くします。
         /// </summary>

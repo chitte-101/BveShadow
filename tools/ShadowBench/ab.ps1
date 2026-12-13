@@ -1,7 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     # 比べる元 (A) のコミットです。B は作業ツリーのソース (未コミットの変更を含む) です。
-    [string]$Base = '37c3106',
+    [string]$Base = '4a8441b',
     # リポジトリのルートです。既定はこのスクリプトの 2 つ上のフォルダー (tools\ShadowBench の上) です。
     [string]$Repo,
     # 結果を置くフォルダーです。既定は %TEMP%\BveShadow-bench\ab-<日時> (リポジトリの外) です。

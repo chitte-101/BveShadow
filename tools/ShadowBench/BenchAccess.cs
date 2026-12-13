@@ -15,9 +15,9 @@ namespace ShadowBench
 {
     /// <summary>
     /// 本体の内部 (private の物や、版によって形が変わる物) に触る所を、ここに集めます。
-    /// ab.ps1 は、比べる元 (A、たとえば 37c3106) のソースにも今の測定道具のソースを組み合わせてビルドします。
-    /// そのため測定道具は、37c3106 とそれより後のすべての版でビルドできなければなりません。
-    /// 決まり: 37c3106 に無い名前や、あとで形が変わりうる名前は、ほかのファイルから直に書かず、ここで名前から探します。
+    /// ab.ps1 は、比べる元 (A、たとえば 4a8441b) のソースにも今の測定道具のソースを組み合わせてビルドします。
+    /// そのため測定道具は、4a8441b とそれより後のすべての版でビルドできなければなりません。
+    /// 決まり: 4a8441b に無い名前や、あとで形が変わりうる名前は、ほかのファイルから直に書かず、ここで名前から探します。
     /// 見つからない数は NaN にし、測定は続けます。
     /// </summary>
     internal static class BenchAccess
@@ -38,7 +38,7 @@ namespace ShadowBench
         // ---- FrameRecorder の記録 ----
 
         /// <summary>
-        /// FrameRecorder が 1 フレームの記録をためる入れ物を返します。37c3106 では private な List&lt;DrawRecord&gt; Records です。
+        /// FrameRecorder が 1 フレームの記録をためる入れ物を返します。4a8441b では private な List&lt;DrawRecord&gt; Records です。
         /// 配列と件数 (DrawRecord[] と int) に変わった版でも、同じように足せます。
         /// </summary>
         public static RecordSink Records(FrameRecorder recorder)
@@ -83,7 +83,7 @@ namespace ShadowBench
 
         /// <summary>
         /// BVE のモデルからではなく、自分で作った Mesh から ModelInfo を作ります。ModelInfo.Create は BveTypes の Model を要るので使えません。
-        /// private なコンストラクター (37c3106 では引数 9 個) の引数を名前で埋めるので、引数が増えても名前が同じなら動きます。
+        /// private なコンストラクター (4a8441b では引数 9 個) の引数を名前で埋めるので、引数が増えても名前が同じなら動きます。
         /// 分からない名前の引数は既定値にし、そのことを Notes に書きます。
         /// </summary>
         public static ModelInfo CreateModelInfo(Mesh mesh, SubsetInfo[] subsets, BoundingSphere localBounds, NVector3 localMin, NVector3 localMax,
@@ -221,7 +221,7 @@ namespace ShadowBench
         }
 
         /// <summary>
-        /// SunProbe の読み戻しの印 (イベントのクエリ) を、出したまままだ読んでいないときだけ返す物を作ります。37c3106 では
+        /// SunProbe の読み戻しの印 (イベントのクエリ) を、出したまままだ読んでいないときだけ返す物を作ります。4a8441b では
         /// ShadowRenderer.Probe (SunProbe) の PollIssued と PollQuery です。どちらかが無い版では、いつも null を返す物にします。
         /// </summary>
         public static Func<ShadowRenderer, Query> PendingProbeQuery()
@@ -246,7 +246,7 @@ namespace ShadowBench
 
         /// <summary>
         /// 地面に固定した座標系の原点を shift だけ移したことを、FrameRecorder.Reorigin で知らせます (移す前の座標 = 移したあとの座標 + shift)。
-        /// Reorigin が無い版 (37c3106 から 5e86e1c まで) では偽を返します。そのときは呼ぶ側が、その版の TrackAnchor と同じく AnchorEpoch を進めます。
+        /// Reorigin が無い版 (4a8441b から 113c76d まで) では偽を返します。そのときは呼ぶ側が、その版の TrackAnchor と同じく AnchorEpoch を進めます。
         /// </summary>
         public static bool Reorigin(FrameRecorder recorder, NVector3 shift)
         {

@@ -55,7 +55,7 @@ namespace ShadowBench
         /// ふだんの測り方では CPU のほうが遅く、GPU は CPU が描画を積むのを待ちながら進むので、BveShadow の CPU が速くなると、
         /// GPU の工程の時間 (印と印の間) に待ちが入り、仕事が減っていても長く出ることがあります。先に GPU の仕事を積んでおくと、
         /// BveShadow の描画が積み終わってから GPU がそこへ進むので、工程の時間が GPU の仕事の量そのものになります。
-        /// GPU を休ませないので、クロックも上がったままです。CPU の時間は、37c3106 の読み戻しの待ちが写しの分だけ伸びるので比べません。
+        /// GPU を休ませないので、クロックも上がったままです。CPU の時間は、4a8441b の読み戻しの待ちが写しの分だけ伸びるので比べません。
         /// </summary>
         public int GpuLoad;
 
@@ -223,7 +223,7 @@ namespace ShadowBench
         /// <summary>毎フレーム読む ShadowRenderer の数 (描画の回数など) です。版に無い数は NaN になります。</summary>
         private static Counter[] Counters;
 
-        /// <summary>設定を読んだときの注意です (37c3106 では、あとの版のキー FarShadow などは「不明なキー」になります)。測定は止めません。</summary>
+        /// <summary>設定を読んだときの注意です (4a8441b では、あとの版のキー FarShadow などは「不明なキー」になります)。測定は止めません。</summary>
         private static readonly SortedSet<string> SettingsWarnings = new SortedSet<string>(StringComparer.Ordinal);
 
         /// <summary>測定を続けられたが、結果を当てにできない失敗 (作り直しの例外など) の数です。0 でなければ終了コードを 1 にします。</summary>
@@ -698,7 +698,7 @@ namespace ShadowBench
                 ["present"] = Stat(rows.Select(r => r.PresentMs)),
                 ["wall"] = Stat(rows.Select(r => r.WallMs)),
             };
-            // あとの版で PerfTimer の工程が増えたときだけ出します (37c3106 では 6 工程です)。
+            // あとの版で PerfTimer の工程が増えたときだけ出します (4a8441b では 6 工程です)。
             if (rows.Any(r => r.CpuOther != 0)) cpu["otherPhases"] = Stat(rows.Select(r => r.CpuOther));
             var gpuStats = new Dictionary<string, object>
             {
@@ -837,7 +837,7 @@ namespace ShadowBench
                     "CascadeUpdateInterval=1", "StaticShadowCache=false", "ReceiverMinPixels=0", "FadeRange=0.05",
                     "Resolution=" + O.ReferenceResolution,
                     // あとの版の遠景の影マップとまとめ描きを切り、どの版でも同じ「4 枚のカスケードを描画距離まで、1 件ずつ重ねる」基準にします。
-                    // 37c3106 には無いキーなので「不明なキー」の注意になりますが、値は使われず、基準は変わりません。
+                    // 4a8441b には無いキーなので「不明なキー」の注意になりますが、値は使われず、基準は変わりません。
                     "FarShadow=off", "ReceiverBatchDistance=off",
                 }).ToArray());
                 var refFactor = new Dictionary<double, float[]>();
