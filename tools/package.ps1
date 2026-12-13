@@ -38,6 +38,8 @@ foreach ($file in $files) {
 }
 Copy-Item -LiteralPath (Join-Path $projectRoot 'src\BveShadow\bin\Release\BveShadow.dll') -Destination $runtime
 Copy-Item -LiteralPath (Join-Path $projectRoot 'docs') -Destination $runtime -Recurse
+# docs\dev-notes are the developer's working notes. They stay in the source zip and the repository, not in the runtime package.
+Remove-Item -LiteralPath (Join-Path $runtime 'docs\dev-notes') -Recurse -Force -ErrorAction SilentlyContinue
 $benchmarkOut = Join-Path $runtime 'tools\BveShadowBenchmark'
 New-Item -ItemType Directory -Path $benchmarkOut -Force | Out-Null
 foreach ($file in @('BveShadowBenchmark.exe', 'BveShadowBenchmark.exe.config')) {
