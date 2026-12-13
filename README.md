@@ -14,6 +14,8 @@ BVE Trainsim の景色に影を足す、BveEX の拡張機能です。建物や�
 
 ## 入れ方
 
+`BveShadow.dll` は、[Releases](https://github.com/chitte-101/BveShadow/releases) にある `BveShadow-0.1.9-preview.1.zip` に入っています。緑の「Code」ボタンで落とせるのはソースだけで、DLL は入っていません。
+
 ### DLL だけを入れる (かんたん)
 
 1. `BveShadow.dll` を、BveEX の `Extensions` フォルダーに置きます。
